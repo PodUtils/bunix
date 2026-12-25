@@ -33,7 +33,7 @@ export class FakeMachine extends EventTarget {
 		this.wake("event");
 		this.ran.push(p.args!.slice(2).join(" "));
 		if (bad === "never") await new Promise(() => {});
-		return { stdout: bad === "silent" ? "" : JSON.stringify({ op, ok: !bad, ms: 1, faults: bad ? [{ step: "x", code: "exit", exit: 1 }] : [], ...(op === "ready" ? { cpus: 1, kernel: "7.3" } : {}) }), stderr: "", exitCode: 0 };
+		return { stdout: bad === "silent" ? "" : JSON.stringify({ op, ok: !bad, ms: 1, faults: bad ? [{ step: "x", code: "exit", exit: 1 }] : [], cpus: 1, kernel: "7.3" }), stderr: "", exitCode: 0 };
 	}
 	slow: Promise<void> = Promise.resolve();
 	async #do(what: string, state?: string) {
@@ -42,11 +42,6 @@ export class FakeMachine extends EventTarget {
 		if (this.fail[what]) throw new CodedError(this.fail[what], what);
 		if (state) this.state = state;
 		return { bytes: 1, freeze: { bytes: 1 } };
-	}
-	/** How often it heard that somebody uses it. */
-	used = 0;
-	use() {
-		this.used++;
 	}
 	/** A parked guest goes on. */
 	wake(why: string) {

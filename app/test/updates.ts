@@ -56,7 +56,7 @@ await main({
 		await runs.p.close();
 
 		// Nobody has a machine now: the new version takes over, and the other old first page still works.
-		await wait(async () => !(await start2.p.evaluate("navigator.locks.query().then((q) => [...q.held, ...q.pending].filter((l) => l.name.startsWith('bunix-machine-')).length)")), "the locks of the machines");
+		await wait(async () => !(await start2.p.evaluate("navigator.locks.query().then((q) => q.held.length)")), "the locks");
 		t = await x.tab();
 		await wait(async () => await build(t) === young, "the new build");
 		// This browser has two machines, so the user chooses one.
@@ -71,37 +71,6 @@ await main({
 		await start2.waitText(PROMPT);
 		await start2.must("true");
 		x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 3, "machines");
-		show.end();
-		rmSync(next, { recursive: true });
-	} },
-
-	/** Two open setups of two builds: the clean-up of the newer one leaves the parts of the older one, until that one is closed. */
-	wizards: { async run(x) {
-		const now = process.env.OUT!, next = otherKernel(`${x.dir}-next`), show = new Switch(x, now), kernel = readSite(now).system.kernel;
-		await show.to(now);
-		const a = await x.tab(), has = (t: Tab) => t.p.evaluate(`caches.open("bunix-parts").then((c) => c.keys()).then((k) => k.some((r) => r.url.includes("${kernel}")))`);
-		await a.waitView("setup");
-		await a.p.evaluate(`bunix.content.keep({ digest: "${kernel}", ...bunix.newest.parts["${kernel}"] })`);
-		x.eq(await has(a), true, "the kernel of the first setup is kept");
-		await show.to(next);
-		for (let i = 0; i < 3; i++) {
-			const b = await x.tab();
-			await b.waitView("setup");
-			await b.p.evaluate("bunix.clean()");
-			x.eq(await has(a), true, "a setup of the newer build leaves it");
-			const young = await build(b) === readSite(next).site.build;
-			if (!young) await wait(() => worker(b, "waiting"), "the new version waits");
-			await b.p.close();
-			if (young) break;
-			x.ok(i < 2, "the newer build comes");
-		}
-		await a.p.close();
-		// The browser needs a moment to end the page and what it holds.
-		await sleep(1000);
-		const c = await x.tab();
-		await c.waitView("setup");
-		x.eq(await build(c), readSite(next).site.build, "the newer build");
-		x.eq(await has(c), false, "without the first setup nobody needs it");
 		show.end();
 		rmSync(next, { recursive: true });
 	} },
@@ -121,14 +90,6 @@ await main({
 		t = await x.tab();
 		await wait(async () => await t.view().catch(() => "") === "problem", "the page says what is wrong", 20_000);
 		x.match(await t.p.textContent("#problem"), /Reload the page/);
-		await x.b.close();
-		rmSync(x.dir, { recursive: true });
-		await x.browser();
-		x.s.options.first = undefined;
-		x.s.refuse = (path) => path === "/site.json";
-		t = await x.tab();
-		await wait(async () => await t.view().catch(() => "") === "problem", "the page without site.json", 40_000);
-		x.eq(await t.p.evaluate("document.getElementById('problem-open').hidden"), true, "no button that needs the site");
 	} },
 
 	/** A file of the site is missing at the first visit, on hosts with and without the headers. */
@@ -155,27 +116,15 @@ await main({
 		await x.browser();
 		x.s.options.first = () => false;
 		x.s.refuse = (path) => path === `/p/${site.build}/app.js`;
-		x.s.asked.length = 0;
 		t = await x.tab();
 		await sleep(9000);
 		const seen = () => t.p.evaluate("getComputedStyle(document.getElementById('wait')).visibility + ' ' + document.getElementById('wait').offsetHeight") as Promise<string>;
 		x.match(await seen(), /^hidden/);
 		await wait(async () => /^visible [1-9]/.test(await seen()), "a text when the script of the page is missing", 10_000);
-		const tries = () => x.s.asked.filter((p) => p === `/p/${site.build}/app.js`).length;
-		x.eq(tries(), 3, "the page loads again twice by itself, and then it waits for the user");
 
-		// The script and the style sheet are missing for a moment only. A new browser again: else its cache has the style sheet.
-		await x.b.close();
-		rmSync(x.dir, { recursive: true });
-		await x.browser();
-		const once = new Set([`/p/${site.build}/app.js`, `/p/${site.build}/app.css`]);
-		x.s.refuse = (path) => once.delete(path);
-		x.s.asked.length = 0;
+		x.s.refuse = () => false;
 		t = await x.tab();
 		await t.waitView("setup");
-		// The service worker asks for the script too.
-		x.ok(once.size === 0 && tries() >= 2, `the page is there without any help of the user: ${once.size}, ${tries()}`);
-		x.eq(await t.p.evaluate("getComputedStyle(document.body).fontFamily.includes('Atkinson')"), true, "with its look");
 		x.eq(await t.p.evaluate("crossOriginIsolated"), true, "with all files, the service worker adds the headers");
 	} },
 

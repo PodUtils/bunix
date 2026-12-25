@@ -27,7 +27,6 @@ const MAGIC = "BXCHUNK2";
 const LAYOUT = `${CHUNK}/${ENTRY}`;
 /** A full drive is asked again after this time. */
 const FULL_MS = 60_000;
-const imageSize = (n: number): boolean => Number.isSafeInteger(n) && n > 0;
 
 /** What the chunks belong to. Another identity empties the store. */
 export interface ImageId {
@@ -55,13 +54,12 @@ export class ChunkStore {
 	#data: SyncFile;
 	#index: SyncFile;
 	#head: Head | null = null;
-	/** A completion record at or before this sequence cannot certify a repair. */
-	#revoked = 0;
 	/** Chunk -> slot + 1 (0: not here). */
 	#slot = new Uint32Array(0);
 	#hash = new BigUint64Array(0);
 	/** Chunks whose hash was compared in this session. */
 	#ok = new Uint8Array(0);
+	/** Places that no entry of the index names: a cut lost their entries. */
 	#free: number[] = [];
 	/** The places of chunks that failed their hash. */
 	#was = new Map<number, number>();
@@ -78,7 +76,7 @@ export class ChunkStore {
 	#sure = 0;
 
 	/** The right to write. Without it another worker writes, and this one only reads what is there. */
-	#owner: SyncFile | null = null;
+	#owner: SyncFile | null;
 	/** Shows a later writer that this store is in use. */
 	#reads: SyncFile | null = null;
 
@@ -87,23 +85,55 @@ export class ChunkStore {
 	#names: boolean;
 	#sync?: Promise<void>;
 
-	private constructor(dir: FileDir, codec: Codec, data: SyncFile, index: SyncFile) {
-		this.#dir = dir; this.#names = !dir.syncNames; this.codec = codec;
-		this.#data = data; this.#index = index;
+	private constructor(dir: FileDir, codec: Codec, data: SyncFile, index: SyncFile, owner: SyncFile | null) {
+		this.#dir = dir;
+		this.#names = !dir.syncNames;
+		this.codec = codec;
+		this.#owner = owner;
+		this.#data = data;
+		this.#index = index;
 	}
 
-	/** The first machine writes. Others can read the same image while the writer fills it. */
+	/**
+	 * Open the store for image `id`. Machines with the same image share it: the
+	 * first one writes, and the others read. A worker that ended gives its
+	 * right back some time later, so this waits a moment for it. The writer
+	 * empties a store of another image only when nobody reads it: a reader
+	 * would get other bytes. Else this store is empty only here, and nothing is
+	 * kept.
+	 */
 	static async open(dir: FileDir, codec: Codec, { id, waitMs = 300, by = "" }: { id?: ImageId; waitMs?: number; by?: string } = {}): Promise<ChunkStore> {
-		const index = await dir.open("index", true, true);
-		let data: SyncFile | undefined;
+		const open: SyncFile[] = [], inUse = (e: unknown) => {
+			if ((e as Error)?.name !== "DiskInUseError") throw e;
+			return null;
+		};
 		try {
-			data = await dir.open("chunks", true, true);
-			const s = new ChunkStore(dir, codec, data, index);
+			let owner = await openWait(dir, "owner", waitMs).catch(inUse);
+			// Alone: nobody reads the store now.
+			if (owner) open.push(owner);
+			const alone = owner && await dir.open("readers", true).catch(inUse);
+			// Before it looks at the index: from here on no writer empties the store under it.
+			let reads = alone ? null : await openWait(dir, "readers", undefined, true);
+			if (alone ?? reads) open.push((alone ?? reads)!);
+			const index = await dir.open("index", true, true), at = open.push(index);
+			open.push(await dir.open("chunks", true, true));
+			const s = new ChunkStore(dir, codec, open[at]!, index, owner);
 			s.by = by;
-			await s.#join(id, waitMs);
+			s.#load();
+			if (id && (s.id?.sha256 !== id.sha256 || s.id.size !== id.size)) {
+				if (owner && !alone) {
+					owner.close();
+					owner = s.#owner = null;
+				}
+				s.#reset(id);
+			}
+			alone?.close();
+			// The owner lock already excludes another writer.
+			if (owner) reads?.close();
+			else s.#reads = reads ?? await openWait(dir, "readers", undefined, true);
 			return s;
 		} catch (e) {
-			data?.close(); index.close();
+			for (const f of open) f.close();
 			throw e;
 		}
 	}
@@ -113,51 +143,25 @@ export class ChunkStore {
 		return this.#owner !== null;
 	}
 
-	/** No matching disk image was available when this machine opened. */
-	get detached(): boolean {
-		return !this.#closed && !this.#owner && !this.#reads;
-	}
-
-	/** Take over a free store, or join a writer that now has the requested image. */
-	claim(): Promise<boolean> {
-		return this.#closed || this.#owner || !this.id ? Promise.resolve(false) : this.#join(this.id, -1);
-	}
-
-	async #join(id: ImageId | undefined, waitMs: number): Promise<boolean> {
-		const busy = (e: unknown) => {
+	/** Take over from a writer that left. Its last entries decide which slots are free. */
+	async claim(): Promise<boolean> {
+		if (this.#closed || this.#owner) return false;
+		const owner = await this.#dir.open("owner", true).catch((e: unknown) => {
 			if ((e as Error)?.name !== "DiskInUseError") throw e;
 			return null;
-		};
-		const before = this.#head, owner = await openWait(this.#dir, "owner", waitMs).catch(busy);
-		let guard: SyncFile | null = null, alone = false;
+		});
+		if (!owner) return false;
 		try {
-			if (this.#closed || this.#owner || !owner && this.#reads) return false;
-			if (!this.#reads) {
-				if (owner) guard = await this.#dir.open("readers", true).catch(busy);
-				alone = !!guard;
-				guard ??= await openWait(this.#dir, "readers", undefined, true);
-			}
-			if (this.#closed || this.#owner || this.#head !== before) return false;
+			if (this.#closed) return false;
 			const head = this.#readHead();
-			if (id && (head?.sha256 !== id.sha256 || head.size !== id.size)) {
-				if (!alone) {
-					// An empty local view must leave the writer free to initialize the disk.
-					if (!before) this.#reset(id);
-					return false;
-				}
-				this.#reset(id, true, head?.seq ?? 0);
-			} else this.#load(head);
+			if (!head || head.epoch !== this.#head?.epoch) return false;
+			this.#load(head);
+			this.#reads?.close();
+			this.#reads = null;
 			this.#owner = owner;
-			if (owner) {
-				this.#reads?.close(); this.#reads = null;
-			} else if (head) {
-				this.#reads = guard;
-				guard = null;
-			}
-			return !!owner;
+			return true;
 		} finally {
-			guard?.close();
-			if (this.#owner !== owner) owner?.close();
+			if (this.#owner !== owner) owner.close();
 		}
 	}
 
@@ -176,7 +180,7 @@ export class ChunkStore {
 	 * says it, after all chunks were compared or written, and were flushed.
 	 */
 	get complete(): boolean {
-		return this.chunks > 0 && this.count === this.chunks && this.#head!.complete === true && this.#head!.seq > this.#revoked && (!this.#dir.syncNames || this.#head!.names === true) && (this.trusted || !this.#owner && this.#sure === this.chunks);
+		return this.chunks > 0 && this.count === this.chunks && this.#head!.complete === true && (!this.#dir.syncNames || this.#head!.names === true) && (this.trusted || !this.#owner && this.#sure === this.chunks);
 	}
 
 	/** Names the list of hashes that the publisher gives for the image, or "" without one. */
@@ -222,8 +226,8 @@ export class ChunkStore {
 			short ||= slot * CHUNK + this.length(c) > size;
 		}
 		for (let s = 0; s < this.#next; s++) if (!used.has(s)) this.#free.push(s);
-		// A missing entry or a short extent needs a new durable completion record.
-		if (short || this.count !== n) this.#revoked = Math.max(this.#revoked, best.seq);
+		// After a power cut the data file can be shorter, or a new one.
+		if (short) this.#head = { ...best, complete: false, names: false };
 		this.#names = !this.#dir.syncNames || !short && best.names === true;
 	}
 
@@ -241,7 +245,7 @@ export class ChunkStore {
 	/** A store that only reads: the machine that writes can have brought chunk `c` since the last look. */
 	refresh(c: number): boolean {
 		const e = new Uint8Array(ENTRY);
-		return !!this.#reads && !this.#slot[c] && c < this.chunks && readFull(this.#index, e, ENTRIES + c * ENTRY) && this.#take(c, e);
+		return !this.#owner && !this.#slot[c] && c < this.chunks && readFull(this.#index, e, ENTRIES + c * ENTRY) && this.#take(c, e);
 	}
 
 	#alloc(n: number): void {
@@ -263,7 +267,7 @@ export class ChunkStore {
 		if (len > SLOT - 24) return null;
 		if (this.codec.hash(buf.subarray(24, 24 + len)) !== dv.getBigUint64(16, true)) return null;
 		const h = JSON.parse(dec.decode(buf.subarray(24, 24 + len))) as Head;
-		return imageSize(h.size) && Number.isSafeInteger(h.seq) && h.layout === LAYOUT ? h : null;
+		return h.size > 0 && Number.isSafeInteger(h.seq) && h.layout === LAYOUT ? h : null;
 	}
 
 	/** The seed ties an entry to its chunk number and to this fill of the store. */
@@ -274,11 +278,7 @@ export class ChunkStore {
 	/** Empty the store and give it to image `id`. The files stay. Without the right to write, the store is empty only here. */
 	async reset(id: ImageId): Promise<void> {
 		if (this.#closed) throw new CodedError("state", "the image is closed");
-		if (!this.#owner) {
-			this.#reset(id);
-			this.#reads?.close(); this.#reads = null;
-			return;
-		}
+		if (!this.#owner) return this.#reset(id);
 		const alone = await this.#dir.open("readers", true).catch((e: unknown) => {
 			if ((e as Error)?.name === "DiskInUseError") throw new CodedError("disk-in-use", "another machine reads this image");
 			throw e;
@@ -291,12 +291,11 @@ export class ChunkStore {
 		}
 	}
 
-	#reset(id: ImageId, write = this.writes, seq = this.#head?.seq ?? 0): void {
-		if (!imageSize(id.size)) throw new CodedError("content-damaged", `invalid image length ${id.size}`);
+	#reset(id: ImageId): void {
 		const epoch = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
-		const head: Head = { sha256: id.sha256, size: id.size, seq, epoch, layout: LAYOUT, by: this.by };
+		const head: Head = { sha256: id.sha256, size: id.size, seq: this.#head?.seq ?? 0, epoch, layout: LAYOUT, by: this.by };
 		this.#alloc(Math.ceil(id.size / CHUNK));
-		if (!write) return void (this.#head = head);
+		if (!this.#owner) return void (this.#head = head);
 		// Old entries fail their check word under the new epoch.
 		this.#writeHead(head);
 		this.#data.truncate(0);
@@ -327,8 +326,7 @@ export class ChunkStore {
 		if (!slot) return false;
 		const len = this.length(c), buf = this.codec.raw.subarray(0, len);
 		if (readFull(this.#data, buf, (slot - 1) * CHUNK) && this.codec.hashRaw(len, 0n) === this.#hash[c]) {
-			// A reader can see entries written after the writer stopped using this list.
-			if (this.trusted && (this.writes || !this.by)) this.confirm(c);
+			if (this.trusted) this.confirm(c);
 			return true;
 		}
 		this.forget(c);
@@ -349,20 +347,16 @@ export class ChunkStore {
 		this.#slot[c] = 0;
 		if (this.#ok[c]) this.#sure--;
 		this.#ok[c] = 0;
-		if (this.#head!.complete) {
-			this.#revoked = this.#head!.seq;
-			if (this.#owner) this.#say({ complete: false });
-		}
+		// If that does not work, the next visit finds the same wrong chunk again.
+		if (this.#head!.complete && this.#owner && !this.#say({ complete: false })) this.#head = { ...this.#head!, complete: false };
 		this.count--;
 		// Only the same chunk uses this place again: a machine that reads the store can still know it by it.
 		if (!this.#slot.includes(slot)) this.#was.set(c, slot - 1);
 	}
 
-	/** Read from a checked chunk. A short slot needs a fresh copy. */
-	read(c: number, at: number, view: Uint8Array): boolean {
-		if (readFull(this.#data, view, (this.#slot[c]! - 1) * CHUNK + at)) return true;
-		this.forget(c);
-		return false;
+	/** Read a part of a chunk that is ready() straight into `view`. */
+	read(c: number, at: number, view: Uint8Array): void {
+		if (!readFull(this.#data, view, (this.#slot[c]! - 1) * CHUNK + at)) throw new Error(`chunk store: chunk ${c} is short`);
 	}
 
 	/**
@@ -372,8 +366,6 @@ export class ChunkStore {
 	store(c: number): boolean {
 		if (this.#slot[c]) return true;
 		if (!this.#owner || performance.now() < this.#full) return false;
-		// A new reader can see the replacement as soon as we write it.
-		if (this.#head!.complete && !this.#say({ complete: false, names: this.#names })) return false;
 		// Nobody has compared this chunk with the list that the others were compared with.
 		if (!this.by && this.#head!.by && !this.#say({ by: "", complete: false })) return false;
 		const len = this.length(c), hash = this.codec.hashRaw(len, 0n);

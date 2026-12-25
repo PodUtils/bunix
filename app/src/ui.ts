@@ -133,17 +133,15 @@ let current = "";
 
 /** Show one notice. A new one takes the place of the old one. */
 export function notice(id: string, text: string, actions: Action[] = [], closeText = "Close"): void {
-	// The same notice again keeps its buttons: one of them can have the focus of the keyboard.
-	const box = el("notice-buttons"), all = closeText ? [...actions, { text: closeText, run: () => {} }] : actions, same = current === id && all.length === box.children.length && all.every((a, i) => box.children[i]!.textContent === a.text);
 	current = id;
 	el("notice").hidden = false;
 	el("notice").dataset.id = id;
 	el("notice-text").textContent = text;
-	if (!same) box.replaceChildren(...all.map((a) => make("button", a.text)));
-	for (const [i, a] of all.entries()) (box.children[i] as HTMLButtonElement).onclick = () => {
+	const button = (a: Action) => make("button", a.text, { onclick: () => {
 		dropNotice(id);
 		void a.run();
-	};
+	} });
+	el("notice-buttons").replaceChildren(...actions.map(button), ...(closeText ? [button({ text: closeText, run: () => {} })] : []));
 }
 
 export function dropNotice(id?: string): void {
@@ -167,12 +165,11 @@ export function dialog(id: string): HTMLDialogElement {
 }
 
 /** A question with one action. True: the user wants it. */
-export function ask(title: string, text: string, yes: string, danger = false, no = "Cancel"): Promise<boolean> {
+export function ask(title: string, text: string, yes: string, danger = false): Promise<boolean> {
 	const d = dialog("d-ask");
 	el("ask-title").textContent = title;
 	el("ask-text").textContent = text;
 	const b = el<HTMLButtonElement>("ask-yes");
-	el("ask-no").textContent = no;
 	b.textContent = yes;
 	b.className = danger ? "danger" : "main";
 	return new Promise((resolve) => {

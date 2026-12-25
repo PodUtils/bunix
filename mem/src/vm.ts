@@ -38,7 +38,6 @@ const AGENT_LATE = 10_000, AGENT_AGAIN = 30_000;
 const wall = () => performance.timeOrigin + performance.now();
 export const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 export { unb64 } from "./vm-snapshot.ts";
-
 export class Vm {
 	readonly report: BootReport;
 	readonly kernel: KernelInstance;
@@ -74,7 +73,7 @@ export class Vm {
 	#owner: "park" | "call" | "end" = "call";
 	/** Something came for the guest while it could not go on by itself. */
 	#needed: WakeReason | null = null;
-		/** The file head for the memory this worker last saved or restored. */
+	/** The file head for the memory this worker last saved or restored. */
 	#savedId: string | undefined;
 	/** The save that this guest came from. */
 	readonly #from: string | undefined;
@@ -354,10 +353,11 @@ export class Vm {
 	#need(why: WakeReason): void {
 		if (this.#owner !== "park") {
 			if (!this.#needed || why === "event") this.#needed = why;
-		} else if (this.frozen) {
+		} else if (this.#parking) this.#parking.abort(new CodedError("save-cancelled", why));
+		else if (this.frozen) {
 			this.thaw();
 			this.onWake?.(why);
-		} else this.#parking?.abort(new CodedError("save-cancelled", why));
+		}
 	}
 
 	/** The page ends, or it did not end after all. Until then nothing wakes a guest that stands still. */

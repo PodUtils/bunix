@@ -2,7 +2,9 @@
 // Run with the site and browser settings used by app/test/again.ts.
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
-import { Chrome, profile, PROMPT, Tab, TestSite, visit } from "../../app/test/site.ts";
+import { Chrome, profile, Tab, TestSite, visit } from "../../app/test/site.ts";
+
+import { shellReply } from "./shell-reply.ts";
 
 const site = await new TestSite().start(), dir = profile("repark");
 let browser: Chrome | undefined;
@@ -11,10 +13,9 @@ try {
 	const tab = await Tab.open(browser, site, "globalThis.bunixTest = { session: { auto: false } };");
 	await tab.make();
 	await tab.waitRunning();
-	await tab.waitText(PROMPT);
+	await tab.waitText(/user@[\w-]+:~\$/);
 	await tab.waitFor("bunix.record.visits.started > 0");
-	await tab.type("P=before; echo first-park");
-	await tab.waitText(/\nfirst-park\n/);
+	await shellReply(tab, "P=before; echo first-''park", "first-park");
 	await tab.p.evaluate("bunix.session.keep('park')");
 	await tab.p.evaluate(`(() => {
 		const session = bunix.session, host = session.o.host;
@@ -33,8 +34,7 @@ try {
 			return exec(program);
 		};
 	})()`);
-	await tab.type("P=repark; echo retained >wake-file; sync; echo second-park");
-	await tab.waitText(/\nsecond-park\n/);
+	await shellReply(tab, "P=repark; echo retained >wake-file; sync; echo second-''park", "second-park");
 	await tab.waitFor("typeof expireNetworkTimer === 'function'");
 	await tab.p.evaluate("bunix.session.keep('park')");
 	// The read-only stats request takes its turn behind the network check.
@@ -48,8 +48,7 @@ try {
 	browser = await Chrome.launch(dir);
 	const next = await visit(browser, site), report = await next.waitRunning();
 	assert.equal(report.how, "resumed");
-	await next.type("echo result-$P; cat wake-file");
-	await next.waitText(/\nresult-repark\nretained\n/);
+	await shellReply(next, "echo result-$P; cat wake-file", "result-repark\nretained");
 	console.log("The shell and file survived the browser kill after the second park.");
 } finally {
 	await browser?.close();

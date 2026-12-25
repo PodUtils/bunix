@@ -84,6 +84,8 @@ of 7 runs, the kernel of upstream without our translator):
   programs that were open. Your files are safe.
 * If the browser or the PC ends hard within a few seconds of Linux doing
   something, open programs can be lost. Your files are safe.
+* On a slow PC, the very first line of the terminal can show characters that
+  you did not type, such as `R;80R`. Press Ctrl+C, then type your command.
 
 Known limits of the new desktop:
 

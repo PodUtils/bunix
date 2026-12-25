@@ -3,7 +3,8 @@
 // goes away in one of several ways. The next visit must go on where the user
 // was: the same programs, the same text, the file of the last command.
 //
-//   node test/again.ts [WAY...] [--rounds 20] [--quiet SECONDS] [--limit MS] [--thinks MS] [--timings] [--require-park] [--cold-files] [--save-delay MS] [--job] [--site URL]
+//   node test/again.ts [WAY...] [--rounds 20] [--quiet SECONDS] [--limit MS] [--thinks MS] [--timings] [--require-park] [--first-prompt] [--cold-files] [--save-delay MS] [--job] [--site URL]
+// `--first-prompt` types the first command without waiting for the release check or the first park.
 // `--require-park` checks that the guest stood still before each kill at the specified quiet deadline.
 // `--save-delay` holds the frozen guest before its RAM write during a local kill test. The kill deadline stays fixed.
 //
@@ -28,12 +29,14 @@ import { killAfter } from "../../mem/test/kill-deadline.ts";
 import { checkpointSite, checkpointWorker, workerSite } from "../../mem/test/review/checkpoint-site.ts";
 import { Chrome, profile, sleep, Tab, TestSite, visit, type Address } from "./site.ts";
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { "trace-wake": { type: "boolean" }, "require-park": { type: "boolean" }, "cold-files": { type: "boolean" }, "save-delay": { type: "string" }, thinks: { type: "string", default: "0" }, timings: { type: "boolean" }, rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, site: { type: "string" }, job: { type: "boolean", default: false } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { "first-prompt": { type: "boolean" }, "trace-wake": { type: "boolean" }, "require-park": { type: "boolean" }, "cold-files": { type: "boolean" }, "save-delay": { type: "string" }, thinks: { type: "string", default: "0" }, timings: { type: "boolean" }, rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, site: { type: "string" }, job: { type: "boolean", default: false } } });
 const ways = positionals.length ? positionals : ["reload", "tab", "kill"], rounds = Number(values.rounds), COUNTER = "systemd-run -q --unit=counter sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 1; done'";
 const saveDelay = Number(values["save-delay"] ?? 0);
 if (!Number.isSafeInteger(saveDelay) || saveDelay < 0) throw new Error("--save-delay requires nonnegative milliseconds");
 if (saveDelay && (values.site || ways.some(way => way !== "kill"))) throw new Error("--save-delay requires a local kill test");
+const firstPrompt = values["first-prompt"];
 const requirePark = values["require-park"];
+if (firstPrompt && !requirePark) throw new Error("--first-prompt needs --require-park");
 if (requirePark && (ways.some(way => way !== "kill") || values.job || !(Number(values.quiet ?? 8) > 0)
 	|| !Number.isFinite(Number(values.quiet ?? 8)) || !Number.isSafeInteger(rounds) || rounds < 1)) {
 	throw new Error("--require-park needs kill, a positive quiet interval and rounds, and no running job");
@@ -228,8 +231,12 @@ for (const way of ways) {
 		await t.waitText(/user@[\w-]+:~\$/);
 		if (traceWake && !own!.asked.includes(wakeWorker)) throw new Error("the page did not request the wake trace worker");
 		if (saveDelay && !own!.asked.includes(checkpointWorker)) throw new Error("the page did not request the delayed checkpoint worker");
-		await t.waitFor("bunix.record.state === 'ready' && bunix.record.visits.started > 0");
-		if (quiet && !values.job) await t.waitFor("bunix.session.machine?.state === 'parked'");
+		if (firstPrompt) {
+			console.log("First prompt", await t.p.evaluate("({ state: bunix.session.machine.state, saved: bunix.session.machine.stats?.saved, release: bunix.record.state })"));
+		} else {
+			await t.waitFor("bunix.record.state === 'ready' && bunix.record.visits.started > 0");
+			if (quiet && !values.job) await t.waitFor("bunix.session.machine?.state === 'parked'");
+		}
 		// A program that only RAM knows.
 		if (values.job) await t.must(COUNTER);
 		for (let i = 1; i <= rounds; i++) {

@@ -62,3 +62,9 @@ first starts. Each start has a new profile. The clock runs until a shell
 command answers. The limit is 1,000 ms for the median paired difference.
 Run `node app/test/visits.ts --rejected-golden` to put the plain copy in a
 selection directory. The page build must match the build with no copy there.
+
+To check a plain build, omit `LAYERS` and use the same SDK, kernel, image
+and approved plain golden for both versions. Build each page in an empty
+directory. Run `diff -qr REFERENCE CANDIDATE` to compare all published files.
+Run `OUT=CANDIDATE node app/test/visits.ts --plain-bytes REFERENCE 3`
+to compare the bytes served through the first shell answer.

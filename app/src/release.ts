@@ -26,8 +26,6 @@ export type Role =
 export type Need = "prompt" | "offline" | "demand";
 
 export interface Part {
-	/** RAM size of a golden with layers. */
-	memoryMiB?: number;
 	role: Role;
 	need: Need;
 	/** Bytes of all its files. */

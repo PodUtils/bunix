@@ -3,6 +3,14 @@ import type { Release } from "../src/release.ts";
 import { selectionFor } from "./layers.ts";
 import { memoryFor } from "../src/setup/catalog.ts";
 
+// Keep the optional field in the selection build. Shared source text affects the minified plain worker.
+declare module "../src/release.ts" {
+	interface Part {
+		/** RAM size of a golden with layers. */
+		memoryMiB?: number;
+	}
+}
+
 type Sizes = { memoryMiB?: number | null; diskGiB?: number | null };
 
 /** Only a new disk of the tested size can take this copy. */

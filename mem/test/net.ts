@@ -3,9 +3,17 @@
 // directions, and no line is lost or repeated.
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
+import type { Machine } from "../src/machine.ts";
 import { SavePlan, type Facts } from "../src/plan.ts";
-import { Browser, WORK } from "./browser.ts";
+import { Browser, type Page, WORK } from "./browser.ts";
 import { serve } from "./serve.ts";
+
+function guestCommand(page: Page, command: string) {
+	return page.evaluate((cmd) => {
+		const { machine } = window as unknown as { machine: Machine };
+		return machine.exec(cmd);
+	}, command);
+}
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 rmSync(`${WORK}/net`, { recursive: true, force: true });
@@ -15,7 +23,7 @@ try {
 	const page = b.ctx.pages()[0]!;
 	await page.goto(`http://127.0.0.1:${s.port}/index.html?mem=256&net=fake-net-worker.js`);
 	await page.waitForFunction("window.failed || (window.machine && window.machine.state === 'running')", null, { timeout: 60_000 });
-	const run = (c: string) => page.evaluate((c) => (window as never as { machine: { exec(s: string): Promise<{ stdout: string; stderr: string }> } }).machine.exec(c), c);
+	const run = (command: string) => guestCommand(page, command);
 	for (let i = 0; i < 40 && !(await run("ip -4 addr show eth0 2>/dev/null || cat /proc/net/fib_trie")).stdout.includes("10.0.2.15"); i++) await sleep(250);
 	await run(`cat >/run/n.sh <<'E'
 echo $$ >/run/pid
@@ -85,7 +93,19 @@ setsid bash /run/n.sh </dev/null >/dev/null 2>/run/err &`);
 	await next.goto(page.url());
 	await next.waitForFunction("window.failed || window.machine?.state === 'running'", null, { timeout: 60_000 });
 	assert.equal(await next.evaluate("machine.report.how"), "resumed");
-	assert.equal(await next.evaluate("machine.exec('cat /tmp/release-key').then(r => r.stdout)"), "key\n");
+	await page.close();
+	assert.equal((await guestCommand(next, "cat /tmp/release-key")).stdout, "key\n");
+	// A new tab has a new host link. Send a value and wait for its acknowledgement.
+	const reply = await guestCommand(next, `timeout 10 bash -c '
+		exec 3<>/dev/tcp/10.9.9.9/77 || exit 1
+		echo 73 >&3 || exit 1
+		while read -r connection line sum <&3; do
+			if [ "$sum" = 73 ]; then echo "$sum"; exit 0; fi
+		done
+		exit 1'`);
+	assert.equal(reply.exitCode, 0, reply.stderr);
+	assert.equal(reply.stdout, "73\n");
+	console.log("PASS the resumed guest exchanged data on its new TCP connection");
 	console.log("PASS keep, key during release, and suspend to another tab");
 } catch (e) {
 	console.log(e);

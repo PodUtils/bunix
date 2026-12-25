@@ -35,6 +35,13 @@ def weight(report):
     return weights
 
 
+def executable_pc(elf, off):
+    for va, start, length, _, flags in elf.load:
+        if flags & 1 and start <= off and off + 4 <= start + length:
+            return va + off - start
+    return None
+
+
 def functions(root, paths, weights):
     images, digests, ranked = {}, {}, []
     for name in sorted(paths):
@@ -50,14 +57,12 @@ def functions(root, paths, weights):
         # The pack uses sampled instruction addresses to select its load marks.
         image.runs = Counter()
         for off, count in weights[name].items():
-            for va, start, length, _, flags in elf.load:
-                if flags & 1 and start <= off and off + 4 <= start + length:
-                    pc = va + off - start
-                    fn = image.owner(pc)
-                    if fn and elf.is_exec(pc):
-                        counts[fn.start] += count
-                        image.runs[pc] += count
-                    break
+            pc = executable_pc(elf, off)
+            if pc is not None and elf.is_exec(pc):
+                fn = image.owner(pc)
+                if fn:
+                    counts[fn.start] += count
+                    image.runs[pc] += count
         for pc, count in counts.items():
             fn = image.funcs[pc]
             words = (fn.end - fn.start) // 4

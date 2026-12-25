@@ -565,3 +565,22 @@ Pass the complete Windows artifact `log.txt` to the baseline reader with
 `--host win32`. It checks each step exit, the visit numbers from 1 to 9,
 the three local summaries for each paint and the common browser version.
 It computes the final median from the nine launch times.
+
+To check coverage of a Firefox toolbar pack, use its selection file, the
+three profiles from the same visit, and the exact guest ELF files.
+
+```sh
+python3 aot/test/firefox_coverage.py "$elf_root" "$selection" \
+  "$first_profile" "$second_profile" "$return_profile" --omissions omitted.jsonl
+```
+
+The first profile must match the digest in the selection. The reader
+checks the ELF digests and repeats the function selection. It counts a
+sample once if several loop regions contain the same source word.
+“General helper” means the decoder calls `pk_gen` or `pk_genv`.
+“Interpreter exit” means the pack yields at the sampled word. “Outside
+blocks” means the function was selected but no pack region contains that
+word. The JSON lines file gives the guest path, function, address and
+reason for each discovered function outside the selection. Omit
+`--omissions` to print only the table. Use a solo retirement run to check
+execution and a clean paired run to measure time.

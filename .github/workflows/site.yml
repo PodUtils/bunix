@@ -107,4 +107,4 @@ jobs:
           . ./scripts/cloud-env.sh
           mkdir -p "$OUT" && tar -xf "$RUNNER_TEMP/site.tar" -C "$OUT"
           node app/relay-file.ts "$OUT/relay.json"
-          node app/test/setup.ts quick tabs stop line full kill
+          node app/test/setup.ts quick light busy tabs stop line full kill

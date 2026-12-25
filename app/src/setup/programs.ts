@@ -185,6 +185,7 @@ export class Programs {
 			const names = (ids: string[]) => list(ids.map((id) => featureWords(id).title));
 			const notes = [
 				...(kept?.length ? [`Still installed: ${names(kept)}.`] : []),
+				...(stayed?.includes("?") ? [t.noRecord] : stayed?.length ? [t.stayed(list(stayed))] : []),
 				...(change.update && left.includes("desktop") ? [t.notUpdated] : left.length ? [text.ready.missing(names(left))] : []),
 				...(failed.length ? [text.ready.untested(names(failed))] : []),
 			];

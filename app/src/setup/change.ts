@@ -56,7 +56,7 @@ export interface ChangeOptions {
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
 
-export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[]; kept?: string[] }> {
+export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[]; kept?: string[]; stayed?: string[] }> {
 	const { system, view, stop, pause } = o, all = system.features ?? {};
 	const machine = () => {
 		const m = o.machine();
@@ -99,7 +99,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		let went = true;
 		return (!names.length || await changeGuest("remove", id, async () => {
 			const before = await ops.present(names);
-			await ops.run("remove", names, part);
+			stayed.push(...(await ops.run("remove", names, part))?.stayed ?? []);
 			went = !before.length || (await ops.present(names)).length < before.length;
 		})) && went;
 	};
@@ -126,7 +126,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 			if (await off(id)) features = installed.filter((x) => x !== id);
 		}
 		if (features.includes(id)) kept.push(id);
-		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept] };
+		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept], ...(stayed.length ? { stayed: [...stayed] } : {}) };
 		await keep({ features, change: pending });
 	}
 	if (change.update) {
@@ -161,5 +161,5 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	}
 	await keep({ change: undefined });
 	view.part(1);
-	return { left, failed, ...(kept.length ? { kept } : {}) };
+	return { left, failed, ...(kept.length ? { kept } : {}), ...(stayed.length ? { stayed } : {}) };
 }

@@ -72,13 +72,25 @@ users can install it. The table below describes the public r9 and r10 releases.
 ### A newer desktop
 
 The layer and the package have the file `/usr/share/bunix/desktop-version`:
-the time of the source and a hash of the files. A release with a newer package
-offers it to a Linux with an older desktop: one time in a notice, and always in
-**Add or remove programs**. Nothing happens before the user chooses it. The
-package goes over the files of the layer, and Linux restarts once. Settings in
-home folders stay. A file of the desktop in `/etc` that was not the same as the
-new one is kept in `/var/lib/bunix/replaced`. A layer without the version file
-is older than each package.
+the time of the source and a sum over the files and the package list. A release
+with a later package that has another sum offers it to a Linux with an older
+desktop: one time in a notice, and always in **Add or remove programs**. A later
+commit with the same files offers nothing. Nothing happens before the user
+chooses it. The package goes over the files of the layer, and Linux restarts
+once. Settings in home folders stay.
+
+A file of the desktop in `/etc` that the user has changed is copied to
+`/var/lib/bunix/replaced` before each update and before the removal. A new copy
+gets a number. The package ships the sum of each file
+(`/usr/share/bunix/desktop-etc.sums`) to see a change. A layer without that
+file has each file that differs copied. `sh app/test/desktop-package.sh` checks
+it.
+
+apt installs the package and its dependencies in one step. Thus apt marks only
+`bunix-desktop` as asked for by the user. The removal takes only the
+dependencies that the installation brought (`/var/lib/bunix/desktop-brought`)
+and that nothing else needs. What the user asked apt for stays, and the page
+names it. `node app/test/desktop-findings.ts byhand` checks it.
 
 The update comes with a new version of bunix only, and only for the image that
 the package was tried with. A Linux on another image gets none.

@@ -37,7 +37,6 @@ test("no room and a refusal are different faults", async () => {
 test("Linux gets no source of packages and no key by it", () => {
 	const all = file("app/src/setup/bring.ts") + file("desktop/feature/package.sh");
 	assert.doesNotMatch(all, /sources\.list|\/etc\/apt|trusted\.gpg|keyrings|apt-key/i);
-	assert.match(INSTALL, /apt-mark auto/, "what came only for ours goes with it");
 });
 
 test("only a Linux with the desktop gets a screen, whether it came in a layer or later", () => {

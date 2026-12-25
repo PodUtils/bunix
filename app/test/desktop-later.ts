@@ -27,7 +27,7 @@ const INSTALLED = "dpkg-query -W -f '${db:Status-Abbrev} ${Package}\\n' | awk '$
 /** All that a cut must never touch, and what makes a system one that works. */
 const WELL = "sync; cat /home/user/file; sha256sum </home/user/big; dpkg --audit; apt-get check >/dev/null 2>&1 && echo packages; systemctl is-system-running --wait";
 
-async function textOnly(x: Bench, colorScheme: Theme = "light"): Promise<Tab> {
+export async function textOnly(x: Bench, colorScheme: Theme = "light"): Promise<Tab> {
 	const t = await open(x);
 	await (t.p as unknown as { emulateMedia(o: object): Promise<void> }).emulateMedia({ colorScheme });
 	await own(t, "summary", "terminal");
@@ -41,7 +41,7 @@ async function textOnly(x: Bench, colorScheme: Theme = "light"): Promise<Tab> {
 }
 
 /** The user ticks these, reads what it costs, and applies it. */
-async function begin(x: Bench, t: Tab, ids: string[]): Promise<void> {
+export async function begin(x: Bench, t: Tab, ids: string[]): Promise<void> {
 	// A PC with 4 GB or less hears one more sentence, and can go on.
 	await t.p.evaluate("Object.defineProperty(navigator, 'deviceMemory', { value: 4, configurable: true })");
 	await programs(t);
@@ -58,12 +58,14 @@ async function begin(x: Bench, t: Tab, ids: string[]): Promise<void> {
 	await t.p.click("#setup button.main");
 }
 
-async function finish(x: Bench, t: Tab): Promise<void> {
+export async function finish(x: Bench, t: Tab): Promise<void> {
 	await until(t, "the end of the installation", "document.getElementById('setup').dataset.page === 'ready'", 20 * 60_000);
 	x.match(await text(t), /The desktop is installed\. To open it, Linux has to restart once\./);
 	await t.p.click("#setup button.main");
 	await opened(t);
 	await t.mayStartAnew("a desktop came to this Linux");
+	// The notice of the restart goes when Linux runs again.
+	await until(t, "no word of a restart any more", "document.getElementById('notice').hidden || !/is restarting/.test(document.getElementById('notice').innerText)", 30_000);
 }
 
 async function add(x: Bench, t: Tab, ids: string[]): Promise<void> {
@@ -123,7 +125,7 @@ async function cuts(x: Bench): Promise<void> {
 		for (const end = Date.now() + 15 * 60_000; ; await sleep(20)) {
 			const [is, there] = await t.p.evaluate(`[document.getElementById("setup").dataset.page, ${re}.test(document.querySelector("#setup-say pre")?.textContent ?? "")]`) as [string, boolean];
 			if (there) break;
-			if (is === "ready" || Date.now() > end) throw new Error(`${name} did not come: ${is}`);
+			if (is === "ready" || Date.now() > end) throw new Error(`${name} did not come: ${is}: ${(await t.p.evaluate(`document.querySelector("#setup-say pre")?.textContent.slice(-3000)`)) as string}`);
 		}
 		x.b.kill("browser");
 		await x.b.gone();
@@ -329,4 +331,4 @@ async function old(x: Bench): Promise<void> {
 	}
 }
 
-await main({ light: { run: looks("light") }, dark: { run: looks("dark") }, remove: { run: remove }, cuts: { run: cuts }, old: { run: old }, tab: { run: (x) => broken(x, "tab") }, line: { run: (x) => broken(x, "line") }, full: { run: (x) => broken(x, "full") }, update: { run: (x) => updated(x, false) }, "update-cut": { run: (x) => updated(x, true) } });
+if (process.argv[1]?.endsWith("desktop-later.ts")) await main({ light: { run: looks("light") }, dark: { run: looks("dark") }, remove: { run: remove }, cuts: { run: cuts }, old: { run: old }, tab: { run: (x) => broken(x, "tab") }, line: { run: (x) => broken(x, "line") }, full: { run: (x) => broken(x, "full") }, update: { run: (x) => updated(x, false) }, "update-cut": { run: (x) => updated(x, true) } });

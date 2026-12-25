@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prepareProfile, checkPreparedProfile, emptyInitializedProfile, checkProfileBeforeClick } from './firefox-profile.mjs';
+import { dismissWelcome } from './firefox-welcome.mjs';
 import { packRetirement } from './firefox-retirement.mjs';
 import { toolbarVisible } from './firefox-toolbar.mjs';
 import { Bench } from '../../app/test/case.ts';
@@ -93,18 +94,6 @@ async function button(t, name) {
     const px = r.left + ${x + w * (name ? 0.5 : 2.5)} * k, py = r.top + ${y + h / 2} * k;
     if (!c.parentElement.contains(document.elementFromPoint(px, py))) throw Error('desktop click is covered');
     return [px, py]; })()`);
-}
-
-async function dismissWelcome(t) {
-  // Small guest screens have no welcome note.
-  if ((await t.sh('DISPLAY=:0 web-desktop-shell where note', 'user')).exitCode !== 0) return;
-  await t.p.mouse.click(...await button(t, 'note'));
-  const config = 'grep -qx "welcome 0" ~/.config/bunix/look.conf';
-  const end = Date.now() + 15000;
-  while ((await t.sh(config, 'user')).exitCode !== 0) {
-    assert.ok(Date.now() < end, 'desktop welcome note did not close');
-    await sleep(250);
-  }
 }
 
 // The release can open New Tab or its packaged Start page. Look for the
@@ -368,7 +357,7 @@ for (let round = firstRound; round < firstRound + rounds; round++) {
     const initialDesktopMs = await desktop(t);
     let desktopMs = initialDesktopMs;
     if (process.env.FIREFOX_DIAG === '1') console.log(await t.must('cat /proc/meminfo | head -3; command -v firefox-esr; dpkg-query -W firefox-esr'));
-    await dismissWelcome(t);
+    await dismissWelcome(t, () => button(t, 'note'));
     if (registered) {
       const start = performance.now();
       const profileBytes = await prepareProfile(t);

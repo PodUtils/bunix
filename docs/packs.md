@@ -256,7 +256,10 @@ node aot/test/firefox-start.mjs 9
 ```
 
 Each round starts with a new host browser profile. Setup installs the two
-layers. The clock starts at the pointer event on the Firefox button. The
+layers. On a fresh desktop the taskbar can appear before the welcome
+note. The test waits for the note where the guest screen can show it,
+clicks its button, and checks the saved dismissal before measuring.
+The clock starts at the pointer event on the Firefox button. The
 test records two times on the page clock. `windowMs` ends at the first
 sample with the back arrow, forward arrow and menu of the release toolbar.
 This bounds the time to a drawn window. The frame can appear earlier.

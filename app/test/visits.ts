@@ -5,6 +5,7 @@
 //
 //   node app/test/visits.ts [ROUNDS]      OUT: the site of one system
 import assert from "node:assert/strict";
+import { forGolden, setupGolden } from "../systems/golden-choice.ts";
 import { withSelection } from "../systems/layers.ts";
 import type { Release } from "../src/release.ts";
 import { drop } from "../../mem/test/leftovers.ts";
@@ -74,7 +75,10 @@ async function firstGolden(desktop: boolean): Promise<number> {
 	const source = site.release, p = source.systems[system]!;
 	const selection = desktop ? p.selections?.find((s) => s.features.length === 1 && s.features[0] === "desktop") : null;
 	assert.ok(!desktop || selection, "publish a desktop-only selection");
-	const release = withSelection(source, system, selection ?? null), plan = release.systems[system]!;
+	const selected = withSelection(source, system, selection ?? null);
+	const copy = desktop ? setupGolden(selected, system, ["desktop"]) : null;
+	if (desktop) assert.ok(copy, "missing compatible desktop golden");
+	const release = copy ? forGolden(selected, system, copy.memory) : selected, plan = release.systems[system]!;
 	assert.ok(plan.golden, `missing golden for ${desktop ? "desktop" : "plain"}`);
 	const dir = profile("first-golden");
 	await site.start();

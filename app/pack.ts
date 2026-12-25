@@ -22,7 +22,9 @@ import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part
 import { withEarly } from "./early.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
-import { abiOf, sameList } from "./systems/layers.ts";
+import { memoryFor } from "./src/setup/catalog.ts";
+import { snapshotLayers } from "./systems/snapshot-layers.ts";
+import { abiOf, sameList, withSelection } from "./systems/layers.ts";
 import { canBeGolden, featuresOf, packages, selectionHash, selectionInputs } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
@@ -166,21 +168,25 @@ for (const p of all) {
 	// A trial copy has its own directory until the build has checked it.
 	const trial = process.env.GOLDEN_TRIAL && join(process.env.GOLDEN_TRIAL, p.id);
 	const gdir = trial && existsSync(trial) ? trial : join(work, "golden", p.id);
-	function goldenFor(dir: string, layers: Digest[]) {
+	async function goldenFor(dir: string, layers: Digest[], memory: number, trialSelection = false) {
 		const file = join(dir, "golden.bin"), fallback = { golden: null, needs: parts[image]!.first! };
 		if (!existsSync(file) || !canBeGolden(p)) return fallback;
 		const g = JSON.parse(readFileSync(join(dir, "golden.json"), "utf8"));
-		if (g.kernel !== kernel || g.abi !== abiOf({ image, layers, restoreAbi }) || g.image !== image || g.memoryMiB !== memoryMiB || !Array.isArray(g.layers ?? []) || !sameList(g.layers ?? [], layers)) {
+		if (trialSelection) g.layers = await snapshotLayers(file, layers);
+		if (g.kernel !== kernel || g.abi !== abiOf({ image, layers, restoreAbi }) || g.image !== image || g.memoryMiB !== memory || !Array.isArray(g.layers ?? []) || !sameList(g.layers ?? [], layers)) {
 			console.log(`pack: the golden machine of ${p.id} does not match its disks, kernel or memory.`);
 			return fallback;
 		}
-		return { golden: large("golden", "prompt", file, { first: g.disk }), needs: g.needs ?? fallback.needs };
+		return { golden: large("golden", "prompt", file, { first: g.disk, ...(layers.length ? { memoryMiB: memory } : {}) }), needs: g.needs ?? fallback.needs };
 	}
-	const { golden, needs } = goldenFor(gdir, []);
+	const target = process.env.GOLDEN_SELECTION;
+	const { golden, needs } = target ? { golden: null, needs: parts[image]!.first! } : await goldenFor(gdir, [], memoryMiB);
 	const packs = about ? await packsOf(p.id, packAbi) : [];
 	const selections: Selection[] = [], written = new Map<string, Digest>();
 	for (const { selection, files } of selectionInputs(p, process.env.LAYERS)) {
 		if (process.env.FEATURES !== "all" && p.tried?.selections?.[selection.features.join("+")] !== selectionHash(p, selection)) continue;
+		const key = selection.features.join("+");
+		if (target && key !== target) continue;
 		let previous = "";
 		for (const [i, file] of files.entries()) {
 			const d = written.get(file) ?? large("layer", "offline", file, {});
@@ -192,7 +198,8 @@ for (const p of all) {
 			if (of.length) parts[d]!.of = of;
 			written.set(file, d);
 		}
-		const golden = goldenFor(join(gdir, selection.features.join("+")), selection.layers).golden;
+		const memory = Math.max(memoryMiB, ...selection.features.map((id) => p.features[id]!.memoryMiB ?? 0), selection.features.includes("desktop") ? desktop?.memoryMiB ?? 0 : 0);
+		const { golden } = await goldenFor(target ? gdir : join(gdir, key), selection.layers, memory, !!target);
 		selections.push({ ...selection, golden });
 		if (!desktop && selection.features.includes("desktop")) throw new Error(`${p.id}: setup offers a desktop, and the page has no part to open it. Set DESKTOP`);
 	}
@@ -203,6 +210,13 @@ for (const p of all) {
 }
 const release: Release = { format: 1, title: all.map((p) => p.root.id).join(", "), system: all[0]!.id, systems, parts };
 origins();
+if (process.env.GOLDEN_SELECTION) {
+	const chosen = systems[release.system]!.selections;
+	if (all.length !== 1 || chosen?.length !== 1) throw new Error("the golden build needs exactly one matching selection");
+	Object.assign(release, withSelection(release, release.system, chosen[0]!));
+	const p = release.systems[release.system]!;
+	p.memoryMiB = memoryFor(p, chosen[0]!.features);
+}
 const text = JSON.stringify(release), name = sha256(text);
 parseRelease(text);
 put(name, "release.json", Buffer.from(text));

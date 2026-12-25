@@ -51,6 +51,10 @@ step_sdk() {
 bundle() {
 	dir=$1
 	shift
+	if [ -n "${LAYERS:-}" ] && [ "$dir" = "$work/page" ] && [ "$1" = "app=$here/src/main.ts" ]; then
+		NODE_PATH="$NODE_PATH_DIR" node "$here/systems/bundle-goldens.ts" "$dir" "$@"
+		return
+	fi
 	NODE_PATH="$NODE_PATH_DIR" "$esb" "$@" --bundle --format=esm --target=chrome137 --platform=browser --minify --legal-comments=eof \
 		"--external:node:*" "--alias:unkernel-sdk=$work/sdk/js" --outdir="$dir" --entry-names='[name]' --log-level=warning
 }
@@ -86,7 +90,11 @@ step_tests() {
 step_golden() {
 	: "${CHROME:?set CHROME}"
 	bundle "$work/tools" "golden-worker=$here/src/golden-worker.ts"
-	node "$here/make-golden.ts"
+	# A separate golden step must use the same desktop devices as the page.
+	if [ -z "${DESKTOP:-}" ] && [ -n "${LAYERS:-}" ] && [ -n "$(find -L "$LAYERS" -name desktop.erofs | head -n 1)" ]; then
+		export DESKTOP="$work/desktop/part"
+	fi
+	node "$here/systems/goldens.ts"
 }
 
 case "${1:-all}" in

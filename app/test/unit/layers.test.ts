@@ -252,3 +252,29 @@ test("a machine without a disk gets another plan, and one with a disk keeps its 
 	await assert.rejects(m.replan({ ...next, state: "ready" }, source, [], {}), { code: "state" });
 	await assert.rejects(m.replan(next, source, ["two"], {}), { code: "state" }, "no layers for this choice");
 });
+
+test("a fresh setup takes only the golden for its selected disks and sizes", async () => {
+	const { setupGolden, forGolden } = await import("../../systems/golden-choice.ts");
+	const { costOf: layeredCost } = await import("../../systems/golden-catalog.ts");
+	const { release: site } = await release();
+	const p = site.systems.test!, layer = digest(41), golden = digest(42);
+	const selection = { features: ["desktop"], layers: [layer], golden };
+	p.features = { desktop: { group: "daily", needs: [], packages: [], layer: null, packs: [], bytes: 0, space: 0, seconds: 0, memoryMiB: 768 } };
+	p.memoryMiB = 384;
+	p.selections = [selection];
+	site.parts[layer] = { role: "layer", need: "offline", bytes: 40, files: ["a"] };
+	site.parts[golden] = { role: "golden", need: "prompt", bytes: 60, files: ["b"], memoryMiB: 768 };
+	const recipe = { system: "test", features: ["desktop"] };
+	const plan = withSelection(site, "test", selection);
+	for (const release of [site, plan]) {
+		const copy = setupGolden(release, "test", recipe.features);
+		assert.equal(copy?.part, site.parts[golden]);
+		assert.equal(forGolden(release, "test", copy!.memory).systems.test!.memoryMiB, 768);
+		assert.equal(release.systems.test!.memoryMiB, 384);
+		assert.equal(setupGolden(release, "test", recipe.features, { memoryMiB: 512 }), null);
+		assert.equal(setupGolden(release, "test", recipe.features, { diskGiB: p.diskGiB + 1 }), null);
+		assert.equal(layeredCost(release, recipe).first - costOf(release, recipe).first, 60);
+	}
+	assert.equal(setupGolden(site, "test", []), null);
+	assert.deepEqual(layeredCost(site, { ...recipe, features: [] }), costOf(site, { ...recipe, features: [] }));
+});

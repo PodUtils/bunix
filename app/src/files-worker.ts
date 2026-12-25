@@ -229,17 +229,23 @@ async function hasAll(base: Named[], codec: ArrayBuffer): Promise<boolean> {
 	return true;
 }
 
-/** Look before opening the store. Opening a missing store would create it. */
+/** Locate a store without creating it. */
+async function volumeDirectory(p: Named) {
+	let dir = await storageRoot(BUCKET);
+	try {
+		for (const name of placeOf(p).split("/")) dir = await dir.getDirectoryHandle(name);
+		return dir;
+	} catch (e) {
+		if ((e as Error).name === "NotFoundError") return null;
+		throw e;
+	}
+}
+
 async function checkOwn(base: Named[], codec: ArrayBuffer): Promise<FilesAnswer["check-own"]> {
 	for (const [index, p] of base.entries()) {
 		if (!p.own) continue;
-		let dir = await storageRoot(BUCKET);
-		try {
-			for (const name of placeOf(p).split("/")) dir = await dir.getDirectoryHandle(name);
-		} catch (e) {
-			if ((e as Error).name === "NotFoundError") return { index, digest: p.digest, reason: "missing" };
-			throw e;
-		}
+		const dir = await volumeDirectory(p);
+		if (!dir) return { index, digest: p.digest, reason: "missing" };
 		const damaged = { index, digest: p.digest, reason: "damaged" as const };
 		try {
 			await dir.getFileHandle("index");
@@ -287,23 +293,23 @@ async function repairOwn({ base, file, codec }: FilesOrder & { t: "repair-own" }
 async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" }): Promise<Described[]> {
 	const files = await Promise.all(Array.from({ length: count }, (_, n) => volumeFile(place, n))), say = progress(files.reduce((n, f) => n + f.size, 0) * 2), out: Described[] = [];
 	let done = 0;
-	for (const [n, f] of files.entries()) {
-		const v = await describe(f, (b) => say(done + b)), p: Named = { ...v, role: n ? "layer" : "image", need: "offline", files: [] };
+	for (const f of files) {
+		out.push(await describe(f, (b) => say(done + b)));
 		done += f.size;
+	}
+	const parts: Named[] = out.map((v, i) => ({ ...v, role: i ? "layer" : "image", need: "offline", files: [] }));
+	let need = 0;
+	for (const p of parts) if (!await volumeDirectory(p)) need += p.bytes;
+	// Existing stores can be shared. A new one needs at least its data bytes.
+	if (need) {
+		const room = await freeSpace(need);
+		if (room !== null && room < need) throw new CodedError("disk-full", "there is not enough room to keep the system volumes");
+	}
+	for (const [i, p] of parts.entries()) {
 		await navigator.locks.request(`import volume ${placeOf(p)}`, async () => {
-			const store = await openStore(p, codec);
-			try {
-				if (!store.id) {
-					const room = await freeSpace(f.size);
-					if (room !== null && room < f.size) throw new CodedError("disk-full", "there is not enough room to keep the system volume");
-				}
-				await keepImage(f, p, store, true, (b) => say(done + b));
-			} finally {
-				store.close();
-			}
+			await takeImage(files[i]!, p, true, codec, (b) => say(done + b));
 		});
-		done += f.size;
-		out.push(v);
+		done += p.bytes;
 	}
 	return out;
 }

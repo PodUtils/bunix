@@ -124,7 +124,7 @@ export class Saver {
 			try {
 				// After a page program ends, input can be due for a save before the next job sample.
 				if (step === "keep" && (allows?.("park") ?? true) && (this.unsavedInput || stalePark) && linkQuiet &&
-					(s.jobs === undefined || stalePark && s.jobs?.length === 0)) {
+					(s.jobs === undefined || s.jobs?.length === 0)) {
 					try {
 						await this.keep("park", allows);
 						return null;

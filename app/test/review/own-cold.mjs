@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: 0BSD
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildSync } from "esbuild";
 import { picture } from "../setup-steps.ts";
 import { ownRelease } from "../../src/setup/own.ts";
 import { PLAIN } from "../../src/setup/recipe.ts";
 import { newSetup } from "../../src/setup/state.ts";
+import { readFile as readGuestFile } from "../fsck.ts";
 import { main } from "../case.ts";
 import { Tab } from "../site.ts";
 
@@ -62,6 +65,33 @@ async function imported(x, tab) {
 	await tab.p.click("#setup button.main");
 	await tab.waitRunning();
 	return { id, volumes };
+}
+
+// Check the on-disk files before and after exporting a stopped machine.
+async function diskSnapshot(tab, id) {
+	return tab.p.evaluate(async id => {
+		const root = await (await navigator.storageBuckets.open("web-disk")).getDirectory();
+		const machines = await root.getDirectoryHandle("machines-2"), machine = await machines.getDirectoryHandle(id);
+		const files = [];
+		const visit = async (dir, path) => {
+			for await (const [name, entry] of dir.entries()) {
+				const key = path + name;
+				if (entry.kind === "directory") {
+					files.push(key + "/");
+					await visit(entry, key + "/");
+				} else {
+					const file = await entry.getFile(), hashes = [];
+					for (let i = 0; i < file.size; i += 1 << 20) {
+						const digest = await crypto.subtle.digest("SHA-256", await file.slice(i, i + (1 << 20)).arrayBuffer());
+						hashes.push(new Uint8Array(digest).toHex());
+					}
+					files.push([key, file.size, ...hashes].join(" "));
+				}
+			}
+		};
+		await visit(await machine.getDirectoryHandle("disks"), "");
+		return { files: files.sort(), imports: (await Array.fromAsync((await root.getDirectoryHandle("imports")).keys())).sort() };
+	}, id);
 }
 
 // Save closed files in a separate test directory so recovery can use a new browser process.
@@ -196,7 +226,7 @@ async function cold(x, mode, choose = false) {
 }
 
 /** Repair a private volume from a backup that predates the user's file. */
-async function repairFromBackup(x, pageFault, openDialog = false) {
+async function repairFromBackup(x, pageFault, openDialog = false, saveData = false) {
 	const tab = await x.tab("delete globalThis.showDirectoryPicker");
 	await tab.waitView("setup");
 	const { id, volumes } = await imported(x, tab);
@@ -229,7 +259,7 @@ async function repairFromBackup(x, pageFault, openDialog = false) {
 		x.s.forget();
 		if (openDialog) {
 			// The page owner supplies the startup call. Test the dialog separately from that entry point.
-			back = await Tab.open(x.b, { url: x.s.url + "?new" });
+			back = await Tab.open(x.b, { url: x.s.url + "?new" }, "delete globalThis.showDirectoryPicker");
 			await back.waitView("setup");
 			await back.p.evaluate(async id => {
 				const { checkOwnStart, lockName } = await import("/review-dialog.js");
@@ -245,7 +275,7 @@ async function repairFromBackup(x, pageFault, openDialog = false) {
 		x.match(state.words, reason, "explain the failed read");
 		x.match(state.words, damaged ? /layer|volume/i : /base|volume|system image/i, "identify the damaged system volume");
 		x.eq(x.s.asked.filter(path => path.startsWith(`/c/${volumes[damaged].digest}/`)), [], "no site request for private content");
-		const panel = state.dialog || openDialog ? back.p.locator("dialog[open]") : back.p;
+		const panel = state.dialog !== null ? back.p.locator("dialog[open]") : back.p;
 		const action = panel.getByRole("button", { name: /repair|choose.*copy|open.*copy|restore.*copy/i });
 		const choose = async file => {
 			const [picker] = await Promise.all([back.p.waitForEvent("filechooser"), action.click()]);
@@ -253,6 +283,22 @@ async function repairFromBackup(x, pageFault, openDialog = false) {
 		};
 		if (openDialog) {
 			await picture(back, "own-" + pageFault);
+			if (saveData) {
+				const beforeExport = await diskSnapshot(back, id);
+				const file = back.p.waitForEvent("download", { timeout: 120_000 });
+				await panel.getByRole("button", { name: "Save my data disk" }).click();
+				const dir = join(x.dir, "export");
+				mkdirSync(dir);
+				const archive = join(dir, "export.tar");
+				await (await file).saveAs(archive);
+				x.eq(execFileSync("tar", ["-tf", archive], { encoding: "utf8" }).trim(), "data.img", "one data disk in the archive");
+				execFileSync("tar", ["-xf", archive, "-C", dir, "data.img"], { timeout: 60_000 });
+				const bytes = readGuestFile(join(dir, "data.img"), "/home/user/after-backup");
+				x.eq(bytes.length, 8192, "exported file size");
+				x.eq(createHash("sha256").update(bytes).digest("hex"), sum.split(" ")[0], "exported user bytes");
+				x.eq(await diskSnapshot(back, id), beforeExport, "export preserved the source bytes and removed its temporary directory");
+				x.note("GNU tar extracted data.img. An ext4 reader read the current 8192-byte user file before any repair.");
+			}
 			await choose({ name: "incomplete.bunix", mimeType: "application/octet-stream", buffer: Buffer.from("incomplete") });
 			await back.p.getByRole("status").filter({ hasText: /copy is damaged/i }).waitFor();
 		}
@@ -306,6 +352,7 @@ const dialogSite = { first(_req, res, path) {
 } };
 
 await main({
+	"save-data": { options: dialogSite, run: x => repairFromBackup(x, "missing", true, true) },
 	"repair-dialog": { options: dialogSite, run: x => repairFromBackup(x, "damaged", true) },
 	"missing-dialog": { options: dialogSite, run: x => repairFromBackup(x, "missing", true) },
 	repair: { run: x => repairFromBackup(x) },

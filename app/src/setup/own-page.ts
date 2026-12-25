@@ -5,7 +5,7 @@ import { codeOf } from "../../../mem/src/codes.ts";
 import type { MachineRecord } from "../machines.ts";
 import type { App } from "../main.ts";
 import { part, type Release } from "../release.ts";
-import { onFiles } from "../store.ts";
+import { onFiles, saveFile } from "../store.ts";
 import { say, size } from "../words.ts";
 import { Messages } from "./asking.ts";
 import { h } from "./dom.ts";
@@ -114,15 +114,34 @@ export async function checkOwnStart(app: Pick<App, "base" | "content">, record: 
 	const status = h("p", { role: "status" });
 	const input = h("input", { type: "file", accept: ".bunix", hidden: true });
 	const choose = h("button", { className: "main", onclick: () => input.click() }, "Choose a whole copy");
+	const save = h("button", { className: "plain" }, "Save my data disk");
+	const canExport = record.state === "ready" && !record.storage?.base;
+	const explain = h("p", {}, "Without a whole copy, you can save the data disk. This needs temporary space in this browser. Extract data.img from the tar file and open it with an ext4 reader. Look under distros for your Linux, then open its upper folder.");
+	const busy = (working: boolean) => { choose.disabled = save.disabled = working; };
+	save.onclick = async () => {
+		if (save.disabled || stop.aborted) return;
+		busy(true);
+		status.textContent = "Preparing a copy of the data disk…";
+		try {
+			const result = await saveFile(`linux-data-${crypto.randomUUID()}.tar`, async to => {
+				await onFiles(app.base, { t: "save-own-data", machine: record.id, base: { image: system.image, layers: system.layers ?? [] }, to },
+					(done, all) => { status.textContent = `Saving the data disk: ${size(done)} of ${size(all)}.`; }, stop);
+			}, 0);
+			status.textContent = result === "saved" ? "The data disk was saved." : result === "download" ? "Check your downloads for the data disk." : "";
+		} catch (e) {
+			status.textContent = codeOf(e) === "disk-full" ? "There is too little space to save the data disk. Free space and try again."
+				: "The data disk could not be saved. Your original disk is still in this browser.";
+		} finally { busy(false); }
+	};
 	const home = h("a", { href: "?home" }, "Back to my machines");
-	const dialog = h("dialog", { "aria-labelledby": title.id }, title, detail, status, h("div", { className: "row" }, choose, home), input);
+	const dialog = h("dialog", { "aria-labelledby": title.id }, title, detail, canExport && explain, status, h("div", { className: "row" }, choose, canExport && save, home), input);
 	const done = Promise.withResolvers<void>();
 	const leave = () => done.reject(stop.reason);
 	input.onchange = async () => {
 		const file = input.files?.[0];
 		input.value = "";
 		if (!file || stop.aborted || choose.disabled) return;
-		choose.disabled = true;
+		busy(true);
 		status.textContent = "Checking the copy and repairing the system files…";
 		try {
 			if (await app.content.hold(() => onFiles(app.base, { t: "repair-own", base, codec, file }, undefined, stop))) {
@@ -135,7 +154,7 @@ export async function checkOwnStart(app: Pick<App, "base" | "content">, record: 
 			status.textContent = code === "disk-other" ? "This copy has different system files. Choose a whole copy of this Linux."
 				: code === "content-damaged" || code === "disk-damaged" ? "This copy is damaged. Choose another whole copy." : say(code);
 		} finally {
-			choose.disabled = false;
+			busy(false);
 		}
 	};
 	dialog.oncancel = e => { e.preventDefault(); home.click(); };

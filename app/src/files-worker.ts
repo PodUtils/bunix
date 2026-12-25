@@ -6,10 +6,13 @@
 // harms a machine that is there.
 
 import { copiesIn } from "../../disk/src/folder-copy.ts";
+import { BLOCK, CLUSTER, CLUSTER_BLOCKS } from "../../disk/src/format.ts";
+import { fix, type Fixed } from "../../disk/src/moment.ts";
+import { opfsHome } from "../../disk/src/opfs.ts";
 import { openDisk, switchDisk } from "../../disk/src/home.ts";
 import { importDisk } from "../../disk/src/image.ts";
 import { LayerDisk } from "../../disk/src/layer.ts";
-import { diskHome } from "../../disk/src/place.ts";
+import { diskDir, diskHome } from "../../disk/src/place.ts";
 import { ChunkStore } from "../../mem/src/chunkstore.ts";
 import { Codec } from "../../mem/src/codec.ts";
 import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
@@ -24,7 +27,7 @@ import { restoreCopyImage } from "./share/restore-copy.ts";
 import { COPY, userDir } from "./user-files.ts";
 import { describe, type Described } from "./image-hash.ts";
 import { holdsAll, keepImage } from "./image-store.ts";
-import { volumeFile } from "./import-files.ts";
+import { dropImport, holdImport, volumeFile } from "./import-files.ts";
 import { baseOf, diskRef, sameBase, type Base, type MachineId } from "./machines.ts";
 import { base64Bytes, type Named } from "./release.ts";
 import { sameWanted, type Wanted } from "./releases.ts";
@@ -43,7 +46,9 @@ export type FilesOrder =
 	| { t: "volumes"; place: string; count: number; codec: ArrayBuffer }
 	/** Check private system volumes before opening the guest. The list starts with its base. */
 	| { t: "check-own"; base: Named[]; codec: ArrayBuffer }
-	/** Restore only the private volumes from a matching whole backup. Never open the user disk. */
+	/** Export a copy of the stopped local data disk as a sparse ext4 image in a tar file. */
+	| { t: "save-own-data"; machine: MachineId; base: Base; to: FileSystemFileHandle }
+	/** Restore private volumes from a whole backup. */
 	| { t: "repair-own"; base: Named[]; codec: ArrayBuffer; file: Blob }
 	/** Whether the whole image and the layers after it in the list are on the disk, and each chunk of them can be read. */
 	| { t: "has"; base: Named[]; codec: ArrayBuffer }
@@ -78,6 +83,7 @@ export interface FilesAnswer {
 	volumes: Described[];
 	"check-own": { index: number; digest: string; reason: "missing" | "damaged" } | null;
 	"repair-own": boolean;
+	"save-own-data": true;
 	has: boolean;
 	/** Whether the whole base is on the disk now. */
 	write: { complete: boolean; imageFault?: Fault };
@@ -339,8 +345,115 @@ async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" 
 	return out;
 }
 
+/** The disk code can settle a checkpoint on open. Give it a private working copy. */
+async function copyDiskDirectory(from: FileSystemDirectoryHandle, to: FileSystemDirectoryHandle): Promise<void> {
+	for await (const [name, entry] of (from as FileSystemDirectoryHandle & { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+		if (isDir(entry)) await copyDiskDirectory(entry, await to.getDirectoryHandle(name, { create: true }));
+		else {
+			const file = await (entry as FileSystemFileHandle).getFile();
+			const out = await to.getFileHandle(name, { create: true });
+			await file.stream().pipeTo(await out.createWritable());
+		}
+	}
+}
+
+const ascii = new TextEncoder();
+const sector = (size: number) => Math.ceil(size / 512) * 512;
+
+/** The size field of a tar header allows 11 octal digits. GNU tar also accepts base 256. */
+function tarHeader(name: string, type: string, size: number): Uint8Array<ArrayBuffer> {
+	const h = new Uint8Array(512);
+	const field = (at: number, value: string) => h.set(ascii.encode(value), at);
+	field(0, name);
+	field(100, "0000600"); field(108, "0000000"); field(116, "0000000");
+	if (size < 8 ** 11) field(124, size.toString(8).padStart(11, "0"));
+	else {
+		h[124] = 0x80;
+		new DataView(h.buffer).setBigUint64(128, BigInt(size));
+	}
+	field(136, "00000000000"); field(148, "        "); field(156, type);
+	field(257, "ustar"); field(263, "00");
+	field(148, h.reduce((sum, b) => sum + b, 0).toString(8).padStart(6, "0") + "\0 ");
+	return h;
+}
+
+function pax(key: string, value: string): string {
+	const field = ` ${key}=${value}\n`;
+	let n = field.length + 1;
+	while (n !== field.length + String(n).length) n = field.length + String(n).length;
+	return n + field;
+}
+
+/** GNU sparse tar 1.0. Store only clusters with data. A tar reader restores the gaps. */
+async function writeDataImage(d: Fixed, out: FileSystemWritableFileStream): Promise<void> {
+	const extents: { at: number; bytes: number }[] = [];
+	let used = 0;
+	for (const { c } of d.parts()) {
+		const at = c * CLUSTER, bytes = Math.min(CLUSTER, d.size - at), last = extents.at(-1);
+		if (last && last.at + last.bytes === at) last.bytes += bytes;
+		else extents.push({ at, bytes });
+		used += bytes;
+	}
+	extents.push({ at: d.size, bytes: 0 });
+	const map = ascii.encode(extents.length + "\n" + extents.map(e => `${e.at}\n${e.bytes}\n`).join(""));
+	const meta = ascii.encode(pax("GNU.sparse.major", "1") + pax("GNU.sparse.minor", "0") +
+		pax("GNU.sparse.name", "data.img") + pax("GNU.sparse.realsize", String(d.size)));
+	const padded = async (bytes: Uint8Array<ArrayBuffer>) => {
+		await out.write(bytes);
+		await out.write(new Uint8Array(sector(bytes.length) - bytes.length));
+	};
+	await out.write(tarHeader("PaxHeaders/data.img", "x", meta.length));
+	await padded(meta);
+	await out.write(tarHeader("GNUSparseFile/data.img", "0", sector(map.length) + used));
+	await padded(map);
+	const packed = new Uint8Array(CLUSTER), cluster = new Uint8Array(CLUSTER), say = progress(used);
+	let done = 0;
+	for (const { c, parts } of d.parts()) {
+		const mask = await d.read(c, parts, packed);
+		cluster.fill(0);
+		for (let i = 0, at = 0; i < CLUSTER_BLOCKS; i++) if (mask & (1 << i)) {
+			cluster.set(packed.subarray(at, at + BLOCK), i * BLOCK);
+			at += BLOCK;
+		}
+		const bytes = Math.min(CLUSTER, d.size - c * CLUSTER);
+		await out.write(cluster.subarray(0, bytes));
+		say(done += bytes);
+	}
+	await out.write(new Uint8Array(sector(used) - used + 1024));
+}
+
+async function saveOwnData(o: FilesOrder & { t: "save-own-data" }): Promise<true> {
+	const place = crypto.randomUUID(), ref = diskRef(o.machine);
+	return holdImport(place, async () => {
+		const root = await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
+		const imports = await root.getDirectoryHandle("imports", { create: true });
+		const work = await imports.getDirectoryHandle(place, { create: true });
+		try {
+			await copyDiskDirectory((await diskDir(ref)).dir, work);
+			const { disk } = await openDisk(opfsHome(work, { flushWorker: false }), { ...ref, size: 0 });
+			try {
+				const base = baseOf(disk.super.identity);
+				if (!base || !sameBase(base, o.base)) throw new CodedError("disk-other", "the data disk belongs to another system");
+				const state = await fix(disk);
+				try {
+					const out = await o.to.createWritable({ mode: "exclusive" } as FileSystemCreateWritableOptions);
+					try {
+						if ((await o.to.getFile()).size) throw new CodedError("state", "choose a new file for the data disk");
+						await writeDataImage(state, out);
+						await out.close();
+					} catch (e) {
+						await out.abort().catch(() => {});
+						throw e;
+					}
+				} finally { state.end(); }
+			} finally { disk.close(); }
+		} finally { await dropImport(place); }
+		return true as const;
+	});
+}
+
 const run = (o: FilesOrder): Promise<FilesAnswer[keyof FilesAnswer]> =>
-	o.t === "check-own" ? checkOwn(o.base, o.codec) : o.t === "repair-own" ? repairOwn(o) :
+	o.t === "save-own-data" ? saveOwnData(o) : o.t === "check-own" ? checkOwn(o.base, o.codec) : o.t === "repair-own" ? repairOwn(o) :
 	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? hasAll(o.base, o.codec) : o.t === "volumes" ? keepVolumes(o) : o.t === "place" ? place(o) : o.t === "find" ? find(o.dir) : o.t === "unfold" ? unfold(o) : write(o);
 
 scope.onmessage = ({ data }) => {

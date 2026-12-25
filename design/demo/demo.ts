@@ -12,11 +12,14 @@
 import { Look } from "../../app/src/look.ts";
 import type { Release } from "../../app/src/release.ts";
 import { scene, type Life } from "../../app/src/scene.ts";
+import type { MachineRecord } from "../../app/src/machines.ts";
+import { fillOff, fillOthers } from "../../app/src/others.ts";
 import { PAGES, type Page } from "../../app/src/setup/frame.ts";
 import { Progress } from "../../app/src/setup/progress.ts";
 import type { Recipe } from "../../app/src/setup/recipe.ts";
 import { Wizard } from "../../app/src/setup/wizard.ts";
 import { dialog, el, onView, show, type View } from "../../app/src/ui.ts";
+import { words } from "../../app/src/words.ts";
 import { logo } from "../src/samples.ts";
 import { isDark } from "../src/theme.ts";
 import { pc, release, showTerminal } from "./made-up.ts";
@@ -140,7 +143,14 @@ addEventListener("keydown", (e) => { if (document.body.dataset.view === "home" &
 
 const view = q.get("view") ?? "welcome", life = q.get("life") as Life | null;
 if (view === "home") { tell(life ?? "asleep"); home(); }
-else if (view === "machine") { tell("awake"); look(); show("machine"); }
+else if (view === "off") {
+	const record = (o: Machine, id: string, more = {}) => ({ id, system: o.system, name: full(o), title: o.name ?? "", features: o.features ?? [], used: Date.now() - 9e7, ...more }) as unknown as MachineRecord;
+	tell("off");
+	el("off-text").textContent = words.off;
+	fillOff(record(machine, "0"));
+	fillOthers("off-others", [record({ system: "alpine", name: "Pocket Linux" }, "1"), record({ system: "arch", name: "Workshop" }, "2", { setup: {} })]);
+	show("off");
+} else if (view === "machine") { tell("awake"); look(); show("machine"); }
 else if (view === "problem") {
 	tell(life ?? "failed");
 	el("problem-list").innerHTML = "<p>This browser is too old. Linux needs Chrome, Edge or Brave of 2025 or later.</p><ol><li>Open the settings of the browser and look for an update.</li><li>Start the browser again, and open this page.</li></ol>";

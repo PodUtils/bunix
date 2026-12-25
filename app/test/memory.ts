@@ -18,8 +18,7 @@ const row = async (what: string, wait = 5000) => {
 try {
 	await row("an empty page", 3000);
 	const t = await Tab.open(b, s, "globalThis.bunixTest = { machine: { policy: false }, session: { keep: { visibleMs: 1e12 } } }");
-	await t.waitView("setup");
-	await t.p.evaluate("void bunix.first()");
+	await t.make();
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	for (;;) {

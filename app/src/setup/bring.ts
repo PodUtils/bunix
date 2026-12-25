@@ -11,7 +11,7 @@ import type { Feature } from "../release.ts";
 
 /** One call to Linux takes 64 KB with its arguments; base64 makes 4 of 3. */
 const PIECE = 45_000;
-const DIR = "/var/lib/bunix";
+const DIR = "/var/lib/bunix/desktop-install";
 
 /** The names of `brings` that the user has chosen already: they stay when ours goes. Written once, before the first of them comes. */
 const BEFORE = `mkdir -p ${DIR} && [ -e ${DIR}/chosen ] || { apt-mark showmanual "$@" >${DIR}/chosen.new && mv ${DIR}/chosen.new ${DIR}/chosen; }`;
@@ -41,7 +41,8 @@ export const INSTALL = `set -e
 cd ${DIR}
 dpkg --force-confold --force-confdef -i package.deb
 for p; do grep -qxF "$p" chosen || echo "$p"; done | xargs -r apt-mark auto
-rm -rf ${DIR}`;
+rm -f package.deb chosen
+rmdir --ignore-fail-on-non-empty ${DIR}`;
 
 const sh = async (m: Machine, script: string, args: string[], timeout: number): Promise<void> => {
 	const r = await m.exec({ file: "/bin/sh", args: ["-c", script, "sh", ...args], timeout });

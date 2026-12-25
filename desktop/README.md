@@ -39,6 +39,12 @@ with the desktop installed. `test/desk.ts` lists the lab settings.
 | `record.ts` | Counts the code that runs, for a pack (`aot/`) |
 | `../app/test/desktop.ts` | Start, reload, reopen, kill after a save, type during ten worker replacements, touch it with a finger and a pen, wake with a key and recover from an X crash |
 
+`/etc/asound.conf` mixes the sound of all programs, because the card of the page takes one program at a time.
+
+The programs describe their windows to a screen reader only after `web-desktop reader on` (the choice "Screen reader" of setup, with Orca and
+eSpeak NG). It is off without that choice: the description costs the first program of a session about 0.45 s and a quarter more instructions.
+Orca is in Linux and speaks through the sound of the page. A screen reader of the PC sees only the picture of the desktop.
+
 For the product test, build the site with `DESKTOP` set to the built `part`
 directory. Use a desktop image with its matching `.json` description. Set
 `MEMORY_MIB` to at least the value in `desktop/desktop.json`. Point `OUT`

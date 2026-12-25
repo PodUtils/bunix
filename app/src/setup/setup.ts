@@ -281,6 +281,7 @@ export class Setup {
 		try {
 			await runner.run();
 			stop.signal.throwIfAborted();
+			work.over();
 			app.note(`setup: ready, ${runner.resumed ? "it went on from the saved memory" : "it started from its disk"}`);
 			page.ready(record.name ?? "", Object.keys(runner.record.done), runner.record.left, runner.record.failed ?? [], () => {
 				this.busy = false;

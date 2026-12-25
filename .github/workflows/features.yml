@@ -1,4 +1,4 @@
-# The features of Debian as read-only layers, one small layer for each
+# The features of a system as read-only layers, one small layer for each
 # selection that setup offers, and the image that they fit to. The tool is
 # images/systems/ci.sh of podos; the features of the desktop come from
 # desktop/feature. A selection that is not in the list is not offered.
@@ -15,6 +15,11 @@ on:
         description: Selections, space-separated, features joined with "+" (empty - all of ALL below)
         type: string
         default: ""
+      system:
+        description: The system (Debian is the one of the release)
+        type: choice
+        options: [debian, ubuntu]
+        default: debian
       podos:
         description: Another commit of podos (empty - that of inputs.lock.json)
         type: string
@@ -28,6 +33,7 @@ permissions:
   contents: read
 
 env:
+  SYSTEM: ${{ inputs.system || 'debian' }}
   ALL: >-
     desktop desktop+firefox desktop+office desktop+firefox+office
     desktop+graphics+media desktop+firefox+graphics+media
@@ -35,7 +41,7 @@ env:
     code desktop+code desktop+firefox+code
 
 concurrency:
-  group: features-${{ github.ref }}
+  group: features-${{ inputs.system || 'debian' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -107,12 +113,12 @@ jobs:
           mkdir -p "$FEATURES"
           tar -xf "$RUNNER_TEMP/dl/features.tar" -C "$FEATURES"
           read -ra list <<<"$(echo $SELECTIONS)"
-          images/systems/ci.sh debian-features "${list[@]}"
+          images/systems/ci.sh "$SYSTEM-features" "${list[@]}"
           df -h "$RUNNER_TEMP"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: features-debian-arm64
-          path: ${{ runner.temp }}/images/out/debian-features-arm64
+          name: features-${{ env.SYSTEM }}-arm64
+          path: ${{ runner.temp }}/images/out/${{ env.SYSTEM }}-features-arm64
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -123,7 +129,7 @@ jobs:
   # in design/scene/photos/made.json with those of inputs.lock.json.
   photos:
     needs: layers
-    if: ${{ !cancelled() && (inputs.photos_of || needs.layers.result == 'success' && (!inputs.selections || contains(inputs.selections, 'desktop+firefox+office'))) }}
+    if: ${{ !cancelled() && inputs.system != 'ubuntu' && (inputs.photos_of || needs.layers.result == 'success' && (!inputs.selections || contains(inputs.selections, 'desktop+firefox+office'))) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     permissions:

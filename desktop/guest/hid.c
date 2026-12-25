@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 /* A touch screen and a pen, as HID devices that the service web-desktop-hid
  * makes with /dev/uhid. The kernel's own devices of the page have none of them.
- * X finds each one by itself; the page uses it when X has opened it, and the
- * pointer until then. */
+ * X finds each one by itself; the page uses it when X reads it (fingers.c), and
+ * the pointer until then. */
 #define _GNU_SOURCE
 #include "agent.h"
 
@@ -55,8 +55,7 @@ static struct { uint8_t id, down; uint8_t at[4]; } fingers[FINGERS];
 static void make(int kind)
 {
 	static const struct { const char *name; const uint8_t *d; size_t n; } what[] = {
-		/* GTK looks for "pen" in the names. */
-		{ "web touch screen", touch, sizeof touch }, { "web pen", pen, sizeof pen },
+		{ TOUCH_NAME, touch, sizeof touch }, { PEN_NAME, pen, sizeof pen },
 	};
 	struct uhid_event e = { .type = UHID_CREATE2 };
 	const uint8_t *d = what[kind].d;

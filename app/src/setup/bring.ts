@@ -18,10 +18,11 @@ const BEFORE = `mkdir -p ${DIR} && [ -e ${DIR}/chosen ] || { apt-mark showmanual
 const PUT = `[ "$2" != 0 ] || : >${DIR}/package.new
 printf %s "$1" | base64 -d >>${DIR}/package.new`;
 const WHOLE = `cd ${DIR} && echo "$1  package.new" | sha256sum -c --quiet && sync package.new && mv package.new package.deb`;
-/** What came only for our package is not a choice of the user, so it goes with it. */
+/** dpkg stops in the middle on a full disk, so there is a look at the room first. What came only for our package is not a choice of the user, so it goes with it. */
 export const INSTALL = `set -e
 cd ${DIR}
-echo ${DIR}/package.deb | /usr/lib/podos/guest-packages room
+need=$(dpkg-deb -f package.deb Installed-Size) free=$(df -Pk / | awk 'NR == 2 { print $4 }')
+[ $((need + 4096)) -lt "$free" ] || { echo "No space left: the package needs $need KiB, and $free KiB are free." >&2; exit 28; }
 dpkg --force-confold --force-confdef -i package.deb
 for p; do grep -qxF "$p" chosen || echo "$p"; done | xargs -r apt-mark auto
 rm -rf ${DIR}`;

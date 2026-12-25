@@ -69,8 +69,12 @@ export async function desktopVersion(m: Machine, timeout = 10_000): Promise<stri
 	if (r.exitCode !== 0) throw new CodedError("guest-refused", `the version of the desktop: ${r.exitCode}: ${r.stderr.slice(-300)}`);
 	return r.stdout.trim();
 }
-/** A version is "TIME+HASH" of its source. */
-export const newer = (offered: string, has: string): boolean => !!has && (Number(offered.split("+")[0]) || 0) > (Number(has.split("+")[0]) || 0);
+/** A version is "TIME+SUM": the time of its source, and a sum over its files. */
+export const newer = (offered: string, has: string): boolean => {
+	const [time, sum] = offered.split("+"), [was, old] = has.split("+");
+	// The sum is over the files. The time only says which of two is the later one.
+	return !!has && sum !== old && (Number(time) || 0) > (Number(was) || 0);
+};
 
 export const before = (m: Machine, brings: string[]): Promise<void> => sh(m, BEFORE, brings, 60_000);
 /** Nothing is torn: nothing happens. */

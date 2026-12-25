@@ -49,10 +49,11 @@ test("only a Linux with the desktop gets a screen, whether it came in a layer or
 	assert.equal(screenFor({ ...p, features: {} } as System, []), p.desktop, "an image that has one by itself");
 });
 
-test("a desktop is newer by the time of its source, and a layer from before versions is older than all", () => {
+test("a desktop is newer only when its files differ; the time of the source says which one, and a layer from before versions is older than all", () => {
 	assert.ok(newer("2+b", "1+a"));
 	assert.ok(newer("2+b", "0"));
 	assert.ok(!newer("2+b", "2+c"), "built again from the same source");
+	assert.ok(!newer("3+b", "2+b"), "the same files from a later commit");
 	assert.ok(!newer("2+b", "3+a"), "the site went back");
 	assert.ok(!newer("2+b", ""), "no desktop, or Linux did not say");
 });

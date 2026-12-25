@@ -197,15 +197,17 @@ for (const p of all) {
 			if (of.length) parts[d]!.of = of;
 			written.set(file, d);
 		}
-		const memory = memoryFor({ memoryMiB, desktop, features: p.features }, selection.features);
-		const { golden } = await goldenFor(target ? gdir : join(gdir, key), selection.layers, memory, !!target);
-		selections.push({ ...selection, golden });
+		selections.push(selection);
 		if (!desktop && selection.features.includes("desktop")) throw new Error(`${p.id}: setup offers a desktop, and the page has no part to open it. Set DESKTOP`);
 	}
 	systems[p.id] = {
 		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p, selections, process.env.FEATURES === "all"), ...(selections.length ? { selections } : {}),
 		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
+	for (const s of selections) {
+		const dir = target ? gdir : join(gdir, s.features.join("+"));
+		s.golden = (await goldenFor(dir, s.layers, memoryFor(systems[p.id]!, s.features), !!target)).golden;
+	}
 }
 const release: Release = { format: 1, title: all.map((p) => p.root.id).join(", "), system: all[0]!.id, systems, parts };
 origins();

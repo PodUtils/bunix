@@ -74,6 +74,8 @@ async function everything(x: Bench): Promise<void> {
 	x.eq(await t.p.evaluate("bunix.record.features"), ["tools", "jq"], "the record");
 }
 
+/** Bytes a second: 320 Mbit/s. A test server on the same PC is so quick that the page does not take its two pieces for a measurement (measure.ts), and then it names no time. */
+const LINE = 40e6;
 /** "Text only" on the first page: its size and time, and a Linux without a desktop. */
 async function light(x: Bench): Promise<void> {
 	const t = await open(x), words = (id: string) => t.p.evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`) as Promise<string>;
@@ -114,4 +116,4 @@ async function dark(x: Bench): Promise<void> {
 	(x as { dir: string }).dir = dir;
 }
 
-export const choices: Record<string, Case> = { everything: { run: everything }, light: { run: light }, dark: { run: dark } };
+export const choices: Record<string, Case> = { everything: { run: everything }, light: { options: { rate: LINE }, run: light }, dark: { run: dark } };

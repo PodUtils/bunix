@@ -13,6 +13,8 @@
 // source of the content (deploy/worker.ts). Also the page itself: the shell,
 // sw.js, relay.json.
 // --page: a page that is not the one we built is always a fault.
+// HTTP 429 (too many requests from here) is asked again after a pause, and the
+// result says how many there were. One that stays is a fault.
 // Exit codes: 0 all good, 1 not, 2 the check could not run, 64 usage.
 import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
@@ -23,11 +25,22 @@ const base = positionals[0] ?? "https://bunix.ajam.dev/", sha256 = (b) => create
 const bad = [], places = new Set();
 let asked = 0, bytes = 0;
 
+/** The host answers 429 when one address asks very often in a short time: two rounds over a large release do that. It says nothing about the file, so all requests wait, and this one is asked again. */
+const PAUSES = [15_000, 30_000, 60_000];
+let quick = 0, calm = Promise.resolve();
+
 /** Requests with no answer that came at the second try. */
 const late = [];
 /** The page asks again when nobody answers, so one silent connection is no fault of the site. More than three are. */
 async function ask(path, method = "GET") {
-	const r = await askOnce(path, method);
+	await calm;
+	let r = await askOnce(path, method);
+	if (r.status === 429) quick++;
+	for (const ms of PAUSES) {
+		if (r.status !== 429) break;
+		await (calm = new Promise((done) => setTimeout(done, ms)));
+		r = await askOnce(path, method);
+	}
 	if (r.status) return r;
 	await new Promise((done) => setTimeout(done, 3000));
 	const again = await askOnce(path, method);
@@ -110,6 +123,7 @@ try {
 	let n = 0;
 	for (let i = 0; i < Number(v.rounds); i++) n = await round();
 	console.log(`check-live: ${base}: ${n} files of releases, ${asked} requests, ${(bytes / 1e6).toFixed(0)} MB, ${v.from ? `source ${v.from}, ` : ""}places ${[...places].join(" ")}: ${bad.length ? `${bad.length} NOT GOOD` : "all good"}`);
+	if (quick) console.log(`check-live: ${quick} requests came too quickly for the host (429) and were asked again after a pause`);
 	for (const l of late.slice(0, 5)) console.log(`check-live: ${l}`);
 	for (const b of [...new Set(bad)].slice(0, 30)) console.log(`check-live: ${b}`);
 	process.exit(bad.length ? 1 : 0);

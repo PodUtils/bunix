@@ -33,14 +33,15 @@ function welcome(w: Wizard): View {
 	const t = text.welcome, { pc } = w, usual = w.usual, cost = w.cost(usual), secs = w.seconds(usual), warn = (id: string) => pc.warnings.find((p) => p.id === id);
 	const steps = (id: string) => { const p = warn(id); return p?.steps.length ? [h("ol", {}, p.steps.map((s) => h("li", {}, s)))] : []; };
 	const space = warn("space") ?? warn("low"), others = pc.warnings.filter((p) => p !== space && p.id !== "memory");
-	const good = !warn("memory") && !space && !others.length;
+	const good = !warn("memory") && !space && !others.length, { light } = w, less = light && w.cost(light), sooner = light && w.seconds(light);
 	return {
 		title: pc.another ? text.home.addTitle : t.title, lead: pc.another ? text.home.addLead : t.lead(pc.os),
 		body: [
 			h("p", { className: "offer", id: "setup-offer" }, t.what(inWords(w, usual), size(cost.parts + cost.packages), size(cost.needs), secs === null ? null : time(secs))),
 		],
 		main: { text: t.main, run: () => w.quick() },
-		side: [...(pc.another ? [plain(text.home.back, () => location.assign("?home"), "setup-home")] : []), plain(t.own, () => w.next(), "setup-own"), plain(t.open, () => w.owner.openSaved(), "setup-open")],
+		side: [...(pc.another ? [plain(text.home.back, () => location.assign("?home"), "setup-home")] : []),
+			...(light && less ? [plain(t.text(size(less.parts + less.packages), sooner === null ? null : time(sooner)), () => w.quick(light), "setup-text")] : []), plain(t.own, () => w.next(), "setup-own"), plain(t.open, () => w.owner.openSaved(), "setup-open")],
 		after: [
 			// One line when all is good. It is open when the user must do something.
 			h("details", { className: "pc-check", id: "setup-check", open: !good }, h("summary", { "data-is": good ? "ok" : "look" }, good ? t.allGood : t.check), h("ul", { className: "checks" },
@@ -98,7 +99,7 @@ function use(w: Wizard): View {
 	const suggestDesktop = recommended({ ...w.release, system: w.recipe.system }, w.pc.settings, gib).features.includes("desktop");
 	const all: Card[] = [
 		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop", w.pc.here)), sizes(true)), picture: desktopPicture(), recommended: suggestDesktop },
-		{ id: "terminal", ...t.terminal, foot: t.less(sizes(false)), picture: terminalPicture(), recommended: !suggestDesktop },
+		{ id: "terminal", ...t.terminal, foot: t.less(size(w.cost({ system: w.recipe.system, features: choose(p.features ?? {}, w.recipe.features, "desktop", false) }).parts), sizes(false)), picture: terminalPicture(), recommended: !suggestDesktop },
 	];
 	return { title: t.title, lead: t.lead, body: [cards("use", t.title, all, w.desktop ? "desktop" : "terminal", (id) => w.feature("desktop", id === "desktop"))], main: next(w), side: back(w) };
 }

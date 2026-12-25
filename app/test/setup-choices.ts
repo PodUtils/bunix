@@ -3,9 +3,10 @@
 // one of several, a program by its name; and the way back later. setup.ts
 // runs them.
 
+import { join } from "node:path";
 import type { Bench, Case } from "./case.ts";
-import { open, own, page, picture, ready, text, until } from "./setup-steps.ts";
-import type { Tab } from "./site.ts";
+import { open, own, page, picture, press, ready, text, until, works } from "./setup-steps.ts";
+import { sleep, type Tab } from "./site.ts";
 
 const on = (page: string) => `document.getElementById('setup').dataset.page === '${page}'`;
 /** The rows that the user sees. */
@@ -73,4 +74,44 @@ async function everything(x: Bench): Promise<void> {
 	x.eq(await t.p.evaluate("bunix.record.features"), ["tools", "jq"], "the record");
 }
 
-export const choices: Record<string, Case> = { everything: { run: everything } };
+/** "Text only" on the first page: its size and time, and a Linux without a desktop. */
+async function light(x: Bench): Promise<void> {
+	const t = await open(x), words = (id: string) => t.p.evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`) as Promise<string>;
+	await until(t, "the time on this line, at both", "/ Setup takes /.test(document.getElementById('setup-offer').textContent) && / MB, (about|less)/.test(document.getElementById('setup-text').textContent)", 60_000);
+	const full = Number(/about (\d+) MB/.exec(await words("setup-offer"))?.[1]), less = Number(/only: (\d+) MB/.exec(await words("setup-text"))?.[1]);
+	x.ok(less > 0 && less < full, `text only is smaller: ${less} of ${full} MB`);
+	await own(t, "use");
+	x.match(await t.p.evaluate("document.getElementById('setup').innerText") as string, new RegExp(`Downloads ${less} MB in all\\.`), "the same size on the page of the desktop");
+	await t.p.goto(x.s.url);
+	await until(t, "the first page", "document.getElementById('setup').dataset.page === 'welcome'", 60_000);
+	await t.p.click("#setup-text");
+	await ready(x, t);
+	await works(x, t, []);
+}
+
+const LOOK = "/home/user/.config/bunix/look.conf";
+/** The desktop opens as the page has shown it: dark on a dark page, and with no word about it on a light one. */
+async function dark(x: Bench): Promise<void> {
+	const dir = x.dir;
+	for (const colorScheme of ["dark", "light"]) {
+		(x as { dir: string }).dir = `${dir}-${colorScheme}`;
+		await x.b.close();
+		await x.browser();
+		const t = await open(x);
+		await (t.p as unknown as { emulateMedia(o: object): Promise<void> }).emulateMedia({ colorScheme });
+		await press(x, t, ["welcome"]);
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		x.eq(await t.must(`grep ^dark ${LOOK}; stat -c %U ${LOOK} 2>/dev/null; true`), colorScheme === "dark" ? "dark 1\nuser" : "", colorScheme);
+		// The bar reads that at its start, and sets the windows and the programs to it.
+		await t.p.click("#m-desktop");
+		const theme = () => t.must("sed -n 's/^gtk-theme-name=//p' /home/user/.config/gtk-3.0/settings.ini 2>/dev/null; true");
+		for (const end = Date.now() + 90_000; !await theme(); await sleep(500)) x.ok(Date.now() < end, "the desktop started");
+		x.eq(await theme(), `bunix-${colorScheme}`, "the look of the desktop");
+		await sleep(5000);
+		if (process.env.PICTURES) await t.p.screenshot({ path: join(process.env.PICTURES, `desktop-${colorScheme}.png`) });
+	}
+	(x as { dir: string }).dir = dir;
+}
+
+export const choices: Record<string, Case> = { everything: { run: everything }, light: { run: light }, dark: { run: dark } };

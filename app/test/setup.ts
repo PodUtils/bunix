@@ -11,6 +11,8 @@
 //   line      the site and the internet go away in the middle of the download
 //   late      the line goes away while Linux starts, and while it installs a program
 //   early     a slow line: Linux is ready before all of it is here, and later it starts without internet
+//   away      the long download on a slow line: the progress goes on, and a closed or killed tab goes on where it was
+//   light     "text only" on the first page: its size beside the button, and a Linux without a desktop
 //   hole      two pieces of the image do not come: setup waits for the one that it needs, and nobody is asked; without the other one
 //             Linux is ready, and the page does not promise a start without internet until it is there
 //   room      the drive gets full while the rest comes: the page says that it is the drive
@@ -340,31 +342,6 @@ async function slowLogin(x: Bench): Promise<void> {
 	x.eq((seen.match(/Welcome to your Linux/g) ?? []).length, 1, "greetings");
 }
 
-const LOOK = "/home/user/.config/bunix/look.conf";
-/** The desktop opens as the page has shown it: dark on a dark page, and with no word about it on a light one. */
-async function dark(x: Bench): Promise<void> {
-	const dir = x.dir;
-	for (const colorScheme of ["dark", "light"]) {
-		(x as { dir: string }).dir = `${dir}-${colorScheme}`;
-		await x.b.close();
-		await x.browser();
-		const t = await open(x);
-		await (t.p as unknown as { emulateMedia(o: object): Promise<void> }).emulateMedia({ colorScheme });
-		await press(x, t, ["welcome"]);
-		await t.p.click("#setup button.main");
-		await t.waitRunning();
-		x.eq(await t.must(`grep ^dark ${LOOK}; stat -c %U ${LOOK} 2>/dev/null; true`), colorScheme === "dark" ? "dark 1\nuser" : "", colorScheme);
-		// The bar reads that at its start, and sets the windows and the programs to it.
-		await t.p.click("#m-desktop");
-		const theme = () => t.must("sed -n 's/^gtk-theme-name=//p' /home/user/.config/gtk-3.0/settings.ini 2>/dev/null; true");
-		for (const end = Date.now() + 90_000; !await theme(); await sleep(500)) x.ok(Date.now() < end, "the desktop started");
-		x.eq(await theme(), `bunix-${colorScheme}`, "the look of the desktop");
-		await sleep(5000);
-		if (process.env.PICTURES) await t.p.screenshot({ path: join(process.env.PICTURES, `desktop-${colorScheme}.png`) });
-	}
-	(x as { dir: string }).dir = dir;
-}
-
 async function checkTime(x: Bench): Promise<void> {
 	const t = await x.first(), p = x.s.main;
 	await t.waitRunning();
@@ -400,7 +377,6 @@ await main({
 		await press(x, t, ["welcome"]);
 		await works(x, t, await usual(x, t));
 	} },
-	dark: { run: dark },
 	choose: { run: (x) => choose(x, "tools", "as it is") },
 	python: { run: (x) => choose(x, "python", "terminal") },
 	kill: { run: (x) => kill(x, CUTS) },

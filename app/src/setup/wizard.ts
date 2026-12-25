@@ -95,6 +95,11 @@ export class Wizard {
 	get usual(): Recipe {
 		return recommended(this.release, this.pc.settings, this.pc.memoryGiB);
 	}
+	/** The same without a desktop, for a slow line. Null: the usual one has none. */
+	get light(): Recipe | null {
+		const x = this.usual, features = choose(this.release.systems[x.system]!.features ?? {}, x.features, "desktop", false);
+		return x.features.includes("desktop") ? { ...x, features } : null;
+	}
 	get system(): System {
 		return this.release.systems[this.recipe.system]!;
 	}
@@ -140,8 +145,8 @@ export class Wizard {
 		this.pc.rate = rate;
 		this.tried = true;
 		if (this.#file || this.#events.signal.aborted || !["welcome", "summary"].includes(this.page)) return;
-		const now = drawView(VIEWS[this.page](this));
-		for (const id of ["setup-offer", "setup-time"]) {
+		const v = VIEWS[this.page](this), now = h("div", {}, drawView(v), v.side ?? []);
+		for (const id of ["setup-offer", "setup-text", "setup-time"]) {
 			const old = this.root.querySelector(`#${id}`), next = now.querySelector(`#${id}`);
 			if (old && next) old.replaceChildren(...next.childNodes);
 		}
@@ -163,9 +168,9 @@ export class Wizard {
 		}
 	}
 
-	/** The recommended way: from the first page straight to the installation. */
-	quick(): void {
-		this.recipe = this.usual;
+	/** The recommended way, or the light one: from the first page straight to the installation. */
+	quick(x: Recipe = this.usual): void {
+		this.recipe = x;
 		void this.#install(this.recipe, true);
 	}
 

@@ -5,9 +5,10 @@
 //
 //   node app/test/visits.ts [ROUNDS]      OUT: the site of one system
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { join } from "node:path";
+import { createReadStream, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { forGolden, setupGolden } from "../systems/golden-choice.ts";
 import { withSelection } from "../systems/layers.ts";
 import type { Release } from "../src/release.ts";
@@ -146,6 +147,37 @@ async function firstGolden(desktop: boolean): Promise<number> {
 		await site.stop();
 		drop(dir);
 	}
+}
+
+/** A stale selection copy must cost the same page bytes as an absent copy. */
+if (process.argv[2] === "--rejected-golden") {
+	const work = resolve(process.env.WORK!), source = new TestSite(), p = source.main;
+	const choice = p.selections?.[0];
+	assert.ok(p.golden && choice, "build a plain golden and publish a selection first");
+	const temp = mkdtempSync(join(work, "test-rejected-"));
+	try {
+		const out = join(temp, "site"), dir = join(temp, "golden", source.release.system);
+		for (const file of ["sdk", "codec.wasm"]) symlinkSync(join(work, file), join(temp, file));
+		mkdirSync(dir, { recursive: true });
+		const env: NodeJS.ProcessEnv = { ...process.env, WORK: temp, OUT: out };
+		if (p.desktop) env.DESKTOP ??= join(work, "desktop/part");
+		const build = () => {
+			execFileSync("sh", [join(import.meta.dirname, "../build.sh"), "page"], { stdio: "inherit", env });
+			const pointer = JSON.parse(readFileSync(join(out, "site.json"), "utf8"));
+			const r: Release = JSON.parse(readFileSync(join(out, "c", pointer.release, "release.json"), "utf8"));
+			assert.ok(r.systems[r.system]!.selections?.length);
+			assert.ok(r.systems[r.system]!.selections!.every(s => !s.golden));
+			return pointer.build as string;
+		};
+		const expected = build();
+		// The plain copy has a valid header and a disk. Its layer list is wrong.
+		symlinkSync(join(work, "golden", source.release.system), join(dir, choice.features.join("+")), "dir");
+		assert.equal(build(), expected, "a refused golden changed the published page");
+		console.log("The build ID matches with the selection copy absent and refused.");
+	} finally {
+		rmSync(temp, { recursive: true, force: true });
+	}
+	process.exit(0);
 }
 
 if (process.argv[2] === "--desktop-first") {

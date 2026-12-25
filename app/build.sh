@@ -55,24 +55,12 @@ bundle() {
 		"--external:node:*" "--alias:unkernel-sdk=$work/sdk/js" --outdir="$dir" --entry-names='[name]' --log-level=warning
 }
 
-# Only a site with a published, built selection golden needs its setup code.
-page_scripts() {
-	if [ -n "${LAYERS:-}" ]; then
-		golden_page=$(node "$here/systems/goldens.ts" --page)
-		if [ "$golden_page" = yes ]; then
-			NODE_PATH="$NODE_PATH_DIR" node "$here/systems/bundle-goldens.ts" "$work/page" "$@"
-			return
-		fi
-	fi
-	bundle "$work/page" "$@"
-}
-
 step_page() {
 	: "${UNKERNEL_WASM:?set UNKERNEL_WASM}" "${IMAGE:?set IMAGE}"
 	export UNKERNEL_WASM IMAGE
 	rm -rf "$work/page"
 	mkdir -p "$work/page"
-	page_scripts "app=$here/src/main.ts" "keys-early=$here/src/keys-early.ts" "vm-worker=$here/src/vm-worker.ts" "net-worker=$here/src/net-worker.ts" \
+	bundle "$work/page" "app=$here/src/main.ts" "keys-early=$here/src/keys-early.ts" "vm-worker=$here/src/vm-worker.ts" "net-worker=$here/src/net-worker.ts" \
 		"files-worker=$here/src/files-worker.ts" "load-worker=$here/src/setup/load-worker.ts" "probe-worker=$here/src/probe.ts" "cpu-worker=$work/sdk/js/web/web-cpu-entry.ts"
 	# The look (design/): its style sheets, its fonts, and real pictures of the systems. The CSS and the code name them beside themselves.
 	look=$here/../design

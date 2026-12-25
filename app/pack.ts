@@ -130,7 +130,7 @@ const RUNTIME = ["vm-worker.js", "cpu-worker.js", "codec.wasm"];
 const sdkId = readFileSync(join(work, "sdk/id"), "utf8").trim(), runtime = several("runtime", "prompt", join(work, "page"), RUNTIME);
 /** This one is a part of the page itself: it takes the keys of the user from the first moment, and a request would cost time. */
 const EARLY = "keys-early.js";
-const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f) && f !== EARLY && f !== "stage.js").sort(), scriptBytes = scripts.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
+const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f) && f !== EARLY && f !== "stage.js").sort();
 
 /** The SDK says what a kernel and a pack expect of each other (js/core/pack.ts). */
 const { kernelPackAbi, packAbiId, packAbout } = await import(pathToFileURL(join(work, "sdk/js/core/pack.ts")).href) as {
@@ -205,13 +205,18 @@ for (const p of all) {
 	}
 	systems[p.id] = {
 		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p, selections, process.env.FEATURES === "all"), ...(selections.length ? { selections } : {}),
-		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
+		firstBytes: parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,
 	};
 	for (const s of selections) {
 		const dir = target ? gdir : join(gdir, s.features.join("+"));
 		s.golden = (await goldenFor(dir, s.layers, memoryFor(systems[p.id]!, s.features), !!target)).golden;
 	}
 }
+const selectedCopy = !process.env.GOLDEN_SELECTION && Object.values(systems).some(p => p.selections?.some(s => s.golden));
+const appFile = selectedCopy ? await (await import("./systems/bundle-goldens.ts")).goldenApp(work) : join(work, "page/app.js");
+const scriptFile = (name: string) => name === "app.js" ? appFile : join(work, "page", name);
+const scriptBytes = scripts.reduce((n, f) => n + statSync(scriptFile(f)).size, 0);
+for (const system of Object.values(systems)) system.firstBytes += scriptBytes;
 const release: Release = { format: 1, title: all.map((p) => p.root.id).join(", "), system: all[0]!.id, systems, parts };
 origins();
 if (process.env.GOLDEN_SELECTION) {
@@ -234,11 +239,11 @@ pictures.push({ name: "scene/stage.js", path: join(work, "page/stage.js") });
 const sceneHashes = Object.fromEntries(pictures.map(f => [f.name, sha256(readFileSync(f.path))]));
 const worker = readFileSync(join(here, "../design/src/offline.ts"), "utf8");
 
-const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, worker, JSON.stringify(sceneHashes), ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
+const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(scriptFile(f)))}`), page, name, worker, JSON.stringify(sceneHashes), ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
 mkdirSync(join(out, base), { recursive: true });
-for (const f of scripts) cpSync(join(work, "page", f), join(out, base, f));
+for (const f of scripts) cpSync(scriptFile(f), join(out, base, f));
 for (const f of pictures) cpSync(f.path, join(out, base, f.name));
 writeFileSync(join(out, "index.html"), page.replaceAll("%BASE%", base));
 for (const f of statics) copyFileSync(place(f), join(out, f));

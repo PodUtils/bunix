@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: 0BSD
 // Run the normal template and copy checks on each published disk selection.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import type { Release } from "../src/release.ts";
-import { canBeGolden, packages, publishedSelections } from "../systems.ts";
+import { canBeGolden, packages } from "../systems.ts";
 import { snapshotLayers } from "./snapshot-layers.ts";
 
 const app = resolve(import.meta.dirname, ".."), work = resolve(process.env.WORK!), out = resolve(process.env.OUT!);
-if (process.argv[2] === "--page") {
-	const available = packages().some(p => canBeGolden(p) && publishedSelections(p).some(({ selection }) =>
-		existsSync(join(work, "golden", p.id, selection.features.join("+"), "golden.bin"))));
-	if (available) console.log("yes");
-	process.exit(0);
-}
 const { release: digest } = JSON.parse(readFileSync(join(out, "site.json"), "utf8"));
 const release: Release = JSON.parse(readFileSync(join(out, "c", digest, "release.json"), "utf8"));
 const dirs = (process.env.SYSTEMS ?? join(app, "systems/debian")).split(delimiter).filter(Boolean);

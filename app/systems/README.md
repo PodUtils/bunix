@@ -60,3 +60,5 @@ For a site with the desktop-only selection, run
 Run `node app/test/visits.ts --desktop-first 5` to measure five pairs of
 first starts. Each start has a new profile. The clock runs until a shell
 command answers. The limit is 1,000 ms for the median paired difference.
+Run `node app/test/visits.ts --rejected-golden` to put the plain copy in a
+selection directory. The page build must match the build with no copy there.

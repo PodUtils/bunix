@@ -364,6 +364,14 @@ samples and the number the kernel dropped. Sampling gives instruction
 shares. It does not measure seconds or the cost of a guest instruction.
 Use the ordinary site for the time and memory gates.
 
+To select code for the drawn window, set `FIREFOX_SAMPLE_UNTIL=toolbar`
+and use a fresh `FIREFOX_SAMPLES` directory. The test stops the sampler
+when it observes the navigation toolbar. The request reaches the guest
+worker after that observation. The test still verifies page content and
+the foreground process. The first file is `stock-1-first-toolbar.json`.
+Use it as the profile input below. The default profile ends at page
+content. Keep the endpoint and sample digest with each candidate.
+
 ### Build a pack from sampled Firefox functions
 
 Use the `stock-1-first.json` sample from the diagnostic site. Put copies

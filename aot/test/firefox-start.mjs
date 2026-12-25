@@ -15,6 +15,10 @@ assert.ok(Number.isSafeInteger(rounds) && rounds > 0, 'give a positive round cou
 const trial = process.argv[3] ?? 'stock';
 assert.ok(['stock', 'saved-desktop', 'saved-window', 'no-network', 'prepared-profile'].includes(trial), 'choose stock, saved-desktop, saved-window, no-network or prepared-profile');
 assert.ok(process.argv.length <= 4, 'too many arguments');
+const sampleDir = process.env.FIREFOX_SAMPLES;
+const sampleUntil = process.env.FIREFOX_SAMPLE_UNTIL ?? 'page';
+assert.ok(['page', 'toolbar'].includes(sampleUntil), 'choose page or toolbar as the sample endpoint');
+assert.ok(sampleDir || sampleUntil === 'page', 'set FIREFOX_SAMPLES for a toolbar profile');
 const screen = 'document.querySelector("#desktop canvas")';
 const now = t => t.p.evaluate('performance.now()');
 
@@ -161,7 +165,6 @@ async function showFirefox(x, t, phase, round, saved) {
   assert.equal(await t.p.evaluate(painted), false, 'start page already visible');
   assert.equal(await t.p.evaluate(toolbar), false, 'Firefox toolbar already visible');
   const before = {...await guestStats(t), ...await vmStats(t)};
-  const sampleDir = process.env.FIREFOX_SAMPLES;
   const at = await button(t, '');
   await t.p.mouse.move(...at);
   await sleep(150);
@@ -172,7 +175,7 @@ async function showFirefox(x, t, phase, round, saved) {
   assert.ok(Number.isFinite(start));
   const deadline = Date.now() + 360000;
   let inspectAt = Date.now() + 15000;
-  let windowAt = null, contentAt;
+  let windowAt = null, contentAt, profile;
   for (;;) {
     const sample = await t.p.evaluate(`(() => {
       const chrome = ${windowAt === null ? toolbar : 'false'} ? performance.now() : null;
@@ -181,6 +184,9 @@ async function showFirefox(x, t, phase, round, saved) {
     })()`);
     windowAt ??= sample.chrome;
     contentAt = sample.content;
+    if (sample.chrome !== null && sampleDir && sampleUntil === 'toolbar') {
+      profile = await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");
+    }
     if (contentAt !== null) break;
     if (Date.now() >= deadline) {
       console.log(await t.must("journalctl -b --no-pager -n 200 | grep -iE 'firefox|oom-kill|segfault' | tail -10"));
@@ -200,7 +206,10 @@ async function showFirefox(x, t, phase, round, saved) {
   }
   const ms = Math.round(contentAt - start);
   const windowMs = windowAt === null ? null : Math.round(windowAt - start);
-  const profile = sampleDir && await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");
+  if (sampleDir) {
+    if (sampleUntil === 'page') profile = await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");
+    assert.ok(profile, `missing ${sampleUntil} instruction profile`);
+  }
   const after = {...await vmStats(t), ...await guestStats(t)};
   assert.match(await t.must('DISPLAY=:0 icesh -f getWindowTitle', 'user'), /Mozilla Firefox/i);
   const rendererMiB = rendererMemory(x);
@@ -210,9 +219,10 @@ async function showFirefox(x, t, phase, round, saved) {
   if (profile) {
     const site = x.s.site;
     mkdirSync(sampleDir, {recursive: true});
-    writeFileSync(join(sampleDir, `${trial}-${round}-${phase}.json`),
-      JSON.stringify({trial, round, phase, release: site.release, build: site.build, ...profile}), {flag: 'wx'});
-    console.log(`${phase}: ${profile.samples} guest instruction samples, ${profile.dropped} dropped`);
+    const suffix = sampleUntil === 'toolbar' ? '-toolbar' : '';
+    writeFileSync(join(sampleDir, `${trial}-${round}-${phase}${suffix}.json`),
+      JSON.stringify({trial, round, phase, endpoint: sampleUntil, release: site.release, build: site.build, ...profile}), {flag: 'wx'});
+    console.log(`${phase} ${sampleUntil}: ${profile.samples} guest instruction samples, ${profile.dropped} dropped`);
   }
   console.log(JSON.stringify({trial, round, phase, ms, windowMs, before, after, rendererMiB}));
   return {ms, windowMs};

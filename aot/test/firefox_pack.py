@@ -89,11 +89,14 @@ def main():
     report = json.loads(raw)
     if report["phase"] != "first" or report["trial"] != "stock":
         p.error("use a stock first-launch sample")
+    endpoint = report.get("endpoint", "page")
+    if endpoint not in ("page", "toolbar"):
+        p.error("unknown Firefox sample endpoint")
     images, digests, ranked = functions(a.root.resolve(), a.files, weight(report))
     chosen = select(ranked, a.words)
     words = sum(r["words"] for r in chosen)
     observed = sum(r["samples"] for r in chosen)
-    result = dict(release=report["release"], sampleSha256=hashlib.sha256(raw).hexdigest(),
+    result = dict(release=report["release"], endpoint=endpoint, sampleSha256=hashlib.sha256(raw).hexdigest(),
                   elfs=digests, totalSamples=report["samples"], selectedSamples=observed,
                   sourceWords=words, functions=chosen)
     print(f"{len(chosen)} functions, {words} source words, {observed} of {report['samples']} samples", flush=True)

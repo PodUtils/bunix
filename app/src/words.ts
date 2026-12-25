@@ -211,6 +211,7 @@ const EN = {
 		"disk-changed": "The file your Linux runs from has changed or another file has replaced it. Your Linux stopped before it could mix up the two disks. Put the right file back or choose \"Choose the file\". Your changes are safe in this browser.",
 		"content-offline": "The site didn't respond. Try again in a minute.",
 		"content-missing": "The site doesn't have a file your Linux needs. Try again later.",
+		"layer-missing": "Some files of your programs are incomplete, and the site doesn't send the rest. Try again in a minute.",
 		"content-damaged": "The site sent a damaged file. Your Linux didn't use it. Try again in a minute.",
 		"no-memory": "This PC doesn't have enough free memory to start Linux right now. Close other programs or tabs, then try again.",
 		"guest-fault": "Your Linux stopped every time it tried to start.",

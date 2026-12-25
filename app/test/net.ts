@@ -154,7 +154,7 @@ await main({
 		x.match((await t.report()).bar, /Internet: on/);
 		const time = async (what: string, script: string, re: RegExp, user = "user") => {
 			const t0 = Date.now(), out = await t.must(script, user, 300_000);
-			x.match(out, re, what);
+			x.match(out, re, `${what}: ${out}`);
 			x.note(`${what}: ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 		};
 		await t.must("for i in $(seq 100); do getent ahostsv4 example.com >/dev/null && break; sleep 0.1; done");

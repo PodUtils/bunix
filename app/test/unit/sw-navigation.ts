@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { OLD, ORIGIN, WORKER, worker } from "./sw-world.ts";
+import { OLD, ORIGIN, pageOf, WORKER, worker } from "./sw-world.ts";
 
 async function request(w: Awaited<ReturnType<typeof worker>>, source: object) {
 	const replies: boolean[] = [], ports = [{ postMessage: (ok: boolean) => replies.push(ok), close() {} }];
@@ -125,4 +125,10 @@ test("a wizard stays usable after three deployments and releases its shell on cl
 	w.windows.pop();
 	await w.life("activate");
 	assert.ok(!(await w.caches.keys()).includes(prefix + OLD));
+});
+
+test("the kept page is the one of the build, also when the host put a script into the copy of the browser", async () => {
+	const w = await worker({ injected: true });
+	await w.life("install");
+	assert.equal(await (await w.ask("")).text(), pageOf());
 });

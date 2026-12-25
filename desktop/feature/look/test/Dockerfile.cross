@@ -1,0 +1,3 @@
+# Compile the shell for the guest: Debian 13 arm64, the same snapshot as the image.
+FROM look-native
+RUN dpkg --add-architecture arm64 && apt-get update && apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross libx11-dev:arm64 libfreetype-dev:arm64

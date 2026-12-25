@@ -47,3 +47,10 @@ in_root /usr/lib/podos/web-desktop menu
 # The cache must be good for a program of the user: then this makes nothing new.
 [ -z "$(in_root env -u SOURCE_DATE_EPOCH FC_DEBUG=128 fc-match sans 2>&1 | grep -i 'scanning dir /usr/share/fonts')" ] || { echo "hook: the cache of fontconfig is not valid" >&2; exit 1; }
 must var/lib/podos/web-menu
+if [ -d "$root/usr/share/bunix/look" ]; then
+	must var/lib/podos/web-programs
+	must usr/lib/systemd/user/web-desktop-shell.service
+	grep -q '^Wants=.*web-desktop-shell.service' "$root/usr/lib/systemd/user/web-desktop.target" || { echo "hook: nothing starts the taskbar" >&2; exit 1; }
+	said=$(in_root /usr/bin/web-desktop-shell 2>&1) || true
+	case $said in usage:*) ;; *) echo "hook: the taskbar of the desktop does not run: $said" >&2; exit 1 ;; esac
+fi

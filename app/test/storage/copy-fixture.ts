@@ -66,7 +66,7 @@ export async function machine(base: FileSystemFileHandle | null = null, home = n
 	await storage.open(home, { machine: "source", size, identity: imageText(digest), segment: 192 * 1024, create: true }, { batch: 4, ckptBytes: 96 * 1024, waitMs: 0 });
 	const device = storage.device(() => {});
 	storage.started({
-		image: { size: data.length, store: { id: { sha256: digest } }, read: (at: number, [out]: Uint8Array[]) => { out!.set(data.subarray(at, at + out!.length)); } },
+		images: [{ size: data.length, store: { id: { sha256: digest } }, read: (at: number, [out]: Uint8Array[]) => { out!.set(data.subarray(at, at + out!.length)); } }],
 		session: (fn: () => Promise<void>) => fn(),
 	} as unknown as Vm, false);
 	const expected = new Uint8Array(size);

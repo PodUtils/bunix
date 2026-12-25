@@ -8,8 +8,10 @@ export const ORIGIN = "https://site.example/", BUILD = "bbbbbbbbbbbb", OLD = "aa
 export const RELEASE = "a".repeat(64);
 let serial = 0;
 
-/** A service worker of its own, with its events. */
-export async function worker(o: { script?: string; scriptType?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean } = {}, id = BUILD, store = new MemCaches()) {
+export const pageOf = (build = BUILD): string => `<!doctype html><script src="p/${build}/app.js"></script>`;
+
+/** A service worker of its own, with its events. `injected`: the browser has a copy of the page into which the host put a script. */
+export async function worker(o: { script?: string; scriptType?: string; build?: string; page?: string; html?: boolean; icon?: boolean; offline?: () => boolean; injected?: boolean } = {}, id = BUILD, store = new MemCaches()) {
 	const on = new Map<string, (e: object) => void>(), caches = {
 		open: (n: string) => store.open(n),
 		match: async (u: string, o: { cacheName: string }) => store.all.get(o.cacheName)?.get(u)?.clone(),
@@ -26,15 +28,15 @@ export async function worker(o: { script?: string; scriptType?: string; build?: 
 	site.releases = JSON.stringify({ format: 1, releases: [digest], builds: [id], images: { [RELEASE]: digest } });
 	const shell = ["./", "site.json", "config.json", "releases.json", "icon.svg", workerPath, releasePath];
 	Object.assign(globalThis, {
-		SHELL: { ...Object.fromEntries(shell.map((path) => [path, null])), [workerPath]: await digestOf(new TextEncoder().encode("export {};")) },
+		SHELL: { ...Object.fromEntries(shell.map((path) => [path, null])), [workerPath]: await digestOf(new TextEncoder().encode("export {};")), ...(o.injected ? { "./": await digestOf(new TextEncoder().encode(pageOf(id))) } : {}) },
 		BUILD: id, caches, registration,
 		clients: { matchAll: async () => windows, claim: async () => { site.claims++; } }, skipWaiting: async () => { site.skips++; },
 		addEventListener: (n: string, f: (e: object) => void) => on.set(n, f),
-		fetch: async (u: string | Request) => {
+		fetch: async (u: string | Request, init?: RequestInit) => {
 			const path = new URL(typeof u === "string" ? u : u.url).pathname.slice(1);
 			site.asked.push(path);
 			if (o.offline?.()) throw new TypeError("Failed to fetch");
-			if (!path) return reply(site.page || `<!doctype html><script src="p/${o.page ?? id}/app.js"></script>`, "text/html");
+			if (!path) return reply((site.page || pageOf(o.page ?? id)) + (o.injected && init?.cache !== "reload" ? "<script>of the host</script>" : ""), "text/html");
 			if (path === "icon.svg") return reply("<svg/>", o.icon ? "text/html" : "image/svg+xml");
 			if (path === "site.json") return reply(site.manifest || JSON.stringify({ format: 1, build: o.build ?? id, shell, release: releasePath.split("/")[1] }), "application/json");
 			if (path === "config.json") return reply(site.config, "application/json");

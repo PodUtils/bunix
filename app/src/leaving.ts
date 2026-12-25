@@ -20,7 +20,10 @@ export function saveAtTheEnd(app: Pick<App, "session" | "typed" | "setup">): voi
 		app.session?.machine?.goOn();
 	};
 	addEventListener("beforeunload", (e) => {
-		const s = app.session, saved = !s || s.saveNow(BEFORE_MS);
+		const s = app.session;
+		// Only the home is on the drive (incomplete.ts), so there is something to lose.
+		if (s?.without.length) return e.preventDefault();
+		const saved = !s || s.saveNow(BEFORE_MS);
 		// Something would be lost, so the browser asks the user if the page can go:
 		// * What somebody typed or pasted waits still, because Linux could not take it yet. It is in no save.
 		// * The save is not in its file yet: the first one, much memory, or a slow drive. It comes to its end while the browser asks.

@@ -132,7 +132,8 @@ for (const way of ways) {
 			}
 			if (way === "tab") t = await Tab.open(b, s);
 			else if (way !== "reload") t = await visit(b, s);
-			const r = await t.waitRunning();
+			// A visit that starts anew is counted, and the next rounds go on: one loss in ten and nine are not the same.
+			const r = await t.mayStartAnew("each visit is counted, and the line at the end is red");
 			await t.waitText(PROMPT);
 			// From the first moment of the page, so the time in which the test looks for the tab is not in it.
 			const from = await t.p.evaluate("performance.timeOrigin") as number, ms = Math.round(Date.now() - from), text = (await t.text()).includes(`ok${i}`);

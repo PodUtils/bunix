@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: 0BSD
-// Publish a checkpoint only after its system image is in the same folder.
+// Publish a checkpoint only after its system image and the layers over it are
+// in the same folder.
 
 import type { SegDisk } from "../../../disk/src/disk.ts";
 import { OtherCopyError, updateCopy, type CopyIndex, type CopyReport, type UserDir } from "../../../disk/src/folder-copy.ts";
 import { CodedError } from "../../../mem/src/codes.ts";
 import type { CachedImage } from "../../../mem/src/image.ts";
-import { imageOf } from "../machines.ts";
+import { baseOf } from "../machines.ts";
 import { digestOf } from "../release.ts";
+import { sameList } from "../../systems/layers.ts";
 import type { CopyApproval, CopyOrder } from "../storage.ts";
 import { copySlots, indexFile, userDir } from "../user-files.ts";
 import { keepCopyImage } from "./copy-image.ts";
@@ -75,17 +77,19 @@ export class FolderWriter {
 		throw new CopyQuestion({ choice: this.#order.id, source: disk.super.id, disk: other.disk.id, dir, generations });
 	}
 
-	update(dir: FileSystemDirectoryHandle, disk: SegDisk, image: CachedImage | null, signal: AbortSignal, pause: () => Promise<void>): Promise<CopyReport> {
-		return navigator.locks.request(`bunix folder copy ${dir.name}`, { signal }, () => this.#publish(dir, disk, image, signal, pause));
+	update(dir: FileSystemDirectoryHandle, disk: SegDisk, images: readonly CachedImage[], signal: AbortSignal, pause: () => Promise<void>): Promise<CopyReport> {
+		return navigator.locks.request(`bunix folder copy ${dir.name}`, { signal }, () => this.#publish(dir, disk, images, signal, pause));
 	}
 
-	async #publish(dir: FileSystemDirectoryHandle, disk: SegDisk, image: CachedImage | null, signal: AbortSignal, pause: () => Promise<void>): Promise<CopyReport> {
+	async #publish(dir: FileSystemDirectoryHandle, disk: SegDisk, images: readonly CachedImage[], signal: AbortSignal, pause: () => Promise<void>): Promise<CopyReport> {
 		try {
 			const files = this.#timed(userDir(dir)), states = await copySlots(files);
 			await this.#authorize(dir, disk, states);
-			const digest = imageOf(disk.super.identity);
-			if (!image || !digest || digest !== image.store.id?.sha256) throw new CodedError("disk-other", "the system image of the running disk is unavailable");
-			const imageBytes = await keepCopyImage(dir, digest, image, signal);
+			const base = baseOf(disk.super.identity), list = base ? [base.image, ...base.layers] : [];
+			// A Linux that runs without one of its layers has fewer images than its disk names: that is no whole copy.
+			if (!list.length || !sameList(list, images.map((im) => im.store.id?.sha256 ?? ""))) throw new CodedError("disk-other", "the system image of the running disk is unavailable");
+			let imageBytes = 0;
+			for (const [i, image] of images.entries()) imageBytes += await keepCopyImage(dir, list[i]!, image, signal);
 			signal.throwIfAborted();
 
 			const hashes = new Map([...states.keys()].map((name) => [name, this.#observed.get(name)!.hash]));
@@ -115,7 +119,7 @@ export class FolderWriter {
 			const result = await updateCopy(guarded, disk, { about: this.#order.about, replace: this.#approval?.disk, leave: true, pause, signal });
 			this.#applied = result.left;
 			if (!result.left) this.#approval = undefined;
-			return { ...result, bytes: result.bytes + imageBytes, all: result.all + image.size };
+			return { ...result, bytes: result.bytes + imageBytes, all: result.all + images.reduce((n, im) => n + im.size, 0) };
 		} catch (e) {
 			this.#observed.clear();
 			throw e;

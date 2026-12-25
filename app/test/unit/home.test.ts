@@ -23,7 +23,7 @@ const fixture = `
 	const feature = { group: "code", packages: ["gcc"], needs: [], bytes: 1, space: 1, seconds: 1, packs: [] };
 	const opened = [], saved = Promise.withResolvers();
 	const session = Object.assign(new EventTarget(), {
-		record: first, state: "running", set: () => saved.promise,
+		record: first, state: "running", without: [], set: () => saved.promise,
 		system: { features: { code: feature }, agent: { limits: { install: 1, remove: 1 } } }
 	});
 	const machines = { list: async () => [first, second], unfinished: async () => [] };
@@ -172,7 +172,7 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 				session.state = "gone";
 				session.dispatchEvent(new CustomEvent("state", { detail: "gone" }));
 				app.session = Object.assign(new EventTarget(), {
-					state: "running", record: second,
+					state: "running", without: [], record: second,
 					system: { features: { python: { ...session.system.features.code, packages: ["python3"] } }, agent: session.system.agent },
 				});
 			})()`);

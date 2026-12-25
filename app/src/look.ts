@@ -35,7 +35,7 @@ export class Look {
 		if (typeof document === "undefined") return "";
 		const choices = document.querySelector<HTMLTemplateElement>("#scene-preloads"), sheet = document.getElementById("sheet");
 		for (const l of choices?.content.querySelectorAll("link") ?? []) this.#sets.add(l.dataset.set!);
-		const { system, features } = scene.now, id = system ?? "debian", desk = `${id}-desktop`;
+		const { system, features } = scene.now, id = system ?? "debian", simple = features.includes("simple-look") && this.#sets.has(`${id}-simple`), desk = `${id}-${simple ? "simple" : "desktop"}`;
 		const set = features.includes("desktop") && this.#sets.has(desk) ? desk : `${id}-terminal`;
 		if (sheet && system && sheet.dataset.preview !== set) sheet.dataset.preview = set;
 		return set;

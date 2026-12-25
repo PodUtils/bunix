@@ -3,9 +3,9 @@
 // of it into the wizard. Only absent fields get defaults.
 
 import type { Release } from "../release.ts";
-import { closure } from "./catalog.ts";
+import { bundled, conflict, featureOf } from "./choices.ts";
 import { KEYBOARDS, realZone } from "./locale.ts";
-import { goodName, hidden, recommended, type Recipe, type Settings } from "./recipe.ts";
+import { goodName, hidden, packageName, recommended, type Recipe, type Settings } from "./recipe.ts";
 
 export interface FileRecipe extends Recipe {
 	packages: string[];
@@ -50,11 +50,6 @@ function list(value: unknown, path: string, check: (s: string) => boolean, reaso
 	return value.map((v: unknown, i: number) => typeof v === "string" && check(v) ? v : bad(`${path}[${i}]`, reason));
 }
 
-/** A trailing minus asks apt to remove a package. The guest refuses it too. */
-export function packageName(s: string): boolean {
-	return !s.endsWith("-") && /^[a-zA-Z0-9][a-zA-Z0-9@+._-]*(?::[a-z0-9][a-z0-9-]*)?$/.test(s);
-}
-
 const zone = (s: string): boolean => /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/.test(s) && realZone(s) !== null;
 
 function settings(value: unknown, usual: Settings): Settings {
@@ -78,6 +73,12 @@ function settings(value: unknown, usual: Settings): Settings {
 	};
 }
 
+/** The features with what they need. Two that cannot stand beside each other are a mistake of the file. */
+function together(all: Parameters<typeof bundled>[0], ids: string[]): string[] {
+	const out = bundled(all, ids), two = conflict(out);
+	return two ? bad("$.features", `"${two[0]}" and "${two[1]}" exclude each other`) : out;
+}
+
 export function parseSetupFile(source: string, release: Release, usual: Settings, memoryGiB: number | null): FileRecipe {
 	if (source.length > FILE_BYTES || new TextEncoder().encode(source).length > FILE_BYTES) bad("$", "the file exceeds 1 MiB");
 	let parsed: unknown;
@@ -92,11 +93,13 @@ export function parseSetupFile(source: string, release: Release, usual: Settings
 	if (typeof system !== "string" || !Object.hasOwn(release.systems, system)) return bad("$.system", "this system is unavailable");
 	const p = release.systems[system]!, all = p.features ?? {};
 	const defaults = recommended({ ...release, system }, usual, memoryGiB);
-	const features = Object.hasOwn(x, "features") ? closure(all, list(x.features, "$.features", (id) => Object.hasOwn(all, id), "this feature is unavailable")) : defaults.features;
-	const packages = Object.hasOwn(x, "packages") ? list(x.packages, "$.packages", packageName, "expected a package name") : [];
+	const said = Object.hasOwn(x, "features") ? together(all, list(x.features, "$.features", (id) => Object.hasOwn(all, id), "this feature is unavailable")) : defaults.features;
+	const names = Object.hasOwn(x, "packages") ? list(x.packages, "$.packages", packageName, "expected a package name") : [];
+	// A package that has a box of its own is that feature, as on the page.
+	const known = names.flatMap((n) => featureOf(all, n) ?? []), packages = names.filter((n) => !featureOf(all, n)), features = known.length ? together(all, [...new Set([...said, ...known])]) : said;
 	const commands = Object.hasOwn(x, "commands") ? list(x.commands, "$.commands", (s) => !hidden.test(s), "expected one line without hidden or control characters") : [];
 	const chosen = Object.hasOwn(x, "settings") ? settings(x.settings, usual) : { ...usual };
-	if (packages.length && !Object.hasOwn(p.agent.limits, "install")) bad("$.packages", "this system cannot install packages during setup");
+	if (names.length && !Object.hasOwn(p.agent.limits, "install")) bad("$.packages", "this system cannot install packages during setup");
 	uniqueKeys(source);
 	return { format: 1, system, features, settings: chosen, packages, commands };
 }

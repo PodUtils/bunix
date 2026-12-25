@@ -29,7 +29,7 @@ test("a failed layer flush releases the staged file before another save", async 
 		system: "debian", image: "0".repeat(64), release: "1".repeat(64),
 	};
 	try {
-		await assert.rejects(writeOver(layer, target as unknown as FileSystemFileHandle, about, null, () => {}), (e) => e === full);
+		await assert.rejects(writeOver(layer, target as unknown as FileSystemFileHandle, about, [], () => {}), (e) => e === full);
 		assert.ok(written > 0, "the save staged the file");
 		assert.equal(closed, false, "the original file stays in place");
 		const next = await target.createWritable();

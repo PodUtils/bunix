@@ -3,9 +3,12 @@
 // of directories with ":" between them (Windows: ";"); the first one is what a new user gets.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import type { Ability, DiskRole, Feature, GuestAgent, System } from "./src/release.ts";
+import { isDigest, isFileName } from "./src/release.ts";
+import { validLayers } from "./systems/layers.ts";
+import type { Ability, DiskRole, Feature, GuestAgent, Selection, System } from "./src/release.ts";
+import { entry } from "./src/setup/choices.ts";
 
 /** The description that the image build writes (podos-machine-1). */
 interface Description {
@@ -19,12 +22,13 @@ interface Description {
 	agent: GuestAgent;
 }
 
-/** features.json of a system: what a feature is. Its sizes and its time come from the build. */
-export type FeatureSource = Omit<Feature, "layer" | "packs" | "bytes" | "space" | "seconds">;
+/** features.json of a system says how it does a feature, and features/catalog.json what it is for a person. Its sizes and its time come from the build. */
+export type FeatureSource = Omit<Feature, "layer" | "packs" | "bytes" | "space" | "seconds"> & { parts?: string[] };
 /** What make-features.ts found, for one image: tried.json beside features.json. With another image nothing in it counts. */
 export interface FeatureResults {
 	image: string;
 	/** `of`: the hash of the source of the feature (sourceHash). With another package or another check the trial says nothing. */
+	selections?: Record<string, string>;
 	features: Record<string, Pick<Feature, "bytes" | "space" | "seconds"> & { of: string }>;
 }
 export const sourceHash = (f: FeatureSource): string => createHash("sha256").update(JSON.stringify(f)).digest("hex");
@@ -43,6 +47,15 @@ export interface Package {
 	/** Scripts that only the build of the golden machine uses. */
 	build: { after?: string; copy?: string; cached?: string; warm?: string };
 	system: Pick<System, "title" | "version" | "english" | "family" | "guest" | "disks" | "abilities" | "cpus" | "memoryMiB" | "diskGiB" | "cmdline" | "agent" | "folders">;
+}
+
+/** Each feature needs its words. */
+function withCatalog(dir: string, how: Record<string, Omit<FeatureSource, "group" | "needs">>): Package["features"] {
+	return Object.fromEntries(Object.entries(how).map(([id, f]) => {
+		const e = entry(id);
+		if (!e) throw new Error(`${dir}/features.json: features/catalog.json has no "${id}"`);
+		return [id, { group: e.group, needs: e.needs ?? [], ...(e.usual ? { recommended: true } : {}), ...f }];
+	}));
 }
 
 /** The page attaches these disks, in this order. */
@@ -69,7 +82,7 @@ export function packages(): Package[] {
 		for (const op of ["ready", "serve", "stop"]) if (!(op in d.agent.limits)) throw new Error(`${about}: the guest program has no operation ${op}`);
 		for (const r of DISKS) if (!d.disks[r]) throw new Error(`${about}: the image has no disk ${r}`);
 		return {
-			id, image: imageFile, kernel: kernelFile, root: d.root, features: JSON.parse(script("features.json") ?? "{}") as Package["features"], triedFile: join(dir, "tried.json"), tried: JSON.parse(script("tried.json") ?? "null") as FeatureResults | null,
+			id, image: imageFile, kernel: kernelFile, root: d.root, features: withCatalog(dir, JSON.parse(script("features.json") ?? "{}") as Record<string, Omit<FeatureSource, "group" | "needs">>), triedFile: join(dir, "tried.json"), tried: JSON.parse(script("tried.json") ?? "null") as FeatureResults | null,
 			system: { ...own, abilities: [...own.abilities.filter((a) => a !== "close-errors"), ...kernelCan(kernelFile)], guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent, folders: d.folders },
 			build: { after: script("build/after.sh"), copy: script("build/copy.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
 		};
@@ -78,3 +91,72 @@ export function packages(): Package[] {
 
 /** Whether the build can make a golden machine of it. Without `template`, all users would get the keys and the journal of the build. */
 export const canBeGolden = ({ system: { agent, abilities } }: Package): boolean => ["template", "identity"].every((op) => op in agent.limits) && abilities.includes("save");
+
+/** A trial belongs to these feature definitions and these disk contents. */
+export function selectionHash(p: Package, s: Selection): string {
+	return createHash("sha256").update(JSON.stringify([p.root.sha256, s.layers, s.features.map((id) => [id, sourceHash(p.features[id]!)])])).digest("hex");
+}
+
+/** The last layer of a selection has the names of all its parts: desktop+code.select. */
+const isLayerName = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_][A-Za-z0-9._+-]{0,199}$/.test(x);
+
+/** Read the selection manifests before copying their disks. */
+export function selectionInputs(p: Package, root?: string): { selection: Selection; files: string[] }[] {
+	if (!root || !existsSync(join(root, p.id))) return [];
+	const dir = join(root, p.id), seen = new Set<string>();
+	const out = [];
+	for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {
+		const s = JSON.parse(readFileSync(join(dir, file), "utf8"));
+		if (s.schema !== "podos-selection-1") continue;
+		if (s.system !== p.id || !isDigest(s.base) || (s.base !== p.root.sha256 && !p.root.id.endsWith("-" + s.base.slice(0, 16)))) throw new Error(`${file}: layers for another base image`);
+		if (!Array.isArray(s.features) || !s.features.every(isFileName) || !Array.isArray(s.layers) || !s.layers.length) throw new Error(`${file}: invalid selection`);
+		const layers: string[] = [], files: string[] = [];
+		for (const part of s.layers) {
+			if (!part || !isLayerName(part.name) || !isDigest(part.sha256)) throw new Error(`${file}: invalid layer`);
+			layers.push(part.sha256);
+			files.push(join(dir, part.name + ".erofs"));
+		}
+		if (!validLayers(layers, p.root.sha256)) throw new Error(`${file}: invalid layer list`);
+		const features = Object.keys(p.features).filter((id) => (p.features[id]!.parts ?? [id]).every((name) => s.features.includes(name))).sort();
+		const key = features.join("+");
+		// A part that no feature here names would lie on the disk of the user, and nobody would know of it.
+		const named = new Set(features.flatMap((id) => p.features[id]!.parts ?? [id])), unknown = s.features.filter((name: string) => !named.has(name));
+		if (unknown.length) throw new Error(`${file}: no feature of ${p.id} has ${unknown.join(", ")}`);
+		if (!key || seen.has(key) || features.some((id) => p.features[id]!.needs.some((n) => !features.includes(n)))) throw new Error(`${file}: incomplete or repeated selection ${key}`);
+		seen.add(key);
+		out.push({ selection: { features, layers, golden: null }, files });
+	}
+	return out;
+}
+
+/**
+ * What setup offers with a system: the features that the build has installed,
+ * started and checked with this very image (make-features.ts). FEATURES=all
+ * is for that build itself, which needs them before their numbers are there.
+ */
+export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried">, selections: Selection[], trial: boolean): NonNullable<System["features"]> {
+	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
+	if (tried && tried.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were tried with another image. They are left out: run make-features.ts.`);
+	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
+	const pending = new Map<string, (typeof out)[string]>();
+	for (const [id, f] of Object.entries(p.features)) {
+		const tested = good[id]?.of === sourceHash(f) ? good[id] : null;
+		const has = tested ?? (trial ? none : null);
+		const covered = selections.some((s) => s.features.includes(id));
+		// `parts` without packages: only a layer brings it.
+		if (!covered && (!has || f.parts && !f.packages.length)) continue;
+		const { parts: _, ...own } = f;
+		pending.set(id, { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: has ? own.packages : [], layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 });
+	}
+	// A dependency can follow its feature in the source file.
+	while (pending.size) {
+		const before = pending.size;
+		for (const [id, feature] of pending) {
+			if (!feature.needs.every((need) => Object.hasOwn(out, need))) continue;
+			out[id] = feature;
+			pending.delete(id);
+		}
+		if (pending.size === before) break;
+	}
+	return out;
+}

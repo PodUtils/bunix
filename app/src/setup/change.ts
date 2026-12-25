@@ -5,7 +5,7 @@ import { CodedError } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 import type { MachineRecord } from "../machines.ts";
 import type { Feature, System } from "../release.ts";
-import { closure } from "./catalog.ts";
+import { closure } from "./choices.ts";
 import { SetupOps } from "./guest.ts";
 import { patiently, type Asks } from "./patient.ts";
 
@@ -44,7 +44,7 @@ export interface ChangeOptions {
 	};
 	stop: AbortSignal;
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
-	ops?: Pick<SetupOps, "can" | "run">;
+	ops?: Pick<SetupOps, "can" | "run" | "order">;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -67,11 +67,10 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const of = change.add.length + change.remove.length;
 	let n = 0;
 	const show = (id: string, what: "add" | "remove" | "test") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
-	const packages = async (op: "install" | "remove", names: string[], id: string): Promise<boolean> => {
-		if (!names.length) return true;
-		const changed = await patient(op, async () => {
+	const changeGuest = async (what: string, id: string, apply: () => Promise<unknown>): Promise<boolean> => {
+		const changed = await patient(what, async () => {
 			const m = machine();
-			await ops.run(op, names, part);
+			await apply();
 			return m;
 		}, id);
 		if (!changed) return false;
@@ -82,14 +81,19 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		}, null);
 		return true;
 	};
+	const packages = async (op: "install" | "remove", names: string[], id: string): Promise<boolean> =>
+		!names.length || changeGuest(op, id, () => ops.run(op, names, part));
+	const order = async (program: string[] | undefined, id: string): Promise<boolean> =>
+		!program || changeGuest("switch a program", id, () => ops.order(program));
 	for (const id of change.remove) {
 		n++;
 		const installed = has();
 		let features = installed;
 		if (installed.includes(id) && all[id] && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
 			show(id, "remove");
-			const names = packagesOnlyOf(all, id, installed, o.record().recipe?.packages);
-			if (await packages("remove", names, id)) features = installed.filter((x) => x !== id);
+			// What comes next can need the same packages: a single program of a bundle that goes.
+			const names = packagesOnlyOf(all, id, [...installed, ...pending.add], o.record().recipe?.packages);
+			if (await order(all[id]!.off, id) && await packages("remove", names, id)) features = installed.filter((x) => x !== id);
 		}
 		if (features.includes(id)) kept.push(id);
 		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept] };
@@ -102,7 +106,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 			if (!f || f.needs.some((x) => !has().includes(x))) left.push(id);
 			else {
 				show(id, "add");
-				if (await packages("install", f.packages, id)) {
+				if (await packages("install", f.packages, id) && await order(f.on, id)) {
 					pending = { ...pending, testing: id };
 					await keep({ features: [...has(), id], change: pending });
 				} else left.push(id);

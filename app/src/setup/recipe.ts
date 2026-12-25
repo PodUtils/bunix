@@ -5,7 +5,8 @@
 // Setup files from outside the browser go through setup-file.ts first.
 
 import type { Release, System } from "../release.ts";
-import { closure } from "./catalog.ts";
+import { memoryFor } from "./catalog.ts";
+import { bundled, closure } from "./choices.ts";
 
 export interface Settings {
 	/** The name of the person, as typed. It can be empty. */
@@ -57,15 +58,15 @@ const goodZone = (s: string): boolean => /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_
 /** The usual recipe for a new user of this PC. */
 export function recommended(r: Release, settings: Settings, memoryGiB: number | null): Recipe {
 	const system = r.system, all = r.systems[system]!.features ?? {};
-	const small = memoryGiB !== null && memoryGiB < 4;
+	const small = memoryGiB !== null && memoryGiB <= 4;
 	const features = Object.keys(all).filter((id) => all[id]!.recommended && !(small && closure(all, [id]).includes("desktop")));
-	return { format: 1, system, features: closure(all, features), settings };
+	return { format: 1, system, features: bundled(all, features), settings };
 }
 
 /** Take away what this release does not offer. What is left can be installed. */
 export function fit(x: Recipe, r: Release): Recipe {
 	const system = Object.hasOwn(r.systems, x.system) ? x.system : r.system, all = r.systems[system]!.features ?? {};
-	return { ...x, system, features: closure(all, x.features.filter((id) => Object.hasOwn(all, id))) };
+	return { ...x, system, features: bundled(all, x.features) };
 }
 
 const within = (n: number | null, low: number, high: number): number | null => (typeof n === "number" && Number.isFinite(n) ? Math.min(high, Math.max(low, Math.round(n))) : null);
@@ -82,12 +83,18 @@ export function sameRecipe(a: Recipe, b: Recipe | undefined): boolean {
 		&& same(a.packages ?? [], b.packages ?? []) && same(a.commands ?? [], b.commands ?? []);
 }
 
-/** Recover ordinary wizard choices from a local draft. Extra packages and
- * shell lines enter the wizard only through the setup-file review. */
+/** A trailing minus asks apt to remove a package. The guest refuses it too. */
+export function packageName(s: string): boolean {
+	return !s.endsWith("-") && /^[a-zA-Z0-9][a-zA-Z0-9@+._-]*(?::[a-z0-9][a-z0-9-]*)?$/.test(s);
+}
+
+/** Recover the choices of the wizard from a local draft, also the names that the user typed. Shell lines enter
+ * the wizard only through the setup-file review. */
 export function parseRecipe(from: unknown, usual: Settings = PLAIN): Recipe | null {
 	const x = from as Partial<Recipe> | null;
 	if (typeof x !== "object" || !x || x.format !== 1 || !goodId(x.system) || !Array.isArray(x.features) || x.features.length > 64 || !x.features.every(goodId)) return null;
 	const s = (typeof x.settings === "object" && x.settings ? x.settings : {}) as Partial<Settings>;
+	const packages = Array.isArray(x.packages) ? [...new Set(x.packages.filter((n): n is string => typeof n === "string" && packageName(n)))].slice(0, 200) : [];
 	const take = (k: "name" | "title" | "language" | "keyboard" | "zone", good: (v: string) => boolean): string => (typeof s[k] === "string" && good(s[k]) ? s[k] : usual[k]);
 	return {
 		format: 1, system: x.system, features: [...new Set(x.features)],
@@ -95,11 +102,12 @@ export function parseRecipe(from: unknown, usual: Settings = PLAIN): Recipe | nu
 			name: take("name", goodName).trim(), title: take("title", goodName).trim(), language: take("language", goodLanguage), keyboard: take("keyboard", goodKeyboard), zone: take("zone", goodZone),
 			memoryMiB: within(s.memoryMiB ?? null, 256, 3584), diskGiB: within(s.diskGiB ?? null, 4, 1024),
 		},
+		...(packages.length ? { packages } : {}),
 	};
 }
 
 /** The most memory of the PC that Linux may take: half of it. The kernel has addresses for less than 4 GiB. */
-export function memorySizes(p: System, desktop: boolean, memoryGiB: number | null): { usual: number; all: number[] } {
-	const usual = Math.max(p.memoryMiB, desktop ? p.desktop?.memoryMiB ?? 0 : 0), most = Math.max(usual, Math.min(3584, (memoryGiB ?? 8) * 512));
+export function memorySizes(p: System, features: string[], memoryGiB: number | null): { usual: number; all: number[] } {
+	const usual = memoryFor(p, features), most = Math.max(usual, Math.min(3584, (memoryGiB ?? 8) * 512));
 	return { usual, all: [...new Set([usual, 512, 768, 1024, 1536, 2048, 3072])].filter((n) => n >= Math.min(usual, 512) && n <= most).sort((a, b) => a - b) };
 }

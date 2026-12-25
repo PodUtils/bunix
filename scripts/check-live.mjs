@@ -12,21 +12,35 @@
 // read. --some N asks for N random files only. --from r/ asks the second
 // source of the content (deploy/worker.ts). Also the page itself: the shell,
 // sw.js, relay.json.
+// --page: a page that is not the one we built is always a fault.
+// HTTP 429 (too many requests from here) is asked again after a pause, and the
+// result says how many there were. One that stays is a fault.
 // Exit codes: 0 all good, 1 not, 2 the check could not run, 64 usage.
 import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
 
-const { values: v, positionals } = parseArgs({ args: process.argv.slice(2).filter((a) => a !== "-"), allowPositionals: true, options: { release: { type: "string", multiple: true }, all: { type: "boolean" }, from: { type: "string", default: "" }, full: { type: "string", default: "3" }, some: { type: "string" }, rounds: { type: "string", default: "1" } } });
+const { values: v, positionals } = parseArgs({ args: process.argv.slice(2).filter((a) => a !== "-"), allowPositionals: true, options: { release: { type: "string", multiple: true }, page: { type: "boolean" }, all: { type: "boolean" }, from: { type: "string", default: "" }, full: { type: "string", default: "3" }, some: { type: "string" }, rounds: { type: "string", default: "1" } } });
 if (positionals.length > 1) process.exit(64);
 const base = positionals[0] ?? "https://bunix.ajam.dev/", sha256 = (b) => createHash("sha256").update(b).digest("hex");
 const bad = [], places = new Set();
 let asked = 0, bytes = 0;
 
+/** The host answers 429 when one address asks very often in a short time: two rounds over a large release do that. It says nothing about the file, so all requests wait, and this one is asked again. */
+const PAUSES = [15_000, 30_000, 60_000];
+let quick = 0, calm = Promise.resolve();
+
 /** Requests with no answer that came at the second try. */
 const late = [];
 /** The page asks again when nobody answers, so one silent connection is no fault of the site. More than three are. */
 async function ask(path, method = "GET") {
-	const r = await askOnce(path, method);
+	await calm;
+	let r = await askOnce(path, method);
+	if (r.status === 429) quick++;
+	for (const ms of PAUSES) {
+		if (r.status !== 429) break;
+		await (calm = new Promise((done) => setTimeout(done, ms)));
+		r = await askOnce(path, method);
+	}
 	if (r.status) return r;
 	await new Promise((done) => setTimeout(done, 3000));
 	const again = await askOnce(path, method);
@@ -41,7 +55,7 @@ async function askOnce(path, method) {
 		places.add(r.headers.get("cf-ray")?.split("-")[1] ?? "?");
 		const body = method === "HEAD" ? null : Buffer.from(await r.arrayBuffer());
 		if (body) bytes += body.length;
-		return { status: r.status, length: body ? body.length : Number(r.headers.get("content-length") ?? -1), body, type: r.headers.get("content-type") ?? "" };
+		return { status: r.status, length: body ? body.length : Number(r.headers.get("content-length") ?? -1), body, type: r.headers.get("content-type") ?? "", cache: r.headers.get("cache-control") ?? "" };
 	} catch (e) {
 		return { status: 0, length: -1, body: null, type: "", why: e.cause?.code ?? e.name };
 	}
@@ -68,6 +82,11 @@ async function round() {
 		else if (/\.js$/.test(f) && !/javascript/.test(r.type)) note(f, r, `, but the type is ${r.type}`);
 	}
 	if (!v.release && !v.from) {
+		// A browser must get the page as we built it: a host can put something into it, for example a script of its analytics.
+		// The page asks for that with "no-transform". A build that did not ask yet gets a line, and with --page it is a fault.
+		const plain = await ask("./"), seen = await fetch(base, { cache: "no-store", signal: AbortSignal.timeout(60_000), headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8", "accept-encoding": "gzip, deflate, br", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36" } }).then(async (r) => Buffer.from(await r.arrayBuffer()), () => null);
+		const say = v.page || /no-transform/.test(plain.cache) ? (t) => bad.push(t) : (t) => console.log(`check-live: note: ${t}`);
+		if (seen && plain.body && !seen.equals(plain.body)) say(`./: a browser gets another page than the one that we built, ${seen.length} and ${plain.body.length} bytes: ${[...seen.toString().matchAll(/<script[^>]*src="?([^" >]+)/g)].map((m) => m[1]).find((u) => !plain.body.includes(u)) ?? "something is put into it"}`);
 		const r = await ask("relay.json");
 		const f = r.status === 200 ? JSON.parse(r.body) : null;
 		if (!f) note("relay.json", r);
@@ -104,6 +123,7 @@ try {
 	let n = 0;
 	for (let i = 0; i < Number(v.rounds); i++) n = await round();
 	console.log(`check-live: ${base}: ${n} files of releases, ${asked} requests, ${(bytes / 1e6).toFixed(0)} MB, ${v.from ? `source ${v.from}, ` : ""}places ${[...places].join(" ")}: ${bad.length ? `${bad.length} NOT GOOD` : "all good"}`);
+	if (quick) console.log(`check-live: ${quick} requests came too quickly for the host (429) and were asked again after a pause`);
 	for (const l of late.slice(0, 5)) console.log(`check-live: ${l}`);
 	for (const b of [...new Set(bad)].slice(0, 30)) console.log(`check-live: ${b}`);
 	process.exit(bad.length ? 1 : 0);

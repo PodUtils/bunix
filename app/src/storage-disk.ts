@@ -283,7 +283,7 @@ export class MachineStorage {
 			say({ state: "works", saved: null });
 			try {
 				const dir = await o.dir.getDirectoryHandle(copyFolder(this.#machine), { create: true });
-				const r = await this.#busy(() => writer!.update(dir, this.#top, this.#vm?.image ?? null, signal, pause));
+				const r = await this.#busy(() => writer!.update(dir, this.#top, this.#vm?.images ?? [], signal, pause));
 				say({ state: "done", saved: r.saved, bytes: r.bytes, ms: Math.round(performance.now() - t0) });
 				return r.left;
 			} catch (e) {
@@ -314,7 +314,7 @@ export class MachineStorage {
 				if (!await file.isSameEntry(this.#o.base!)) throw new CodedError("disk-changed", "Linux runs from another file");
 				const root = await globalThis.navigator?.storage?.getDirectory();
 				if (!root || !await root.resolve(file)) throw new CodedError("state", "Save to a new file. Another program can change the original.");
-				await writeOver(this.#disk, file, about, whole ? this.#vm!.image : null, this.onSaving);
+				await writeOver(this.#disk, file, about, whole ? this.#vm!.images : [], this.onSaving);
 			},
 			"storage-copy": async (o) => {
 				if (o && this.#disk instanceof LayerDisk) throw new CodedError("state", "the machine runs from a file");

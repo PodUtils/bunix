@@ -54,6 +54,7 @@ await main({
 		x.match(host!, /^[a-z]+-[0-9a-f]{6}$/);
 		x.eq(await t.must("ls /var/log/journal"), id, "the journal has the identity of this machine");
 		await whole(x, t);
+		await t.parked();
 		await x.b.close();
 
 		// No network at all: the server is down, and the browser says that it is offline.
@@ -124,7 +125,7 @@ await main({
 		await a.p.waitForFunction("!document.getElementById('take-lose').hidden", null, { timeout: 60_000, polling: 50 });
 		x.ok((await a.p.textContent("#other-why"))?.includes(words.noAnswer), "the other tab does not answer");
 		await a.p.click("#take-lose");
-		const s = await a.waitRunning();
+		const s = await a.mayStartAnew("the user takes it from a tab that does not answer, without its programs");
 		x.note(`from a tab that stands still: ${s.how} (${s.why?.code})`);
 		x.eq(await a.must("cat /home/user/.bash_history >/dev/null 2>&1; systemctl is-system-running --wait"), "running", "systemd");
 		await cdp.send("Debugger.resume");
@@ -149,7 +150,7 @@ await main({
 		await a.type("echo first tab");
 		await a.waitText(/\nfirst tab\n/);
 		await c.p.click("#take-lose");
-		const r = await c.waitRunning();
+		const r = await c.mayStartAnew("no save was possible, and the user takes it without its programs");
 		await a.waitView("other");
 		x.eq([r.how, await c.must("cat /home/user/f"), await counter(c)], ["booted", "kept", -1], "a start from the disk");
 	} },
@@ -284,7 +285,7 @@ await main({
 		await t.p.close();
 		await x.tools.run(x.b, x.s, "damage-snapshot");
 		t = await x.tab();
-		r = await t.waitRunning();
+		r = await t.mayStartAnew("the saved memory is damaged on purpose");
 		x.eq(r.how, "booted", "with a damaged snapshot");
 		x.eq(await t.must("cat /home/user/d"), "on-disk", "the file");
 		n = await counter(t);
@@ -357,7 +358,7 @@ await main({
 			})()`);
 			await wait(async () => await t.p.evaluate("document.readyState === 'complete' && location.pathname.startsWith('/gone')").catch(() => false), `the other address, ${moment}`);
 			await t.p.goto(x.s.url);
-			const r = await t.waitRunning();
+			const r = await t.mayStartAnew("all closes are counted first, and none may start anew");
 			how.push(`${moment}: ${r.how}${r.why?.code ? ` ${r.why.code}` : ""}${x.b.asked > before ? ", asked" : ""}`);
 			if (r.how !== "resumed") {
 				await t.waitText(PROMPT);
@@ -428,18 +429,18 @@ await main({
 		await t.waitView("off", 60_000);
 		x.eq(await t.p.textContent("#off-text"), words.off, "the words after the end");
 		await t.p.click("#on");
-		const on = await t.waitRunning();
+		const on = await t.mayStartAnew("the user turned it off");
 		x.eq([on.how, on.why?.code], ["booted", "snapshot-none"], "the saved memory went with the end of Linux");
 		x.eq(await t.must("cat /home/user/p; dmesg | grep -c 'recovery complete' || true"), "here\n0", "a clean disk after the power off");
 		await t.waitText(PROMPT);
 		await t.type("sudo reboot");
 		await wait(async () => (await notice(t)).includes(`again: ${words.restart}`), "the notice of the restart");
-		await t.waitRunning();
+		await t.mayStartAnew("the user restarted it");
 		await t.waitText(PROMPT);
 		x.eq(await t.must("cat /home/user/p"), "here", "the file after the restart");
 		void t.sh("echo c >/proc/sysrq-trigger").catch(() => {});
 		await wait(async () => (await notice(t)).includes(words.fault), "the notice of the fault");
-		await t.waitRunning();
+		await t.mayStartAnew("its kernel had a fault");
 		x.eq(await t.must(`cat /home/user/p; ${RUNNING}`), "here\nrunning", "after a fault of the kernel");
 	} },
 

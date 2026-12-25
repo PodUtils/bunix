@@ -27,6 +27,8 @@
 // BENCH_MACHINE is a name for the machine. It stands in the line, and a line is
 // compared only with one of the same machine.
 //
+// Both versions install the same: a Linux for text (bench/site.mjs). With
+// BENCH_SETUP=recommended it is what the main button installs.
 // One round is a new profile and three visits: the first one over a line of
 // 20 Mbit/s and 40 ms, until all of the system is here and 120 s of rest; a
 // later one with some work; and one after the browser was closed 1 s after a
@@ -277,11 +279,14 @@ const kind = (system) => system.split(", GitHub ")[0];
  * this multiplies the changes of all public versions, and says how far the
  * new one is behind the best. A line of the file "* BUILD COLUMN: reason"
  * gives a written reason: for that column the count begins at that build.
+ * "* BUILD COLUMN up to 15%: reason" lets only that build be so far behind, and
+ * the count goes on from the best one: the next version has the 10% again.
  */
 export function best(score, text) {
 	const change = (s, id) => s.values[id] / s.against.values[id], index = new Map(), behind = [];
 	const lines = text.split("\n").map((l) => DATA.exec(l)?.[1]).filter(Boolean).map((j) => JSON.parse(j)).filter((s) => kind(s.system) === kind(score.system) && s.build !== score.build);
 	const from = Object.fromEntries([...text.matchAll(/^\* (\w{12}) (\w+): \S.*$/gm)].map(([, build, id]) => [id, build]));
+	const upTo = Object.fromEntries([...text.matchAll(/^\* (\w{12}) (\w+) up to (\d+)%: \S.*$/gm)].filter(([, build]) => build === score.build).map(([, , id, most]) => [id, Number(most) / 100]));
 	for (const s of [...lines, score]) {
 		const old = s.against && index.get(s.against.build);
 		if (index.size && !old) throw new Error(`the scoreboard has no line for ${s.against?.build ?? "the version before"}, which ${s.build} was measured against (${s.system})`);
@@ -290,7 +295,7 @@ export function best(score, text) {
 	const builds = [...index.keys()];
 	for (const { id, title } of COLUMNS.filter((c) => c.better === "less")) {
 		const since = builds.slice(from[id] ? Math.max(0, builds.indexOf(from[id])) : 0), top = since.reduce((a, b) => (index.get(b)[id] < index.get(a)[id] ? b : a)), now = index.get(score.build)[id], by = now / index.get(top)[id] - 1;
-		if (by > 0.1) behind.push(`${title} (${id}): ${(by * 100).toFixed(0)}% behind ${top}`);
+		if (by > (upTo[id] ?? 0.1)) behind.push(`${title} (${id}): ${(by * 100).toFixed(0)}% behind ${top}`);
 	}
 	return behind;
 }

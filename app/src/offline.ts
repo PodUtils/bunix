@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// Whether this Linux starts without internet. For that the image, the kernel,
+// Whether this Linux starts without internet. For that the image with its layers, the kernel,
 // the scripts of its release and the page itself must be in the browser, each
 // part compared with its hash. This class also gets what is missing, for as
 // long as the page is open: a fault of the site for some minutes must not
@@ -8,7 +8,7 @@
 import type { MachineStats } from "../../mem/src/machine.ts";
 import { faultOf } from "../../mem/src/codes.ts";
 import { waitForRetry, type Content } from "./content.ts";
-import { part, type Digest, type Named, type Release, type System } from "./release.ts";
+import { baseBytes, part, type Digest, type Named, type Release, type System } from "./release.ts";
 
 export interface OfflineState {
 	/** All of it is here, and it was compared. Only then may the page say that Linux starts without internet. */
@@ -81,7 +81,7 @@ export class Offline {
 		this.end();
 		const stop = this.#stop = new AbortController(), mine = () => this.#stop === stop && !stop.signal.aborted, all = [system.kernel, system.runtime, ...system.packs].map((d) => part(release, d));
 		this.#needed = all.slice(0, 2);
-		this.#imageBytes = release.parts[system.image]?.bytes ?? 0;
+		this.#imageBytes = baseBytes(release, system);
 		// The start and the first command of the user come first: this reads the whole kernel.
 		await this.#o.settle?.();
 		const keep = async (parts: Named[]) => {

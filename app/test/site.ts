@@ -29,6 +29,16 @@ export interface Report {
 	log: string[];
 }
 
+/** Why a Linux did not go on from its saved memory, for a person who reads the log. The detail of the page has the two values. */
+const REFUSED: Record<string, string> = {
+	"snapshot-none": "there is no saved memory", "snapshot-unwanted": "this start wanted a new one: Linux was turned off, or the page asked for it",
+	"snapshot-damaged": "the saved memory is damaged", "snapshot-old": "the disk was written after the memory was saved", "snapshot-other-disk": "the saved memory belongs to other disks",
+	"snapshot-other-kernel": "another kernel saved it", "snapshot-other-abi": "another version of the page or other layers saved it",
+	"snapshot-other-cpus": "it was saved with another number of CPUs", "snapshot-other-memory": "it was saved with another size of memory",
+};
+/** The machines that this test has seen at work. */
+const known = new Set<string>();
+
 export class TestSite {
 	readonly dir = need("OUT");
 	readonly site: Site;
@@ -143,7 +153,22 @@ export class Tab {
 		if (now !== v) throw new Error(`the page shows "${now}", not "${v}": ${await this.p.textContent("#problem")}`);
 	}
 
-	async waitRunning(timeout = 120_000): Promise<Report> {
+	/** Wait until Linux runs, in a case where it may start anew. `why` is one sentence for the reader. */
+	mayStartAnew(why: string, timeout?: number): Promise<Report> {
+		return this.waitRunning(timeout, why);
+	}
+
+	/** Wait until Linux stands still and its save has all of it. Who ends the browser hard before that is not a user who comes back later. */
+	parked(): Promise<void> {
+		return this.waitFor("bunix.session?.machine?.state === 'parked'", 90_000);
+	}
+
+	/**
+	 * Wait until Linux runs. One that this test has seen before must have gone
+	 * on from its saved memory: a user who comes back finds the programs open.
+	 * `anew`: see mayStartAnew().
+	 */
+	async waitRunning(timeout = 120_000, anew = ""): Promise<Report> {
 		try {
 			await this.waitFor("document.body.dataset.view === 'problem' || document.body.dataset.view === 'machine' && bunix.session?.state === 'running'", timeout);
 		} catch (e) {
@@ -151,6 +176,12 @@ export class Tab {
 		}
 		const r = await this.report();
 		if (r.view !== "machine") throw new Error(`the page shows a problem: ${await this.p.textContent("#problem")}`);
+		// Each start is looked at one time: the machine object is a new one then.
+		const id = await this.p.evaluate("((m) => m && !m.seenByTest ? (m.seenByTest = true, bunix.session.record.id) : null)(bunix.session.machine)") as string | null;
+		if (id && known.has(id) && r.how === "booted" && !anew) {
+			throw new Error(`Linux started anew and did not go on from its saved memory: ${REFUSED[r.why?.code ?? ""] ?? "the page gave no reason"} (${r.why?.code}: ${r.why?.detail || "no detail"})\n${r.log.slice(-12).join("\n")}`);
+		}
+		if (id) known.add(id);
 		return r;
 	}
 

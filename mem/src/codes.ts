@@ -14,6 +14,8 @@ export const CODES = [
 	"guest-works", "task-busy", "task-stopped", "device-busy", "save-cancelled",
 	// The image and other content of the site.
 	"content-offline", "content-damaged", "content-missing",
+	// Layers that are not whole. The detail is their SHA-256, with a space between two.
+	"layer-missing",
 	// The disk.
 	"disk-in-use", "disk-none", "disk-damaged", "disk-unsupported", "disk-other", "disk-full", "disk-failed", "disk-away", "disk-ask", "disk-changed",
 	// The machine.

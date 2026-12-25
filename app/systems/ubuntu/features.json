@@ -1,7 +1,22 @@
 {
-	"tools": { "group": "daily", "needs": [], "packages": ["mc", "htop"], "check": ["sh", "-c", "export TERM=xterm; mc --version && htop --version"] },
-	"python": { "group": "code", "needs": [], "packages": ["python3", "python3-pip", "python3-venv"], "check": ["python3", "-c", "import venv, pip, ssl, sqlite3; assert 6 * 7 == 42"] },
-	"node": { "group": "code", "needs": [], "packages": ["nodejs", "npm"], "check": ["node", "-e", "if (6 * 7 !== 42) process.exit(1)"] },
-	"code": { "group": "code", "needs": [], "packages": ["gcc", "g++", "libc6-dev", "make"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo 'int main(){return 42-6*7;}' >a.c && gcc a.c && ./a.out && make --version && rm -r $d"] },
-	"containers": { "group": "server", "needs": [], "packages": ["podman", "crun", "netavark", "passt", "uidmap"], "check": ["podman", "info"] }
+	"tools": {"packages": ["mc"], "check": ["sh", "-c", "export TERM=xterm; mc --version"]},
+	"python": {"packages": ["python3", "python3-pip", "python3-venv"], "check": ["python3", "-c", "import venv, pip, ssl, sqlite3; assert 6 * 7 == 42"]},
+	"node": {"packages": ["nodejs", "npm"], "check": ["sh", "-c", "/usr/bin/npm --version && /usr/bin/node -e 'process.exit(6 * 7 - 42)'"]},
+	"code": {"packages": ["gcc", "g++", "libc6-dev", "make"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo 'int main(){return 42-6*7;}' >a.c && gcc a.c && ./a.out && make --version && rm -r $d"]},
+	"containers": {"packages": ["podman", "crun", "netavark", "passt", "uidmap"], "check": ["podman", "info"]},
+	"zip": {"packages": ["zip", "unzip"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo a >a && zip -q b a && rm a && unzip -q b && [ $(cat a) = a ] && rm -r $d"]},
+	"go": {"packages": ["golang-go"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && printf 'package main\\nfunc main() { println(6 * 7) }\\n' >a.go && [ $(go run a.go 2>&1) = 42 ] && rm -r $d"]},
+	"rust": {"packages": ["rustc", "cargo"], "check": ["sh", "-c", "d=$(mktemp -d) && cd $d && echo 'fn main() { assert!(6 * 7 == 42) }' >a.rs && rustc a.rs && ./a && cargo --version && rm -r $d"]},
+	"php": {"packages": ["php-cli"], "check": ["sh", "-c", "$(command -v php php84 | head -n 1) -r 'exit(6 * 7 - 42);'"]},
+	"ruby": {"packages": ["ruby"], "check": ["sh", "-c", "ruby -e 'exit 6 * 7 == 42' && gem --version"]},
+	"sqlite": {"packages": ["sqlite3"], "check": ["sh", "-c", "[ $(sqlite3 :memory: 'select 6 * 7') = 42 ]"]},
+	"vim": {"packages": ["vim"], "check": ["vim", "--version"]},
+	"tmux": {"packages": ["tmux"], "check": ["sh", "-c", "tmux -L t new-session -d true && tmux -V"]},
+	"ripgrep": {"packages": ["ripgrep"], "check": ["sh", "-c", "echo a42 | rg -q 42"]},
+	"jq": {"packages": ["jq"], "check": ["sh", "-c", "[ $(echo '{\"a\":42}' | jq .a) = 42 ]"]},
+	"rsync": {"packages": ["rsync"], "check": ["rsync", "--version"]},
+	"zsh": {"packages": ["zsh"], "check": ["zsh", "-c", "(( 6 * 7 == 42 ))"]},
+	"fish": {"packages": ["fish"], "check": ["fish", "-c", "test (math 6 x 7) = 42"]},
+	"shell-zsh": {"packages": [], "on": ["sh", "-c", "p=$(command -v zsh) && sed -i \"s|^\\(user:.*:\\)[^:]*$|\\1$p|\" /etc/passwd && { [ -e /home/user/.zshrc ] || { printf \"autoload -Uz compinit && compinit\\nsetopt histignorealldups sharehistory\\nHISTFILE=~/.zsh_history HISTSIZE=5000 SAVEHIST=5000\\nPROMPT='%%F{green}%%n@%%m%%f:%%F{blue}%%~%%f%%# '\\n\" >/home/user/.zshrc && chown user: /home/user/.zshrc; }; }"], "off": ["sh", "-c", "p=$(command -v bash) && sed -i \"s|^\\(user:.*:\\)[^:]*$|\\1$p|\" /etc/passwd"], "check": ["sh", "-c", "[ \"$(sed -n \"s/^user:.*://p\" /etc/passwd)\" = \"$(command -v zsh)\" ]"]},
+	"shell-fish": {"packages": [], "on": ["sh", "-c", "p=$(command -v fish) && sed -i \"s|^\\(user:.*:\\)[^:]*$|\\1$p|\" /etc/passwd"], "off": ["sh", "-c", "p=$(command -v bash) && sed -i \"s|^\\(user:.*:\\)[^:]*$|\\1$p|\" /etc/passwd"], "check": ["sh", "-c", "[ \"$(sed -n \"s/^user:.*://p\" /etc/passwd)\" = \"$(command -v fish)\" ]"]}
 }

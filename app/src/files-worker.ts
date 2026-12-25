@@ -16,37 +16,43 @@ import { CodedError, faultOf, type Fault } from "../../mem/src/codes.ts";
 import { opfsDir } from "../../mem/src/files.ts";
 import { listName } from "../../mem/src/image.ts";
 import { BUCKET, placeOf } from "./content.ts";
-import { readAbout, readEnvelope, sectionOf, type About, type Head } from "./envelope.ts";
+import { readAbout, readEnvelope, sectionOf, type About, type Head, type Section } from "./envelope.ts";
 import { openBase } from "./in-place.ts";
 import { restoreCopyImage } from "./share/restore-copy.ts";
 import { COPY, userDir } from "./user-files.ts";
 import { describe, type Described } from "./image-hash.ts";
 import { holdsAll, keepImage } from "./image-store.ts";
-import { diskRef, imageOf, type MachineId } from "./machines.ts";
+import { volumeFile } from "./import-files.ts";
+import { baseOf, diskRef, sameBase, type Base, type MachineId } from "./machines.ts";
 import { base64Bytes, type Named } from "./release.ts";
+import { sameWanted, type Wanted } from "./releases.ts";
+import { sameList } from "../systems/layers.ts";
 
 export type FilesOrder =
 	/** The copies in a folder of the user (disk/src/folder-copy.ts). */
 	| { t: "find"; dir: FileSystemDirectoryHandle }
 	/** Make the disk of the machine `to`, which the page has made, from a copy. */
-	| { t: "unfold"; dir: FileSystemDirectoryHandle; at: string; to: MachineId; codec: ArrayBuffer; allowed: Pick<About, "image" | "system">[] }
+	| { t: "unfold"; dir: FileSystemDirectoryHandle; at: string; to: MachineId; codec: ArrayBuffer; allowed: Wanted[] }
 	/** Read only the head: what the file is, and what it needs. */
 	| { t: "look"; file: Blob }
-	/** Read the image in the file, and compute its hash and the hashes of its chunks. */
+	/** Read the image and the layers in the file, and compute their hashes and the hashes of their chunks. */
 	| { t: "hash"; file: Blob }
-	/** Whether the whole image is on the disk, and each chunk of it can be read. */
-	| { t: "has"; image: Named; codec: ArrayBuffer }
+	/** Keep the volumes of an import (import-files.ts). */
+	| { t: "volumes"; place: string; count: number; codec: ArrayBuffer }
+	/** Whether the whole image and the layers after it in the list are on the disk, and each chunk of them can be read. */
+	| { t: "has"; base: Named[]; codec: ArrayBuffer }
 	/**
 	 * Make the machine `to` for a file that stays where it is: only its index
-	 * is read, and its image if `only` (in-place.ts).
+	 * is read, and its image and layers if `only` (in-place.ts).
 	 */
-	| { t: "place"; file: File; to: MachineId; image: Named; only: boolean; codec: ArrayBuffer }
+	| { t: "place"; file: File; to: MachineId; base: Named[]; only: boolean; codec: ArrayBuffer }
 	/**
-	 * Read all of the file, and write its image and its disk for the machine
-	 * `to`, which the page has made. `image` is from a release of the site, or
-	 * from "hash". `only`: the site does not have it, so all of it must be here.
+	 * Read all of the file, and write its base and its disk for the machine
+	 * `to`, which the page has made. `base` is the image and its layers, from a
+	 * release of the site, or from "hash". `only`: the site does not have it,
+	 * so all of it must be here.
 	 */
-	| { t: "write"; file: Blob; to: MachineId; image: Named; only: boolean; codec: ArrayBuffer };
+	| { t: "write"; file: Blob; to: MachineId; base: Named[]; only: boolean; codec: ArrayBuffer };
 
 /** A copy in a folder. `at`: the name of its directory in the folder that the user picked; "": that folder itself. */
 export interface FoundCopy {
@@ -61,14 +67,16 @@ export interface FoundCopy {
 /** The answer to each order. */
 export interface FilesAnswer {
 	look: Head;
-	hash: Described;
+	hash: Described[];
+	/** The base and the layers, in their order. All of them are in the image store. */
+	volumes: Described[];
 	has: boolean;
-	/** Whether the whole image is on the disk now. */
+	/** Whether the whole base is on the disk now. */
 	write: { complete: boolean; imageFault?: Fault };
 	place: { complete: boolean };
 	find: FoundCopy[];
-	/** The state that was good. `older`: the newest one was not. */
-	unfold: { about: About; saved: number; older: boolean; image: Described };
+	/** The state that was good. `older`: the newest one was not. `images`: its image and its layers. */
+	unfold: { about: About; saved: number; older: boolean; images: Described[] };
 }
 export type FilesReport =
 	| { t: "progress"; done: number; all: number }
@@ -101,18 +109,22 @@ async function takeImage(from: Blob, image: Named, only: boolean, codec: ArrayBu
 	}
 }
 
+const isBase = (b: Base, list: Named[]): boolean => sameList([b.image, ...b.layers], list.map((p) => p.digest));
+
 async function write(o: FilesOrder & { t: "write" }): Promise<FilesAnswer["write"]> {
-	const { file, to, image } = o, { about, sections } = await readEnvelope(file), say = progress(file.size), ref = diskRef(to);
-	if (about.image !== image.digest || o.only && !sections.image) throw new CodedError("disk-other", "the file has another image now");
-	let done = 0, complete = false, imageFault: Fault | undefined;
-	if (sections.image) {
-		complete = await takeImage(sectionOf(file, sections.image), image, o.only, o.codec, say, (f) => { imageFault = f; });
-		done = sections.image.bytes;
+	const { file, to } = o, { about, sections } = await readEnvelope(file), say = progress(file.size), ref = diskRef(to);
+	const base = { image: about.image, layers: about.layers ?? [] }, inFile = imagesIn(sections);
+	if (!isBase(base, o.base) || o.only && !inFile.length) throw new CodedError("disk-other", "the file has another image now");
+	let done = 0, complete = inFile.length > 0, imageFault: Fault | undefined;
+	for (const [i, s] of inFile.entries()) {
+		if (!await takeImage(sectionOf(file, s), o.base[i]!, o.only, o.codec, (n) => say(done + n), (f) => { imageFault = f; })) complete = false;
+		done += s.bytes;
 	}
 	const { disk } = await openDisk(await diskHome(ref, { create: true }), { ...ref, create: true, size: 0 }, { make: async (d) => {
 		await importDisk(d, sectionOf(file, sections.disk).stream(), { machine: to, onProgress: (n) => say(done + n) });
 		// The changes on the disk lie on an image, and only the disk itself says which.
-		if (imageOf(d.super.identity) !== image.digest) throw new CodedError("disk-other", "the disk lies on another image than the file says");
+		const own = baseOf(d.super.identity);
+		if (!own || !sameBase(own, base)) throw new CodedError("disk-other", "the disk lies on another image than the file says");
 	} });
 	await disk.stop();
 	return { complete, imageFault };
@@ -120,9 +132,14 @@ async function write(o: FilesOrder & { t: "write" }): Promise<FilesAnswer["write
 
 async function place(o: FilesOrder & { t: "place" }): Promise<{ complete: boolean }> {
 	// One version of the file for all: the one that the user said yes to.
-	const { to, image, file } = o, base = await openBase(file), ref = diskRef(to), { sections } = await readEnvelope(file);
-	if (imageOf(base.head.identity) !== image.digest || o.only && !sections.image) throw new CodedError("disk-other", "the disk in the file lies on another image");
-	const complete = o.only && await takeImage(sectionOf(file, sections.image!), image, true, o.codec, progress(sections.image!.bytes));
+	const { to, file } = o, base = await openBase(file), ref = diskRef(to), { sections } = await readEnvelope(file), inFile = imagesIn(sections), own = baseOf(base.head.identity);
+	if (!own || !isBase(own, o.base) || o.only && !inFile.length) throw new CodedError("disk-other", "the disk in the file lies on another image");
+	const say = progress(inFile.reduce((n, s) => n + s.bytes, 0));
+	let done = 0, complete = o.only;
+	for (const [i, s] of o.only ? inFile.entries() : []) {
+		if (!await takeImage(sectionOf(file, s), o.base[i]!, true, o.codec, (n) => say(done + n))) complete = false;
+		done += s.bytes;
+	}
 	const { disk } = await LayerDisk.open(await diskHome(ref, { create: true }), { ...ref, create: true, size: 0 }, base);
 	await disk.stop();
 	return { complete };
@@ -158,25 +175,36 @@ async function find(dir: FileSystemDirectoryHandle): Promise<FoundCopy[]> {
 async function unfold(o: FilesOrder & { t: "unfold" }): Promise<FilesAnswer["unfold"]> {
 	const ref = diskRef(o.to), dir = o.at ? await o.dir.getDirectoryHandle(o.at) : o.dir;
 	const home = await diskHome(ref, { create: true });
-	const result = await restoreCopyImage(home, ref, dir, async (file, about) => {
-		if (!o.allowed.some((x) => x.image === about.image && x.system === about.system)) throw new CodedError("content-missing", "the site cannot start this system");
-		const image = await describe(file, progress(file.size));
-		if (image.digest !== about.image) throw new CodedError("content-damaged", "the system image changed");
-		const named: Named = { ...image, role: "image", need: "offline", files: [] };
-		if (!await takeImage(file, named, true, o.codec, progress(file.size))) throw new CodedError("disk-in-use", "the image could not be kept");
-		return image;
+	const result = await restoreCopyImage(home, ref, dir, async (files, about) => {
+		if (!o.allowed.some((x) => sameWanted(x, about))) throw new CodedError("content-missing", "the site cannot start this system");
+		const out: Described[] = [];
+		for (const [i, file] of files.entries()) {
+			const image = await describe(file, progress(file.size));
+			if (image.digest !== [about.image, ...about.layers ?? []][i]) throw new CodedError("content-damaged", "the system image changed");
+			const named: Named = { ...image, role: i ? "layer" : "image", need: "offline", files: [] };
+			if (!await takeImage(file, named, true, o.codec, progress(file.size))) throw new CodedError("disk-in-use", "the image could not be kept");
+			out.push(image);
+		}
+		return out;
 	}, (done, all) => (say ??= progress(all))(done));
 	await switchDisk(home, ref, result.staged.dir);
-	return { about: result.about, saved: result.saved, older: result.older, image: result.image };
+	return { about: result.about, saved: result.saved, older: result.older, images: result.images };
 }
 let say: ((done: number) => void) | null = null;
 
-async function hash(file: Blob): Promise<Described> {
-	const { about, sections } = await readEnvelope(file);
-	if (!sections.image) throw new CodedError("content-missing", "the file has no image");
-	const got = await describe(sectionOf(file, sections.image), progress(sections.image.bytes));
-	if (got.digest !== about.image) throw new CodedError("content-damaged", "the image in the file does not have its hash");
-	return got;
+/** The image and the layers in a file, in their order. */
+const imagesIn = ({ image, layers = [] }: Head["sections"]): Section[] => (image ? [image, ...layers] : []);
+
+async function hash(file: Blob): Promise<Described[]> {
+	const { about, sections } = await readEnvelope(file), all = imagesIn(sections), say = progress(all.reduce((n, s) => n + s.bytes, 0)), out: Described[] = [];
+	if (!all.length) throw new CodedError("content-missing", "the file has no image");
+	let done = 0;
+	for (const s of all) {
+		out.push(await describe(sectionOf(file, s), (n) => say(done + n)));
+		done += s.bytes;
+	}
+	if (!sameList(out.map((x) => x.digest), [about.image, ...about.layers ?? []])) throw new CodedError("content-damaged", "the image in the file does not have its hash");
+	return out;
 }
 
 async function has(p: Named, codec: ArrayBuffer): Promise<boolean> {
@@ -188,8 +216,31 @@ async function has(p: Named, codec: ArrayBuffer): Promise<boolean> {
 	}
 }
 
+async function hasAll(base: Named[], codec: ArrayBuffer): Promise<boolean> {
+	for (const p of base) if (!(await has(p, codec))) return false;
+	return true;
+}
+
+/** Put the volumes of an import into the image store. */
+async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" }): Promise<Described[]> {
+	const files = await Promise.all(Array.from({ length: count }, (_, n) => volumeFile(place, n))), say = progress(files.reduce((n, f) => n + f.size, 0) * 2), out: Described[] = [];
+	let done = 0;
+	for (const [n, f] of files.entries()) {
+		const v = await describe(f, (b) => say(done + b)), p: Named = { ...v, role: n ? "layer" : "image", need: "offline", files: [] }, store = await openStore(p, codec);
+		done += f.size;
+		try {
+			await keepImage(f, p, store, true, (b) => say(done + b));
+		} finally {
+			store.close();
+		}
+		done += f.size;
+		out.push(v);
+	}
+	return out;
+}
+
 const run = (o: FilesOrder): Promise<FilesAnswer[keyof FilesAnswer]> =>
-	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? has(o.image, o.codec) : o.t === "place" ? place(o) : o.t === "find" ? find(o.dir) : o.t === "unfold" ? unfold(o) : write(o);
+	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? hasAll(o.base, o.codec) : o.t === "volumes" ? keepVolumes(o) : o.t === "place" ? place(o) : o.t === "find" ? find(o.dir) : o.t === "unfold" ? unfold(o) : write(o);
 
 scope.onmessage = ({ data }) => {
 	run(data).then((answer) => scope.postMessage({ t: "done", answer }), (e) => scope.postMessage({ t: "error", error: faultOf(e) }));

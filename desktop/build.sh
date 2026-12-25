@@ -6,7 +6,8 @@
 #
 #   agent  the programs of the guest: $OUT/guest/web-desktop-agent.ARCH
 #   features  the features of a system (feature/NAME), ready for a layer build,
-#          with the agent in $OUT/features. ARCH: arm64 (default) or amd64
+#          with the agent and the look (feature/look/make.sh: it needs docker)
+#          in $OUT/features. ARCH: arm64 (default) or amd64
 #   part   the module for the page (app/, DESKTOP=$OUT/part)
 #   lab    the test page in $OUT/lab: a machine and its desktop, nothing else
 #
@@ -41,15 +42,25 @@ step_features() {
 	is_program "$out/guest/web-desktop-agent.$ARCH" || { echo "build: the agent is not a program" >&2; exit 1; }
 	rm -rf "$out/features"
 	mkdir -p "$out/features"
+	[ -s "$out/look/usr/bin/web-desktop-shell" ] || sh "$here/feature/look/make.sh" "$out/look"
 	for f in "$here"/feature/*/; do
 		n=$(basename "$f")
+		# "look" is a part of the desktop, and "build" none of an image.
+		[ -s "$f/feature.json" ] || continue
 		cp -r "$f" "$out/features/$n"
 		cp "$here/feature/hook.sh" "$out/features/$n/"
 	done
 	cp "$out/guest/web-desktop-agent.$ARCH" "$out/features/desktop/files/usr/lib/podos/web-desktop-agent"
 	chmod 755 "$out"/features/desktop/files/usr/lib/podos/web-desktop*
+	# The look lies over the plain desktop. "web-desktop look simple" goes back to that.
+	mkdir -p "$out/features/desktop/files/usr/share/bunix/simple"
+	cp "$here/feature/desktop/files/etc/X11/icewm/preferences" "$out/features/desktop/files/usr/share/bunix/simple/"
+	cp -R "$out/look/." "$out/features/desktop/files/"
 	mkdir -p "$out/features/desktop/files/usr/lib/podos/glx"
 	cp "$out/guest/swrast_dri.$ARCH.so" "$out/features/desktop/files/usr/lib/podos/glx/swrast_dri.so"
+	# The layer build of podos installs plain files only, and says nothing about the rest (features-in.sh).
+	links=$(find "$out"/features/*/files -type l 2>/dev/null)
+	[ -z "$links" ] || { echo "build: a layer cannot have these links: $links" >&2; exit 1; }
 }
 
 bundle() {

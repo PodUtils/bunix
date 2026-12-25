@@ -139,7 +139,8 @@ if [ "$back" = 0 ]; then
 	release=$(tar -xOf - ./site.json <"$dir/site.tar" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).release')
 	# Each binary comes from a machine of GitHub, and the release says from which run.
 	tar -xOf - "./c/$release/release.json" <"$dir/site.tar" >"$dir/release.json"
-	node scripts/origin.mjs check "$dir/release.json" ${built:+--built "$built/build.json"} || { echo "publish-site: a binary has no proven origin. Nothing is published" >&2; exit 1; }
+	if [ -n "$built" ]; then node scripts/origin.mjs check "$dir/release.json" --built "$built/build.json"
+	else node scripts/origin.mjs check "$dir/release.json" --site-run "$run"; fi || { echo "publish-site: a binary has no proven origin. Nothing is published" >&2; exit 1; }
 else
 	# The Worker of that time, because the page of that time was tested with it.
 	set -- --run "$run" --commit "$commit" --worker "${worker:-$commit}"
@@ -192,7 +193,9 @@ fi
 # Then the page.
 node deploy/deploy.mjs "$@" --record "$dir/site-$run.json"
 sleep 20
-places --rounds 2 || { echo "publish-site: THE PUBLIC SITE DOES NOT GIVE ALL FILES" >&2; exit 1; }
+# An older version did not ask the host to leave its page alone.
+if [ "$back" = 1 ]; then set -- --rounds 2; else set -- --page --rounds 2; fi
+places "$@" || { echo "publish-site: THE PUBLIC SITE DOES NOT GIVE ALL FILES" >&2; exit 1; }
 
 live=$(start live.yml ${test:+-f "url=$test"})
 echo "publish-site: live test https://github.com/$repo/actions/runs/$live"

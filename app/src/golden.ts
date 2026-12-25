@@ -21,6 +21,7 @@ export interface GoldenHead {
 	meta: SnapMeta;
 	/** The hash of the image that the machine lies on. */
 	image: string;
+	layers?: string[];
 	/** Bytes of the export of the disk. */
 	disk: { bytes: number };
 	memory: { runs: number; pages: number };

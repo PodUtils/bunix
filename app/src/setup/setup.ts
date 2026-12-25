@@ -3,6 +3,7 @@
 // recipe, runs the installation, goes on with one that was cut, and hands
 // the finished machine to the page.
 
+import { isDark } from "../../../design/src/theme.ts";
 import { newId } from "../../../disk/src/machine.ts";
 import { persistDisks } from "../../../disk/src/place.ts";
 import { CodedError, faultOf } from "../../../mem/src/codes.ts";
@@ -16,17 +17,20 @@ import { scene } from "../scene.ts";
 import { hasPickers } from "../storage.ts";
 import { getNote, setNote } from "../store.ts";
 import { ask, el, show } from "../ui.ts";
-import { noRelayText, size } from "../words.ts";
-import { costOf, machineName, partsFor, withoutLine } from "./catalog.ts";
+import { noRelayText, say, size } from "../words.ts";
+import { costOf, machineName, memoryFor, partsFor, withoutLine } from "./catalog.ts";
 import { Estimate } from "./estimate.ts";
 import { guessKeyboard, fullTag, zones, type Keys } from "./locale.ts";
 import { imageHere } from "./load.ts";
 import { lineSpeed } from "./measure.ts";
+import { CATALOG } from "./choices.ts";
+import { helperOf, makeOwn, NoLinux } from "./own.ts";
+import { drawChoice, OwnProgress, type OwnChoice } from "./own-page.ts";
 import { Progress } from "./progress.ts";
-import { memorySizes, parseRecipe, PLAIN, sameRecipe, type Recipe, type Settings } from "./recipe.ts";
+import { parseRecipe, PLAIN, sameRecipe, type Recipe, type Settings } from "./recipe.ts";
 import { asking, pause } from "./asking.ts";
 import { untilStop } from "./patient.ts";
-import { Runner, stopped, type View } from "./run.ts";
+import { Replanned, Runner, stopped, type View } from "./run.ts";
 import { newSetup } from "./state.ts";
 import { text } from "./words.ts";
 import { Wizard, type Pc } from "./wizard.ts";
@@ -63,6 +67,10 @@ export class Setup {
 	onBytes: (done: number) => void = () => {};
 	/** Each line that Linux writes in a setup. The page itself keeps only the last ones. */
 	onLine: (line: string) => void = () => {};
+	/** Tests put the maker of own.ts into an image that does not have it. */
+	prepare: ((w: SetupWork) => Promise<void>) | null = null;
+	/** The ways of the catalogue. Tests switch on what a release leaves out. */
+	readonly ways = { ...CATALOG.ways };
 	/** Setup has the page and the machine: the page shows neither. */
 	busy = false;
 	/** The features whose test has run and passed in this visit. The build looks at it (make-features.ts). */
@@ -96,13 +104,18 @@ export class Setup {
 		pc.here = await partsHere(release, content, this.#loader);
 		pc.another = another;
 		// Without a way to the servers of the packages, only what is in the release can be offered.
-		const w = new Wizard(el("setup"), this.app.hasRelay || this.app.hasMirror ? release : withoutLine(release), pc, {
+		const w = new Wizard(el("setup"), this.#offered(release), pc, {
 			install: async (x, quick) => {
 				const no = await this.install(release, x, quick, () => w.close(), another);
 				if (no) w.refuse(no);
 			},
 			openSaved: () => void this.app.menu.do("open"),
 			openFolder: this.app.offered.copy && hasPickers() ? () => void this.app.menu.do("copy") : undefined,
+			// The helper gets its tools and the images over the line.
+			own: this.ways["own-linux"] && helperOf(release) && (this.app.hasRelay || this.app.hasMirror) ? () => {
+				w.close();
+				this.#bring(release, pc.settings, { name: "", no: "" });
+			} : null,
 			remember: (x) => setNote("setup", x),
 		}, draft);
 		show("setup");
@@ -160,7 +173,7 @@ export class Setup {
 
 	/** The first writes: the record with the recipe, and the plan beside it. The page has the claim before that. */
 	async #make(release: Release, recipe: Recipe, quick: boolean, stop: AbortSignal): Promise<MachineRecord> {
-		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe, usual = memorySizes(p, recipe.features.includes("desktop"), null).usual;
+		const { app } = this, id = newId(), p = release.systems[recipe.system]!, { settings: s } = recipe, usual = memoryFor(p, recipe.features);
 		// The user has just decided to have a Linux here: the best moment to ask the browser to keep its files.
 		void persistDisks().catch(() => {});
 		const claim = await Claim.take(lockName(id), app.leave, app.lost);
@@ -197,6 +210,38 @@ export class Setup {
 		});
 	}
 
+	/** The page for a Linux that the user brings. */
+	#bring(release: Release, settings: Settings, x: OwnChoice): void {
+		drawChoice(el("setup"), x, (source) => void this.own(release, settings, x, source), () => location.reload());
+	}
+
+	/** Make a machine from a file or an image of the user, and go on with its setup. */
+	async own(release: Release, settings: Settings, x: OwnChoice, source: File | string): Promise<void> {
+		if (this.busy) return;
+		const { app } = this, run = this.#begin(), page = new OwnProgress(el("setup"), () => run.abort(stopped()));
+		let record: MachineRecord;
+		try {
+			record = await makeOwn({
+				app, release, source, settings, view: page, stop: run.signal, prepare: this.prepare,
+				work: (r) => this.#work = new SetupWork({
+					machines: app.machines, content: app.content, release, record: r, stop: run.signal, begin: (...a) => app.begin(...a), makeLoader: this.#loader,
+					line: (l) => page.line(l), log: (l) => app.note(l), rest: () => {}, waits: () => {}, kept: () => {}, tested: () => {},
+				}),
+			});
+		} catch (e) {
+			const f = faultOf(e), t = text.own;
+			app.note(`own: ${e instanceof NoLinux ? `${e.code}: ${e.message}` : `${f.code}: ${f.detail}`}`);
+			x.no = run.signal.aborted ? "" : e instanceof NoLinux ? t.faults[e.code] ?? t.other(e.message) : f.code === "disk-full" ? t.faults.space! : f.code === "content-offline" ? t.faults.network! : t.other(say(f.code, navigator.onLine));
+			this.busy = false;
+			return this.#bring(release, settings, x);
+		} finally {
+			this.#work = null;
+		}
+		this.busy = false;
+		history.replaceState(null, "", `?m=${record.id}`);
+		await app.open(record).catch((e) => app.fail(faultOf(e)));
+	}
+
 	/** From now on the page and the machine belong to setup, and leave() can stop it: also while it still waits for its first file. */
 	#begin(): AbortController {
 		this.busy = true;
@@ -214,11 +259,16 @@ export class Setup {
 		});
 	}
 
+	/** What the pages can offer: without a way to the packages only what needs none. */
+	#offered(r: Release): Release {
+		return this.app.hasRelay || this.app.hasMirror ? r : withoutLine(r);
+	}
+
 	async #go(stop: AbortController, record: MachineRecord, release: Release): Promise<void> {
 		const { app } = this, setup = record.setup!, { recipe } = setup;
 		app.record = record;
 		app.release = release;
-		const page = new Progress(el("setup"), release, setup, () => void this.#drop(stop, record.id).catch((e) => app.fail(faultOf(e))));
+		const page = new Progress(el("setup"), this.#offered(release), setup, () => void this.#drop(stop, record.id).catch((e) => app.fail(faultOf(e))));
 		show("setup");
 		page.show(setup.loaded.done ? { done: setup.loaded.done, all: setup.loaded.all } : null);
 		scene.tell({ system: record.system, name: record.name ?? null, title: record.title ?? null, features: recipe.features, done: Object.keys(setup.done), life: "making" });
@@ -230,7 +280,7 @@ export class Setup {
 		const work = this.#work = new SetupWork({
 			machines: app.machines, content: app.content, release, record,
 			begin: (r, rel, fresh, o) => app.begin(r, rel, fresh, o),
-			makeLoader: this.#loader, stop: stop.signal,
+			makeLoader: this.#loader, stop: stop.signal, dark: isDark(), replan: (r, gone) => this.#replan(r, gone),
 			line: (l) => (this.onLine(l), page.line(l)), log: (l) => app.note(l), rest: (left, noRoom) => page.rest(left, noRoom), waits: (f) => view.waits(f), kept: (now) => { if (this.#stop === stop) { app.record = now; scene.tell({ done: Object.keys(now.setup?.done ?? {}) }); } }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
 		});
 		const runner = new Runner({ work, record: setup, stop: stop.signal, pause, estimate: new Estimate(release, recipe, this.#rate, 1), view,
@@ -247,11 +297,22 @@ export class Setup {
 			});
 		} catch (e) {
 			await work.end();
+			if (e instanceof Replanned && !stop.signal.aborted) return this.#go(stop, work.record, (await app.machines.startWith(work.record.id, (d) => app.content.release(d))).release);
 			if (!stop.signal.aborted) throw e;
 		} finally {
 			this.#work = null;
 			void awake?.then((x) => x?.release()).catch(() => {});
 		}
+	}
+
+	/** The files of some programs do not come, and the user goes on without them. */
+	async #replan(r: MachineRecord, gone: string[]): Promise<MachineRecord> {
+		const { content, machines } = this.app, source = await content.release(r.plan!.source), p = source.systems[r.system]!, setup = r.setup!, { settings: s } = setup.recipe;
+		const features = setup.recipe.features.filter((id) => !gone.includes(id) && !p.features?.[id]?.needs.some((x) => gone.includes(x))), recipe = { ...setup.recipe, features }, usual = memoryFor(p, features);
+		return machines.replan(r, source, features, {
+			name: machineName(source, recipe), memoryMiB: s.memoryMiB ?? (usual === p.memoryMiB ? null : usual),
+			setup: { ...setup, recipe, state: "loading", left: [...new Set([...setup.left, ...gone])], loaded: { done: 0, all: 0 } },
+		});
 	}
 
 	#view(page: Progress, stop: AbortSignal): View {

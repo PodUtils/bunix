@@ -7,16 +7,22 @@ import { asError, CodedError, faultOf, type Code, type Fault } from "../../../me
 import type { MachineStats } from "../../../mem/src/machine.ts";
 import type { Content } from "../content.ts";
 import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
+import { NEW_LOGIN } from "../new-login.ts";
 import { part, type Release, type System } from "../release.ts";
 import type { Session, SessionOptions } from "../session.ts";
+import { goneWith } from "../without.ts";
 import { partsFor } from "./catalog.ts";
 import { Refusal, SetupOps } from "./guest.ts";
-import { loadParts } from "./load.ts";
+import { LayerFault, loadParts } from "./load.ts";
 import { linuxLocale } from "./locale.ts";
 import { untilStop } from "./patient.ts";
 import { hostName } from "./recipe.ts";
-import type { Work } from "./run.ts";
+import { Replanned, type Work } from "./run.ts";
 import { before, checks, type SetupRecord } from "./state.ts";
+
+/** The first look of the desktop (desktop/feature/look). What the user has chosen there already stays: this step can run again after a cut. */
+const DARK = `f=$(echo ~user)/.config/bunix/look.conf
+mkdir -p "\${f%/*}" && { grep -qs '^dark ' "$f" || echo 'dark 1' >>"$f"; }`;
 
 export interface WorkOptions {
 	machines: Machines;
@@ -27,7 +33,11 @@ export interface WorkOptions {
 	/** The page makes a session, and shows its terminal later. */
 	begin: (record: MachineRecord, release: Release, fresh: boolean, o: Partial<SessionOptions>) => Session;
 	makeLoader: () => Worker;
+	/** The same machine without these features: its disk is not made yet. */
+	replan?: (r: MachineRecord, without: string[]) => Promise<MachineRecord>;
 	stop?: AbortSignal;
+	/** The page is dark, so it has shown the dark desktop: this one opens dark too. */
+	dark?: boolean;
 	/** A line for the user who wants to see what Linux says, and one for a report. */
 	line: (s: string) => void;
 	/** How much of one part is here, 0 to 1, by its role. */
@@ -48,21 +58,6 @@ export interface WorkOptions {
 const ANSWER_MS = 6 * 60_000;
 /** Linux waits for its image this long: then a fault of Linux is one of the line, also for some time after it, and then the user hears of it. */
 const LATE_MS = 1000, STUCK_MS = 5000, AFTER_MS = 60_000;
-
-/**
- * Only the shell gets the signal. The login above it runs as root, and closes
- * the session as after an "exit". The screen is cleared when the old shell is
- * gone: it can still be at its greeting. The next one needs some time until it
- * writes. With no shell yet, the first login is on its way, and has the settings.
- */
-export const NEW_LOGIN = `t=/dev/$(cat /sys/class/tty/console/active) old=
-for p in /proc/[0-9]*; do
-	[ "$(readlink "$p/fd/0")" != "$t" ] || [ "$(stat -c %u "$p")" = 0 ] || old="$old \${p#/proc/}"
-done
-[ -n "$old" ] || exit 0
-kill -HUP $old
-for i in $(seq 250); do kill -0 $old 2>/dev/null || break; sleep 0.02; done
-printf '\\033c' >"$t"`;
 
 export class SetupWork implements Work {
 	readonly o: WorkOptions;
@@ -110,10 +105,32 @@ export class SetupWork implements Work {
 
 	load(on: (done: number, all: number) => void, stop: AbortSignal): Promise<void> {
 		const { content, release, makeLoader, onPart } = this.o, p = this.system;
+		const parts = partsFor(p, this.#setup.recipe.features);
+		const roles = new Map<string, string[]>();
+		for (const digest of parts) {
+			const { role } = release.parts[digest]!;
+			if (!roles.has(role)) roles.set(role, []);
+			roles.get(role)!.push(digest);
+		}
 		return loadParts({
-			release, content, stop, on, have: this.#have, parts: partsFor(p, this.#setup.recipe.features), makeWorker: makeLoader,
-			codec: () => content.bytes(part(release, p.runtime), "codec.wasm"), onPart: (x, done) => onPart?.(x.role, done / x.bytes, x.bytes),
+			release, content, stop, on, have: this.#have, parts, makeWorker: makeLoader,
+			codec: () => content.bytes(part(release, p.runtime), "codec.wasm"), onPart: (x) => {
+				if (!onPart) return;
+				const group = roles.get(x.role)!;
+				const bytes = group.reduce((n, d) => n + release.parts[d]!.bytes, 0);
+				const done = group.reduce((n, d) => n + (this.#have.get(d) ?? 0), 0);
+				onPart(x.role, done / bytes, bytes);
+			},
 		});
+	}
+
+	optional(e: unknown): string[] {
+		return e instanceof LayerFault ? goneWith(this.o.release, this.system, [e.layer]) : [];
+	}
+
+	async leave(features: string[]): Promise<never> {
+		this.record = await this.o.replan!(this.record, features);
+		throw new Replanned();
 	}
 
 	async #open(fresh: boolean, o: Partial<SessionOptions>, stop: AbortSignal | undefined): Promise<Session> {
@@ -220,18 +237,23 @@ export class SetupWork implements Work {
 
 	/** The shell at the console can be older than the settings, and then it shows the old name for ever. It ends here, and the system logs the user in again on an empty screen. */
 	async #newLogin(): Promise<void> {
-		const { exitCode } = await this.#machine().exec({ file: "/bin/sh", args: ["-c", NEW_LOGIN], timeout: 30_000 });
-		if (exitCode !== 0) this.o.log(`setup: the console did not get a new login: ${exitCode}`);
+		const { exitCode, stderr } = await this.#machine().exec({ file: "/bin/sh", args: ["-c", NEW_LOGIN], timeout: 90_000 });
+		if (exitCode !== 0) throw new CodedError("guest-refused", `the console did not get a new login: ${exitCode} ${stderr}`);
 	}
 
 	async install(id: string, on: (part: number) => void): Promise<string[]> {
-		const f = this.system.features![id]!;
-		if (f.layer || !f.packages.length) return [];
-		return (await this.#lined(this.#ops().run("install", f.packages, on))).packages ?? [];
+		const f = this.system.features![id]!, there = this.system.layered?.includes(id) || f.layer || !f.packages.length;
+		const got = there ? [] : (await this.#lined(this.#ops().run("install", f.packages, on))).packages ?? [];
+		if (f.on) await this.#lined(this.#ops().order(f.on));
+		if (id === "desktop" && this.o.dark) {
+			const { exitCode, stderr } = await this.#machine().exec({ file: "/bin/sh", args: ["-c", DARK], user: "user", timeout: 30_000 });
+			if (exitCode !== 0) this.o.log(`setup: the desktop stays light: ${exitCode} ${stderr}`);
+		}
+		return got;
 	}
 
-	async installPackage(name: string): Promise<void> {
-		await this.#lined(this.#ops().run("install", [name]));
+	async installPackage(...names: string[]): Promise<void> {
+		await this.#lined(this.#ops().run("install", names));
 	}
 
 	command(line: string): Promise<void> {

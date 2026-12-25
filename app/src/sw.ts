@@ -132,9 +132,9 @@ function published(value: object): boolean {
 	return entries.length > 0 && entries.every(([image, release]) => isDigest(image) && names.has(release));
 }
 
-/** Check a shell file both at install and when recovering a missing entry. */
+/** Check a shell file both at install and when recovering a missing entry. The page itself comes anew: a host can put a script into the copy that the browser has, and call that copy unchanged. */
 async function load(u: string, signal?: AbortSignal, digest = files.get(u)): Promise<Response> {
-	const r = await fetch(u, { cache: "no-cache", signal }), type = r.headers.get("content-type") ?? "";
+	const r = await fetch(u, { cache: u === root ? "reload" : "no-cache", signal }), type = r.headers.get("content-type") ?? "";
 	const mime = type.split(";", 1)[0]!.trim().toLowerCase();
 	if (r.status !== 200 || r.redirected || KIND.some(([name, is]) => name.test(u) && !is.test(mime))) throw new Error(`${u}: HTTP ${r.status} ${type}`);
 	if (u === site) {

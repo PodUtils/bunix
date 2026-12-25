@@ -4,15 +4,16 @@
 // work without more code.
 
 import { logo, shots } from "../../../design/src/samples.ts";
-import type { Feature } from "../release.ts";
 import { MUCH } from "../checks.ts";
 import { size } from "../words.ts";
-import { addedBytes, closure, GROUPS } from "./catalog.ts";
+import { addedBytes } from "./catalog.ts";
+import { chooser } from "./choose.ts";
+import { choose, singles } from "./choices.ts";
 import { h, select } from "./dom.ts";
 import { plain, type Page, type View } from "./frame.ts";
 import { KEYBOARDS, languageName, languages, zones, zoneWords } from "./locale.ts";
 import { desktopPicture, terminalPicture } from "./pictures.ts";
-import { goodName, hostName, memorySizes } from "./recipe.ts";
+import { goodName, hostName, memorySizes, recommended } from "./recipe.ts";
 import { featureWords, list, recipeWords, systemWords, text, time, type CardWords } from "./words.ts";
 import type { Wizard } from "./wizard.ts";
 
@@ -32,14 +33,15 @@ function welcome(w: Wizard): View {
 	const t = text.welcome, { pc } = w, usual = w.usual, cost = w.cost(usual), secs = w.seconds(usual), warn = (id: string) => pc.warnings.find((p) => p.id === id);
 	const steps = (id: string) => { const p = warn(id); return p?.steps.length ? [h("ol", {}, p.steps.map((s) => h("li", {}, s)))] : []; };
 	const space = warn("space") ?? warn("low"), others = pc.warnings.filter((p) => p !== space && p.id !== "memory");
-	const good = !warn("memory") && !space && !others.length;
+	const good = !warn("memory") && !space && !others.length, { light } = w, less = light && w.cost(light), sooner = light && w.seconds(light);
 	return {
 		title: pc.another ? text.home.addTitle : t.title, lead: pc.another ? text.home.addLead : t.lead(pc.os),
 		body: [
 			h("p", { className: "offer", id: "setup-offer" }, t.what(inWords(w, usual), size(cost.parts + cost.packages), size(cost.needs), secs === null ? null : time(secs))),
 		],
 		main: { text: t.main, run: () => w.quick() },
-		side: [...(pc.another ? [plain(text.home.back, () => location.assign("?home"), "setup-home")] : []), plain(t.own, () => w.next(), "setup-own"), plain(t.open, () => w.owner.openSaved(), "setup-open"), ...(w.owner.openFolder ? [plain(t.folder, w.owner.openFolder, "setup-folder")] : [])],
+		side: [...(pc.another ? [plain(text.home.back, () => location.assign("?home"), "setup-home")] : []),
+			...(light && less ? [plain(t.text(size(less.parts + less.packages), sooner === null ? null : time(sooner)), () => w.quick(light), "setup-text")] : []), plain(t.own, () => w.next(), "setup-own"), plain(t.open, () => w.owner.openSaved(), "setup-open"), ...(w.owner.openFolder ? [plain(t.folder, w.owner.openFolder, "setup-folder")] : [])],
 		after: [
 			// One line when all is good. It is open when the user must do something.
 			h("details", { className: "pc-check", id: "setup-check", open: !good }, h("summary", { "data-is": good ? "ok" : "look" }, good ? t.allGood : t.check), h("ul", { className: "checks" },
@@ -93,65 +95,43 @@ function system(w: Wizard): View {
 }
 
 function use(w: Wizard): View {
-	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(w.recipe.settings.memoryMiB ?? memorySizes(p, d, gib).usual), desktop = p.features?.desktop;
+	const t = text.use, p = w.system, gib = w.pc.memoryGiB, sizes = (d: boolean) => memory(w.recipe.settings.memoryMiB ?? memorySizes(p, d ? [...w.recipe.features, "desktop"] : choose(p.features ?? {}, w.recipe.features, "desktop", false), gib).usual);
+	const suggestDesktop = recommended({ ...w.release, system: w.recipe.system }, w.pc.settings, gib).features.includes("desktop");
 	const all: Card[] = [
-		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop", w.pc.here)), sizes(true)), picture: desktopPicture(), recommended: !!desktop?.recommended },
-		{ id: "terminal", ...t.terminal, foot: t.less(sizes(false)), picture: terminalPicture() },
+		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop", w.pc.here)), sizes(true)), picture: desktopPicture(), recommended: suggestDesktop },
+		{ id: "terminal", ...t.terminal, foot: t.less(size(w.cost({ system: w.recipe.system, features: choose(p.features ?? {}, w.recipe.features, "desktop", false) }).parts), sizes(false)), picture: terminalPicture(), recommended: !suggestDesktop },
 	];
 	return { title: t.title, lead: t.lead, body: [cards("use", t.title, all, w.desktop ? "desktop" : "terminal", (id) => w.feature("desktop", id === "desktop"))], main: next(w), side: back(w) };
 }
 
 // --- features ------------------------------------------------------------------------
 
-export interface FeatureChoice {
-	all: Record<string, Feature>;
-	/** The features that are ticked now. */
-	chosen: () => string[];
-	/** The user ticks one, or takes the tick away. chosen() has the result, with all that it needs or that needs it. */
-	pick: (id: string, on: boolean) => void;
-	/** What one of them adds to the choice, in bytes. */
-	bytes: (id: string) => number;
-}
-
-/** The programs to tick, in their groups. `update`: after each change. */
-export function featureList({ all, chosen, pick, bytes }: FeatureChoice, update: () => void = () => {}): HTMLElement[] {
-	const t = text.features, ids = Object.keys(all).filter((id) => id !== "desktop"), names = (x: string[]) => list(x.map((id) => featureWords(id).title));
-	const said = h("p", { className: "changed", role: "status" }), rows: Record<string, { box: HTMLInputElement; size: HTMLElement; needs: HTMLElement }> = {};
-	/** Only what is different changes, so a screen reader keeps its place and hears one sentence. */
-	const draw = () => {
-		for (const [id, r] of Object.entries(rows)) {
-			const more = closure(all, [id]).filter((n) => n !== id && !chosen().includes(n));
-			r.box.checked = chosen().includes(id);
-			r.size.textContent = size(bytes(id));
-			r.needs.textContent = more.length ? t.needs(names(more)) : "";
-		}
-		update();
-	};
-	const row = (id: string) => {
-		const f = featureWords(id), at = `feature-${id}`;
-		const box = h("input", { type: "checkbox", id: at, "aria-labelledby": `${at}-name`, "aria-describedby": `${at}-line ${at}-needs ${at}-size`, onchange: () => {
-			const before = chosen();
-			pick(id, box.checked);
-			const after = chosen(), added = after.filter((x) => x !== id && !before.includes(x)), gone = before.filter((x) => x !== id && !after.includes(x));
-			draw();
-			said.textContent = added.length ? t.added(names(added)) : gone.length ? t.gone(names(gone)) : "";
-		} });
-		const r = rows[id] = { box, size: h("span", { id: `${at}-size` }), needs: h("span", { className: "card-foot", id: `${at}-needs` }) };
-		return h("label", { className: "feature" }, box,
-			h("span", { className: "card-text" }, h("span", { className: "card-title", id: `${at}-name` }, f.title), h("span", { className: "card-line", id: `${at}-line` }, f.line), r.needs), h("span", { className: "feature-size" }, r.size));
-	};
-	const groups = GROUPS.map((g) => ({ g, ids: ids.filter((id) => all[id]!.group === g) })).filter((x) => x.ids.length).map(({ g, ids: mine }) => h("fieldset", { className: "features" }, h("legend", {}, text.groups[g]), mine.map(row)));
-	draw();
-	return groups.length ? [...groups, said] : [];
+/** The value of a setting, for the page with everything. Null: this Linux does not have it. */
+function settingWords(w: Wizard, id: string): string | null {
+	const s = w.recipe.settings, p = w.system;
+	if (id === "pc-title") return s.title.trim() || w.name;
+	if (id === "pc-memory") return memory(s.memoryMiB ?? memorySizes(p, w.recipe.features, w.pc.memoryGiB).usual);
+	if (id === "pc-disk") return `${s.diskGiB ?? p.diskGiB} GB`;
+	if (!w.sets) return null;
+	if (id === "pc-name") return s.name.trim() || text.features.notSet;
+	if (id === "pc-zone") return zoneWords(s.zone);
+	if (id === "pc-language") return p.english ? null : languageName(s.language);
+	return id === "pc-keyboard" && w.desktop ? KEYBOARDS[s.keyboard as keyof typeof KEYBOARDS] ?? s.keyboard : null;
 }
 
 function features(w: Wizard): View {
-	const t = text.features, total = h("p", { className: "quiet" }), sum = (features: string[]) => { const c = w.cost({ system: w.recipe.system, features }); return c.parts + c.packages; };
-	const boxes = featureList({ all: w.system.features ?? {}, chosen: () => w.recipe.features, pick: (id, on) => w.feature(id, on), bytes: (id) => addedBytes(w.release, w.recipe, id, w.pc.here) }, () => {
-		const { features: now } = w.recipe;
-		total.textContent = t.chosen(now.filter((id) => id !== "desktop").length, size(sum(now) - sum(now.includes("desktop") ? ["desktop"] : [])));
+	const t = text.features, total = h("p", { className: "quiet" }), { system, recipe, look } = w, all = system.features ?? {};
+	const sum = (ids: string[]) => { const c = w.cost({ system: recipe.system, features: ids }); return c.parts + c.packages; };
+	const boxes = chooser({
+		all, chosen: () => w.recipe.features, pick: (id, on) => w.feature(id, on), bytes: (id) => addedBytes(w.release, w.recipe, id, w.pc.here), look, again: () => w.draw(),
+		...("install" in system.agent.limits && !w.pc.net ? { named: { all: () => w.recipe.packages ?? [], set: (packages) => w.set({ packages }), remove: t.remove[recipe.system] } } : {}),
+		setting: { value: (id) => settingWords(w, id), go: (id) => w.field(id) },
+		why: w.pc.net ? t.noLine : t.notWith(systemWords(recipe.system, system.title).title), system: systemWords(recipe.system, system.title).title,
+	}, () => {
+		const { features: now, packages = [] } = w.recipe;
+		total.textContent = t.chosen(singles(all, now).filter((id) => id !== "desktop").length + packages.length, size(sum(now) - sum(now.includes("desktop") ? ["desktop"] : []))) + (packages.length ? ` ${t.namedSize}` : "");
 	});
-	return { title: t.title, lead: boxes.length ? t.lead : t.none, body: [...boxes, total], main: next(w), side: back(w) };
+	return { title: t.title, lead: !boxes.length ? t.none : look.everything ? t.allLead : t.lead, body: boxes, main: next(w), side: [...back(w), total] };
 }
 
 // --- this PC -------------------------------------------------------------------------
@@ -162,7 +142,7 @@ function field(id: string, label: string, control: HTMLElement, help?: string): 
 }
 
 function pc(w: Wizard): View {
-	const t = text.pc, s = w.recipe.settings, sizes = memorySizes(w.system, w.desktop, w.pc.memoryGiB), z = zones();
+	const t = text.pc, s = w.recipe.settings, sizes = memorySizes(w.system, w.recipe.features, w.pc.memoryGiB), z = zones();
 	const typed = (id: "name" | "title", help: (v: string) => string) => {
 		const i = h("input", { type: "text", id: `pc-${id}`, value: s[id], maxlength: 64, autocomplete: "off", spellcheck: "false", "aria-invalid": !goodName(s[id]) && "true" });
 		i.oninput = () => {
@@ -201,7 +181,7 @@ function pc(w: Wizard): View {
 // --- summary -------------------------------------------------------------------------
 
 function summary(w: Wizard): View {
-	const t = text.summary, { recipe: x, pages } = w, s = x.settings, cost = w.cost(), secs = w.seconds(), programs = x.features.filter((id) => id !== "desktop").map((id) => featureWords(id).title);
+	const t = text.summary, { recipe: x, pages } = w, s = x.settings, cost = w.cost(), secs = w.seconds(), programs = [...x.features.filter((id) => id !== "desktop").map((id) => featureWords(id).title), ...x.packages ?? []];
 	const row = (name: string, words: string, page?: Page, id?: string, full = "", sign: Node | null = null) => h("div", {}, h("dt", {}, name), h("dd", {}, h("span", { id }, sign, words, full && h("span", { className: "full-name" }, full)), page && pages.includes(page) && h("button", { className: "link", onclick: () => w.change(page), "aria-label": `${text.change}: ${name}` }, text.change)));
 	return {
 		title: t.title, lead: t.lead,
@@ -215,6 +195,7 @@ function summary(w: Wizard): View {
 				w.sets && row(t.place, w.system.english ? zoneWords(s.zone) : `${languageName(s.language)}, ${zoneWords(s.zone)}`, "pc"),
 			),
 			h("dl", { className: "summary numbers" }, row(t.load, t.about(size(cost.parts + cost.packages))), row(t.space, t.about(size(cost.needs))), row(t.time, secs !== null ? t.timeText(time(secs)) : w.tried ? t.timeUnknown : `${text.progress.measuring}.`, undefined, "setup-time")),
+			...(x.packages?.length ? [h("p", { className: "quiet" }, t.namedCosts)] : []),
 			...(w.pc.saver ? [h("p", { className: "test" }, t.saver)] : []),
 		],
 		main: next(w, t.main), side: back(w),

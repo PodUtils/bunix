@@ -2,10 +2,9 @@
 // The dialogs and notices for storage choices.
 
 import { codeOf } from "../../mem/src/codes.ts";
-import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { diskOf, driveOf, leastDrive, memoryAdvice, memoryChoices, memoryOf, usedOf, type DriveUse } from "./limits.ts";
 import type { App } from "./main.ts";
-import { releaseFor } from "./releases.ts";
+import { releaseFor, suppliedBy } from "./releases.ts";
 import { showBase } from "./share/base-recovery.ts";
 import { canFolders } from "./storage-page.ts";
 import { hasPickers, type FolderChoice, type StorageNote } from "./storage.ts";
@@ -160,10 +159,9 @@ export class StorageUi {
 		return this.#try(async () => {
 			const app = this.#app, s = app.session!;
 			const newest = app.newest ??= await app.content.release(app.site.release);
-			const system = s.record.system, image = s.system.image;
-			// The copy carries its image. The site still has to supply a compatible system.
-			const supplied = !newest.parts[image] && newest.systems[system]?.protocol === PROTOCOL;
-			if (!supplied && !await releaseFor({ system, image }, newest, app.content)) return this.#say(w.copyOnlyHere);
+			const { image, layers } = s.system, wanted = { system: s.record.system, image, layers };
+			// The copy carries its image and its layers. The site still has to supply a compatible system.
+			if (!suppliedBy(newest, wanted) && !await releaseFor(wanted, newest, app.content)) return this.#say(w.copyOnlyHere);
 			if (s === app.session) await app.storage.setCopy(d);
 		});
 	}

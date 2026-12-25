@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { CodedError } from "../../../mem/src/codes.ts";
 import type { Feature, Release, System } from "../../src/release.ts";
 import { BASE_SECONDS, Estimate, SECONDS } from "../../src/setup/estimate.ts";
-import { Runner, type View, type Work } from "../../src/setup/run.ts";
+import { Replanned, Runner, type View, type Work } from "../../src/setup/run.ts";
 import { newSetup, type SetupRecord } from "../../src/setup/state.ts";
 
 const d = (n: number) => String(n).padStart(64, "0"), feature = (seconds: number): Feature => ({ group: "code", needs: [], packages: ["x"], layer: null, packs: [], bytes: 1e6, space: 3e6, seconds });
@@ -130,6 +130,21 @@ test("a lost line is waited for at each step, and nobody is asked", async () => 
 		whole(pc);
 		assert.deepEqual([s.waits.length, s.asked.length], [5, 0], what);
 	}
+});
+
+test("a layer that does not come: after some time the user can go on without its programs", async () => {
+	const pc = new Pc(), s = seen(), left: string[][] = [];
+	let tries = 0;
+	const work: Work = { ...pc.work(), load: async () => { tries++; throw new CodedError("content-offline", "503"); }, optional: () => ["desktop", "browser"], leave: async (ids) => { left.push(ids); throw new Replanned(); } };
+	await assert.rejects(new Runner({ ...runner(pc, view(s, () => "skip")).o, work }).run(), Replanned);
+	assert.deepEqual([left, s.asked, tries], [[["desktop", "browser"]], ["content-offline desktop+browser"], 9]);
+	assert.equal(pc.drive.record.state, "loading", "no disk is made before the new plan");
+	// The base image is not optional: setup waits for it, and nobody is asked.
+	const stop = new AbortController(), base = seen();
+	tries = 0;
+	const wait: Work = { ...pc.work(), load: async () => { if (++tries > 30) stop.abort(new Error("enough")); throw new CodedError("content-offline", "503"); }, optional: () => [] };
+	await assert.rejects(new Runner({ ...runner(pc, view(base), stop).o, work: wait }).run(), /enough/);
+	assert.deepEqual(base.asked, []);
 });
 
 test("a full drive asks at once, and goes on where it was", async () => {

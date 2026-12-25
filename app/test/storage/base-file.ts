@@ -21,6 +21,6 @@ export async function savedFile(value: number, name = "linux.bunix"): Promise<Fi
 		},
 	};
 	const parts: Uint8Array<ArrayBuffer>[] = [];
-	await writeEnvelope({ write: async (b) => { parts.push(b.slice()); } }, about, source, null);
+	await writeEnvelope({ write: async (b) => { parts.push(b.slice()); } }, about, source, []);
 	return new File(parts, name);
 }

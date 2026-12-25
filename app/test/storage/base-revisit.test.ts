@@ -45,7 +45,7 @@ test("a fresh worker reopens an accepted base without rereading the entire disk"
 		};
 	} };
 	const chunks: Uint8Array<ArrayBuffer>[] = [];
-	await writeEnvelope({ write: async (b) => { chunks.push(b.slice()); } }, about, source, null);
+	await writeEnvelope({ write: async (b) => { chunks.push(b.slice()); } }, about, source, []);
 	const file = new CountedFile(chunks, "linux.bunix");
 	const handle: FileSystemFileHandle = {
 		kind: "file", name: file.name, getFile: async () => file,

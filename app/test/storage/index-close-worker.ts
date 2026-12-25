@@ -63,7 +63,7 @@ async function run({ dir, value, action }: Job): Promise<number> {
 			read: (_at: number, [out]: Uint8Array[]) => { out!.set(system); },
 		} as unknown as CachedImage;
 		const writer = new FolderWriter({ id: "same-choice", dir, about: { value } });
-		await writer.update(dir, disk, image, new AbortController().signal, async () => {});
+		await writer.update(dir, disk, [image], new AbortController().signal, async () => {});
 		return value;
 	} finally {
 		await disk.stop();

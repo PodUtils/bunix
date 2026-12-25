@@ -17,9 +17,9 @@ body[data-view=machine] #top, body:not([data-view=machine]) #bar { display: none
 
 /* What the user typed before Linux goes on. */
 #typed { position: fixed; z-index: 3; left: 50%; bottom: 3.4rem; transform: translateX(-50%); max-width: min(46rem, calc(100vw - 2rem)); margin: 0; padding: .5rem 1rem; background: var(--raised); border-left: 4px solid var(--weft); overflow-wrap: anywhere; }
-#notice { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.4rem; padding: .55rem 1rem .55rem 1.2rem; background: var(--raised); border-left: 4px solid var(--weft); }
-#notice p { flex: 1 1 20rem; margin: 0; }
-#notice button { min-height: 2.2rem; padding: .25rem 0; margin-left: 1.2rem; color: var(--go); text-decoration: underline; text-underline-offset: .22em; }
+#notice, #without { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.4rem; padding: .55rem 1rem .55rem 1.2rem; background: var(--raised); border-left: 4px solid var(--weft); }
+#notice p, #without p { flex: 1 1 20rem; margin: 0; }
+#notice button, #without button { min-height: 2.2rem; padding: .25rem 0; margin-left: 1.2rem; color: var(--go); text-decoration: underline; text-underline-offset: .22em; }
 
 #bar { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.3rem; min-height: 2.1rem; padding: 0 1rem; background: var(--field); border-top: 1px solid var(--line); font-size: .9rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 #bar .space { flex: 1; }

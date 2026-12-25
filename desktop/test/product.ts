@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { agentUp, check, clickStart, copyAll, covered, d, freshEditor, main, MENU, SCRIPT, startDesktop, user } from "./checks.ts";
+import { agentUp, check, clickStart, copyAll, d, freshEditor, main, SCRIPT, startButton, startDesktop, user } from "./checks.ts";
 import { sleep } from "./desk.ts";
 
 const AGENT = "/usr/lib/podos/web-desktop-agent";
@@ -117,11 +117,11 @@ await main(async () => {
 		assert.ok(!env.includes("GDK_CORE_DEVICE_EVENTS"), "GTK programs use XInput 2");
 		for (const v of ["DISPLAY=:0", "XDG_SESSION_TYPE=x11"]) assert.ok(env.includes(`${v}\n`), `${v} is not in ${env}`);
 	});
-	await check("menu", clickStart);
+	await check("menu", async () => `after ${await clickStart()} ms`);
 	await check("menu-after-restart", async () => {
 		// The pointer of the user does not move between the two starts.
-		const h = await d.eval<number>("lab.view.screen.height");
-		await d.page.mouse.move(35, h - 16);
+		const b = await startButton();
+		await d.page.mouse.move(b.x, b.y);
 		assert.match(await d.sh(`${SCRIPT} stop; echo rc=$?`), /rc=0/);
 		// A file with the number of another device, as after a change of the kernel: the start finds the pointer by its name.
 		const conf = "/etc/X11/web-desktop.conf.d/10-page.conf", number = async () => (await d.sh(`grep -o '/dev/input/event[0-9]*' ${conf}`)).trim().split(/\s+/);
@@ -238,8 +238,8 @@ i=0; while [ ! -e /tmp/peer.quiet ] || [ ! -e /tmp/peer.junk ]; do i=$((i+1)); [
 		for (const [w, h] of [[1000, 640], [1600, 900], [1280, 700]] as const) {
 			await d.page.setViewportSize({ width: w, height: h });
 			await d.until(`${w}x${h}`, async () => d.eval(`lab.view.screen?.width === ${w} && lab.view.screen?.height === ${h}`), 20_000);
-			// The panel is at the bottom again, over the full width.
-			await d.until("the panel", async () => await covered("{ x: lab.view.screen.width >> 1, y: lab.view.screen.height - 20, width: 200, height: 10 }") > 0.9, 20_000);
+			// The start button is at the bottom again.
+			await d.until("the panel", async () => { const { x, y } = await startButton(); return y > h - 70 && y < h && x < w; }, 20_000);
 		}
 	});
 	await check("settings", async () => {
@@ -248,7 +248,7 @@ i=0; while [ ! -e /tmp/peer.quiet ] || [ ! -e /tmp/peer.junk ]; do i=$((i+1)); [
 		assert.equal(await d.eval("Promise.race([window.asked, new Promise((r) => setTimeout(() => r(false), 5000))])"), true);
 	});
 	await check("choices-of-the-user", async () => {
-		const set = "/usr/lib/podos/web-desktop-set", conf = (text: string) => user(`mkdir -p ~/.config/bunix; printf '${text}' >~/.config/bunix/look.conf; ${set} again`);
+		const set = "/usr/lib/podos/web-desktop-set", conf = (text: string) => user(`mkdir -p ~/.config/bunix; printf 'welcome 0\\n${text}' >~/.config/bunix/look.conf; ${set} again`);
 		assert.equal((await user(`${AGENT} volume 40; ${AGENT} volume`)).trim(), "40\n40");
 		assert.equal(await d.eval("lab.view.speaker.volume"), 40);
 		assert.match(await user(`${AGENT} volume 400; echo rc=$?`), /^40\nrc=1/);
@@ -262,7 +262,7 @@ i=0; while [ ! -e /tmp/peer.quiet ] || [ ! -e /tmp/peer.junk ]; do i=$((i+1)); [
 		assert.equal(await conf("size x; rm\\nkeyboard auto\\n"), "");
 		assert.equal(await now(), "Xft.dpi: 96 layout: de");
 		await d.eval(`lab.view.agent.layout("us")`);
-		await user("rm ~/.config/bunix/look.conf");
+		await user("echo welcome 0 >~/.config/bunix/look.conf");
 	});
 	await check("lost-gl", async () => {
 		const grab = () => d.eval<string>(`(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const c = lab.view.painter.canvas, o = new OffscreenCanvas(c.width, c.height), x = o.getContext("2d"); x.drawImage(c, 0, 0); const p = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < p.length; i += 4) if (p[i] || p[i + 1] || p[i + 2]) n++; return lab.view.painter.kind + " " + (n / (p.length / 4)).toFixed(2); })()`);
@@ -287,7 +287,7 @@ i=0; while [ ! -e /tmp/peer.quiet ] || [ ! -e /tmp/peer.junk ]; do i=$((i+1)); [
 	await check("stop", async () => {
 		assert.match(await d.sh(`${SCRIPT} stop; echo rc=$?`), /rc=0/);
 		await sleep(2000);
-		assert.equal((await d.sh("pgrep -a 'Xorg|icewm|l3afpad|web-desktop-age'")).replace(/\s*\[exit 1\]\s*/, ""), "", "programs stay after the stop");
+		assert.equal((await d.sh("pgrep -a 'Xorg|icewm|l3afpad|web-desktop-'")).replace(/\s*\[exit 1\]\s*/, ""), "", "programs stay after the stop");
 		assert.equal((await d.sh(`${SCRIPT} status`)).trim().split("\n")[0], "inactive");
 	});
 });

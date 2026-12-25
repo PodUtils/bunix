@@ -70,7 +70,7 @@ export class Home {
 	}
 
 	#machine(r: MachineRecord, id: string, name: string): (Node | false)[] {
-		return [h("h2", { id: `${id}-name`, style: "overflow-wrap:anywhere" }, logo(r.system), name), !!r.title && !!r.name && r.title !== r.name && h("p", { className: "full-name" }, r.name), h("p", { className: "quiet" }, r.setup ? text.home.unfinished : lastUsed(r.used))];
+		return [h("h2", { id: `${id}-name`, style: "overflow-wrap:anywhere" }, logo(r.own ?? r.system), name), !!r.title && !!r.name && r.title !== r.name && h("p", { className: "full-name" }, r.name), h("p", { className: "quiet" }, r.setup ? text.home.unfinished : lastUsed(r.used))];
 	}
 
 	#open(r: MachineRecord, name: string, className: string): HTMLElement {

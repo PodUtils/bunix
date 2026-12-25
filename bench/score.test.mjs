@@ -38,6 +38,11 @@ export async function scoreTests(test, out) {
 		const reason = `${read()}\n* ${b} later: the page waits for the login now\n`;
 		assert.deepEqual(best(score(c, 1.08, b, 1), reason), []);
 		assert.deepEqual(best(score(d, 1.05, c, 1), reason), [`later visit: page to answer, s (later): 13% behind ${b}`]);
+		// An allowance has a limit, is for one build, and does not become the new normal.
+		const may = `${read()}\n* ${c} later up to 20%: it keeps the programs\n`;
+		assert.deepEqual(best(score(c, 1.08, b, 1), may), []);
+		assert.equal(best(score(c, 1.13, b, 1), may).length, 1);
+		assert.deepEqual(best(score(d, 1, c, 1), may), [`later visit: page to answer, s (later): 17% behind ${a}`]);
 		writeFileSync(file, reason);
 		add(score(d, 1, c, 1), file);
 		assert.ok(read().indexOf(`| ${d} |`) < read().indexOf(`* ${b} later`), "a new line stands in the table and not below the reasons");

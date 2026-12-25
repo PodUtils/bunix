@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: 0BSD
-// Stage one verified generation with its own description and system image.
+// Stage one verified generation with its own description, its system image and
+// the layers over it.
 
 import type { DiskRef } from "../../../disk/src/machine.ts";
 import type { Home } from "../../../disk/src/backend.ts";
 import { copiesIn, stageCopy, type CopyIndex } from "../../../disk/src/folder-copy.ts";
 import { CodedError, codeOf } from "../../../mem/src/codes.ts";
 import { readAbout, type About } from "../envelope.ts";
-import { imageOf } from "../machines.ts";
+import { baseOf, sameBase } from "../machines.ts";
 import { indexSlots, oneSlot, userDir } from "../user-files.ts";
 import { copyImage } from "./copy-image.ts";
 
 export async function restoreCopyImage<T>(
 	home: Home, ref: DiskRef, dir: FileSystemDirectoryHandle,
-	accept: (file: File, about: About) => Promise<T>,
+	accept: (files: File[], about: About) => Promise<T>,
 	progress?: (done: number, all: number) => void,
 ) {
 	const files = userDir(dir), candidates: { name: string; index: CopyIndex }[] = [];
@@ -35,11 +36,15 @@ export async function restoreCopyImage<T>(
 		try {
 			staged = await stageCopy(home, ref, oneSlot(files, candidate.name), progress);
 			const index = staged.index, about = readAbout(index.about);
-			if (imageOf(index.disk.identity) !== about.image) throw new CodedError("disk-other", "the checkpoint names a different image");
-			const file = await copyImage(dir, about.image);
-			if (!file) throw new CodedError("content-missing", "the verified system image is missing from the folder");
-			const image = await accept(file, about);
-			return { staged, about, image, saved: index.saved, older: i > 0 || uncertain || staged.lost };
+			const base = baseOf(index.disk.identity), list = [about.image, ...about.layers ?? []], images: File[] = [];
+			if (!base || !sameBase(base, { image: about.image, layers: about.layers ?? [] })) throw new CodedError("disk-other", "the checkpoint names a different image");
+			for (const digest of list) {
+				const file = await copyImage(dir, digest);
+				if (!file) throw new CodedError("content-missing", "the verified system image is missing from the folder");
+				images.push(file);
+			}
+			const taken = await accept(images, about);
+			return { staged, about, images: taken, saved: index.saved, older: i > 0 || uncertain || staged.lost };
 		} catch (e) {
 			if (staged) await home.removeDir(staged.dir).catch(() => {});
 			const code = codeOf(e);

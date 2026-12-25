@@ -35,8 +35,8 @@ export const PASSES: Code[] = ["content-offline", "content-missing", "content-da
 /** A server that answers, and says each time that it does not have the file or sends wrong bytes: after this many times the user must know. */
 const WAITS = 8, TRIES = 3;
 
-/** Null: the user goes on without it (`without`). It rejects only when `stop` is aborted. */
-export async function patiently<T>({ view, stop, pause, what, tested }: Patience, fn: () => Promise<T>, without: string | null): Promise<T | null> {
+/** Null: the user goes on without it (`optional`, which can depend on the fault). It rejects only when `stop` is aborted. */
+export async function patiently<T>({ view, stop, pause, what, tested }: Patience, fn: () => Promise<T>, optional: string | null | ((e: unknown) => string | null)): Promise<T | null> {
 	for (let tries = 1, waits = 0; ; ) {
 		stop.throwIfAborted();
 		try {
@@ -46,9 +46,13 @@ export async function patiently<T>({ view, stop, pause, what, tested }: Patience
 			return r;
 		} catch (e) {
 			stop.throwIfAborted();
-			const f = faultOf(e);
+			const f = faultOf(e), without = typeof optional === "function" ? optional(e) : optional;
 			view.log(`setup: ${what}${without ? ` ${without}` : ""}: ${f.code}: ${f.detail}`);
-			if (PASSES.includes(f.code) && (f.code === "content-offline" || waits < WAITS)) {
+			// Another tab that sets up Linux too loads the same files. It ends, or this tab gets its turn.
+			const shared = f.code === "disk-in-use" && what === "loading";
+			// One part does not come, and the browser has a line. Setup can go on without it, so the user hears of it.
+			const alone = typeof optional === "function" && !!without && navigator.onLine !== false;
+			if (shared || PASSES.includes(f.code) && (f.code === "content-offline" && !alone || waits < WAITS)) {
 				view.waits(f);
 				await pause(Math.min(60_000, 2000 * 2 ** waits++), stop);
 				continue;

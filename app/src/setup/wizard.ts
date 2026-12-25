@@ -7,7 +7,9 @@
 import type { Problem } from "../checks.ts";
 import type { Release, System } from "../release.ts";
 import { scene } from "../scene.ts";
-import { closure, costOf, machineName, seconds, without, type Chosen, type Cost, type Here } from "./catalog.ts";
+import { costOf, machineName, seconds, type Chosen, type Cost, type Here } from "./catalog.ts";
+import { choose } from "./choices.ts";
+import type { Look } from "./choose.ts";
 import { h } from "./dom.ts";
 import { fileWords, reviewFile } from "./file-review.ts";
 import { drawFrame, drawView, pagesOf, plain, type Page } from "./frame.ts";
@@ -48,6 +50,8 @@ export interface WizardOwner {
 	openSaved(): void;
 	/** A copy that a Linux writes into a folder, for example on a USB stick. Not there: this browser cannot open one. */
 	openFolder?: () => void;
+	/** The user brings a Linux. Null: the release cannot do it. */
+	own: (() => void) | null;
 	/** The choices so far, for a page that is loaded again. */
 	remember(x: Recipe | null): void;
 }
@@ -62,6 +66,8 @@ export class Wizard {
 	/** The line was measured, or that did not work. */
 	tried = false;
 	no: string | { home: string } = "";
+	/** How the page of the programs looks now. */
+	readonly look: Look = { everything: false, find: "" };
 	/** The user came from the summary to change one thing, and goes back there. */
 	#detour = false;
 	#file: FileRecipe | null = null;
@@ -90,6 +96,11 @@ export class Wizard {
 	/** What a new user of this PC gets with one click. */
 	get usual(): Recipe {
 		return recommended(this.release, this.pc.settings, this.pc.memoryGiB);
+	}
+	/** The same without a desktop, for a slow line. Null: the usual one has none. */
+	get light(): Recipe | null {
+		const x = this.usual, features = choose(this.release.systems[x.system]!.features ?? {}, x.features, "desktop", false);
+		return x.features.includes("desktop") ? { ...x, features } : null;
 	}
 	get system(): System {
 		return this.release.systems[this.recipe.system]!;
@@ -136,8 +147,8 @@ export class Wizard {
 		this.pc.rate = rate;
 		this.tried = true;
 		if (this.#file || this.#events.signal.aborted || !["welcome", "summary"].includes(this.page)) return;
-		const now = drawView(VIEWS[this.page](this));
-		for (const id of ["setup-offer", "setup-time"]) {
+		const v = VIEWS[this.page](this), now = h("div", {}, drawView(v), v.side ?? []);
+		for (const id of ["setup-offer", "setup-text", "setup-time"]) {
 			const old = this.root.querySelector(`#${id}`), next = now.querySelector(`#${id}`);
 			if (old && next) old.replaceChildren(...next.childNodes);
 		}
@@ -145,8 +156,7 @@ export class Wizard {
 
 	/** Turn a feature on, with what it needs, or off, with what needs it. */
 	feature(id: string, on: boolean): void {
-		const all = this.system.features ?? {}, { features } = this.recipe;
-		this.set({ features: on ? closure(all, [...features, id]) : without(all, features, id) });
+		this.set({ features: choose(this.system.features ?? {}, this.recipe.features, id, on) });
 	}
 
 	async #install(x: Recipe, quick: boolean): Promise<void> {
@@ -160,9 +170,9 @@ export class Wizard {
 		}
 	}
 
-	/** The recommended way: from the first page straight to the installation. */
-	quick(): void {
-		this.recipe = this.usual;
+	/** The recommended way, or the light one: from the first page straight to the installation. */
+	quick(x: Recipe = this.usual): void {
+		this.recipe = x;
 		void this.#install(this.recipe, true);
 	}
 
@@ -180,6 +190,14 @@ export class Wizard {
 	change(p: Page): void {
 		this.go(p);
 		this.#detour = true;
+	}
+
+	/** From the page with everything to one field of the settings. */
+	field(id: string): void {
+		this.go("pc");
+		const field = document.getElementById(id);
+		field?.closest("details")?.setAttribute("open", "");
+		field?.focus();
 	}
 
 	/** Show a page. `keep`: the browser went there itself. */
@@ -236,6 +254,7 @@ export class Wizard {
 		if (this.page === "welcome") {
 			const input = h("input", { type: "file", accept: ".bunix.json,application/json", hidden: true });
 			input.onchange = () => { if (input.files?.length) void this.#read(input.files); };
+			if (this.owner.own) v.side = [...v.side ?? [], plain(text.own.use, this.owner.own, "setup-bring")];
 			v.side = [...v.side ?? [], plain(fileWords.use, () => input.click(), "setup-file"), input];
 			v.after = [h("p", { className: "quiet" }, fileWords.help), ...v.after ?? []];
 		}

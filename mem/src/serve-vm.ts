@@ -187,7 +187,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 				vm.use();
 				return vm.kernel.sync();
 			case "fetch-rest": return vm.fetchRest();
-			case "retry": return void vm.image?.retry();
+			case "retry": return vm.images.forEach((im) => im.retry());
 			case "trace": return vm.image?.trace;
 			case "packs": return vm.kernel.addPacks(arg as WebAssembly.Module[]);
 			case "exec": {

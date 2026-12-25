@@ -7,7 +7,7 @@ import { CodedError, faultOf } from "../../mem/src/codes.ts";
 import type { About } from "./envelope.ts";
 import { forChanges, type DriveUse } from "./limits.ts";
 import type { MachineRecord, Machines } from "./machines.ts";
-import { part, type Release } from "./release.ts";
+import { baseBytes, part, type Release } from "./release.ts";
 import type { Session } from "./session.ts";
 import { allowed, askFor, dropHandle, handleOf, keepHandle, type CopyApproval, type FolderChoice, type FolderOrder, type HandleName, type StorageCalls, type StorageChoice, type StorageNote, type StorageOrder } from "./storage.ts";
 
@@ -133,13 +133,14 @@ export class StoragePage extends EventTarget {
 		this.#changed();
 		if (c.base && !base) throw new CodedError(waiting.some((w) => w.what === "base") ? "disk-ask" : "disk-away", c.base.name);
 		return this.#order = {
-			limit: c.driveMiB ? forChanges(c.driveMiB, { imageAll: part(release, p.image).bytes, memoryAll: (r.memoryMiB ?? p.memoryMiB) * MiB }) : null,
+			limit: c.driveMiB ? forChanges(c.driveMiB, { imageAll: baseBytes(release, p), memoryAll: (r.memoryMiB ?? p.memoryMiB) * MiB }) : null,
 			diskBytes: (c.diskGiB ?? 0) * 2 ** 30, base, copy: copy && { id: c.copy!.id, dir: copy, about: this.about(r, release) }, folders, place: p.folders ?? null,
 		};
 	}
 
 	about(r: MachineRecord, release: Release): About {
-		return { saved: Date.now(), machine: { id: r.id, created: r.created, memoryMiB: r.memoryMiB }, system: r.system, image: release.systems[r.system]!.image, release: r.release };
+		const { image, layers } = release.systems[r.system]!;
+		return { saved: Date.now(), machine: { id: r.id, created: r.created, memoryMiB: r.memoryMiB }, system: r.system, image, ...(layers?.length ? { layers } : {}), release: r.release };
 	}
 
 	async allow(): Promise<Waiting[]> {
@@ -182,10 +183,10 @@ export class StoragePage extends EventTarget {
 	}
 
 	async use(): Promise<{ drive: DriveUse; live: number; diskGiB: number }> {
-		const s = this.session!, r = s.record, image = part(s.release, s.system.image), stats = s.machine?.stats, u = await this.#ask("storage-use");
+		const s = this.session!, r = s.record, stats = s.machine?.stats, u = await this.#ask("storage-use");
 		return {
 			drive: {
-				changes: u.used, image: stats?.image?.storeBytes ?? 0, imageAll: image.bytes,
+				changes: u.used, image: stats?.image?.storeBytes ?? 0, imageAll: baseBytes(s.release, s.system),
 				memory: await this.#machines.bytesOf(r.id, "ram"), memoryAll: s.memoryMiB * MiB,
 			},
 			live: u.live, diskGiB: Math.round(u.diskBytes / 2 ** 30),
@@ -193,7 +194,7 @@ export class StoragePage extends EventTarget {
 	}
 
 	async setLimit(driveMiB: number | null): Promise<void> {
-		const s = this.session!, all = { imageAll: part(s.release, s.system.image).bytes, memoryAll: s.memoryMiB * MiB };
+		const s = this.session!, all = { imageAll: baseBytes(s.release, s.system), memoryAll: s.memoryMiB * MiB };
 		await this.#save({ driveMiB });
 		if (this.session !== s) return;
 		this.#order!.limit = driveMiB === null ? null : forChanges(driveMiB, all);

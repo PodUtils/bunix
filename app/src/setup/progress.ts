@@ -24,6 +24,8 @@ export class Progress {
 	readonly pages: Page[];
 	readonly recipe: SetupRecord["recipe"];
 	#onStop: () => void;
+	/** Which kind of Linux it is, for the way to install a program. */
+	#family: string;
 	/** This Linux has settings that setup can change. */
 	#sets: boolean;
 	#bar = h("progress", { id: "setup-bar", max: 1000, "aria-labelledby": "setup-title" });
@@ -41,6 +43,8 @@ export class Progress {
 		this.recipe = recipe;
 		this.pages = quick ? ["welcome", "progress"] : recipe.commands || recipe.packages ? ["welcome", "summary", "progress"] : pagesOf(release, recipe.system);
 		this.#onStop = onStop;
+		const { family } = release.systems[recipe.system]!;
+		this.#family = family === "linux" ? recipe.system : family;
 		this.#sets = "settings" in release.systems[recipe.system]!.agent.limits;
 	}
 
@@ -128,7 +132,7 @@ export class Progress {
 
 	/** The end. `name`: bunix-debian-13.8-desktop; `done`: features that are in; `missing`: features that the user goes on without; `failed`: those that are in, and failed their test. */
 	ready(name: string, done: string[], missing: string[], failed: string[], open: () => void): void {
-		const t = text.ready, { system, settings: { title, name: person } } = this.recipe, desktop = done.includes("desktop"), command = t.install[system];
+		const t = text.ready, { system, settings: { title, name: person } } = this.recipe, desktop = done.includes("desktop"), command = t.install[this.#family];
 		document.title = "bunix";
 		scene.tell({ step: null, part: 1, trouble: null, done });
 		drawFrame(this.root, this.pages, "ready", {

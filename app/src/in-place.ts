@@ -61,7 +61,7 @@ export async function openFileLayer(home: Home, spec: DiskSpec, from: FileSystem
 	return result.disk;
 }
 
-export async function writeOver(d: LayerDisk, to: FileSystemFileHandle, about: About, image: CachedImage | null, onProgress: (done: number, all: number) => void): Promise<void> {
+export async function writeOver(d: LayerDisk, to: FileSystemFileHandle, about: About, images: readonly CachedImage[], onProgress: (done: number, all: number) => void): Promise<void> {
 	let staged: FileSystemWritableFileStream | undefined;
 	try {
 		await d.replaceBase(async (s) => {
@@ -70,7 +70,7 @@ export async function writeOver(d: LayerDisk, to: FileSystemFileHandle, about: A
 			});
 			staged = out;
 			const checked = proveExport(s);
-			await writeEnvelope(out, about, checked.source, image, onProgress);
+			await writeEnvelope(out, about, checked.source, images, onProgress);
 			return { id: checked.proof().id, place: async () => {
 				const now = await openBase(to);
 				if (now.id !== d.base.id) throw new CodedError("disk-changed", `the file is ${now.id} now`);

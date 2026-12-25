@@ -24,7 +24,7 @@ async function end(x: Bench, t: Tab, [rest, way]: (typeof ENDS)[number], name: s
 		if (await t.p.evaluate("bunix.session.machine?.state === 'parked'")) still ||= Date.now() - t0;
 		await sleep(50);
 	}
-	const log = (await t.report()).log.filter((l) => /saved \(/.test(l)).join(" | "), before = x.b.asked;
+	const log = (await t.report()).log.filter((l) => /saved \(/.test(l)).join(" | "), before = x.b.asked, seen = (await t.text()).slice(-400);
 	if (way === "tab") {
 		await x.b.ctx.newPage();
 		await t.p.close({ runBeforeUnload: true });
@@ -34,11 +34,12 @@ async function end(x: Bench, t: Tab, [rest, way]: (typeof ENDS)[number], name: s
 	if (way === "kill") await x.b.gone();
 	await x.b.close();
 	await x.browser();
-	const next = await x.tab(), r = await next.waitRunning();
+	const next = await open(x, way === "kill" ? "kill" : ""), r = await next.mayStartAnew("each lost program is counted, and a loss without a question is the fault");
 	await next.waitText(PROMPT);
 	await next.type("echo it-$P-");
-	const there = new RegExp(`\\nit-${name}-\\n`).test(await next.waitText(/\nit-.*-\n/)), what = `${name}: ${way} ${rest} s after the prompt`;
+	const after = await next.waitText(/\nit-.*-\n/), there = new RegExp(`\\nit-${name}-\\n`).test(after), what = `${name}: ${way} ${rest} s after the prompt`;
 	x.note(`${what}: ${there ? "there again" : `LOST (${r.how} ${r.why?.code ?? ""})`}${asked ? ", asked" : ""}; first still after ${still || "-"} ms; ${log}`);
+	if (!there) x.note(`the terminal before the end: ${JSON.stringify(seen)}; and in the next visit: ${JSON.stringify(after.slice(-400))}`);
 	if (!there && !asked) lost.push(what);
 	return next;
 }
@@ -60,7 +61,7 @@ await main({
 				await x.browser();
 				t = await x.tab();
 			}
-			x.eq((await t.waitRunning()).how, "booted", "a start from the disk");
+			x.eq((await t.mayStartAnew("the user turned it off")).how, "booted", "a start from the disk");
 			t = await end(x, t, e, `${i % 2 ? "same" : "new"}${i}`, lost);
 		}
 		x.eq(lost, [], "programs that were lost without a question");
@@ -71,7 +72,8 @@ await main({
 		for (let i = 1; i <= Number(process.env.ROUNDS ?? 1); i++) for (const [n, e] of ENDS.entries()) {
 			if (i > 1 || n) {
 				await x.b.close();
-				rmSync(x.dir, { recursive: true, force: true });
+				// Windows lets go of the files of an ended browser a moment later.
+				rmSync(x.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 				(x as { dir: string }).dir = `${dir}-${i}-${n}`;
 				await x.browser();
 			}

@@ -3,7 +3,8 @@
 // Linux word is explained where it stands. Another language is another table
 // with the same names. The numbers come from the caller, already in words.
 
-import type { FeatureGroup } from "../release.ts";
+import { UNNAMED } from "../without.ts";
+import { CATALOG, entry } from "./choices.ts";
 import type { Page } from "./frame.ts";
 import type { State } from "./state.ts";
 
@@ -27,6 +28,7 @@ const EN = {
 		title: "Set up Linux in this browser",
 		lead: (os: string) => `${os || "Your operating system"} stays as it is. Linux runs in this browser. Your Linux files stay here when you close the tab. You can delete your Linux and its files at any time. You don't need an account.`,
 		main: "Install the recommended Linux",
+		text: (bytes: string, time: string | null) => `Install text only: ${bytes}${time ? `, ${time}` : ""}`,
 		own: "Choose my own setup",
 		open: "Open a saved copy (.bunix file)",
 		folder: "Open a copy in a folder",
@@ -70,7 +72,7 @@ const EN = {
 		desktop: { title: "Desktop", line: "Use a menu and a mouse pointer. Programs open in windows." } satisfies CardWords,
 		terminal: { title: "Text only", line: "Type commands in a window called a terminal. This setup needs fewer files." } satisfies CardWords,
 		more: (bytes: string, memory: string) => `Adds ${bytes} to the download. Uses up to ${memory} of memory.`,
-		less: (memory: string) => `Uses up to ${memory} of memory.`,
+		less: (bytes: string, memory: string) => `Downloads ${bytes} in all. Uses up to ${memory} of memory.`,
 	},
 
 	features: {
@@ -82,21 +84,26 @@ const EN = {
 		added: (what: string) => `Setup also added ${what} to your selection.`,
 		gone: (what: string) => `Setup also removed ${what} from your selection.`,
 		chosen: (n: number, bytes: string) => (n ? `${n} selected, ${bytes} to download` : "Just the basic programs, which are always included."),
+		notSet: "Not set",
+		everything: "Show everything",
+		everythingHelp: "Pick each program by itself, search, or add any program by its name.",
+		less: "Show only the usual choices",
+		allLead: "Tick exactly what you want. Nothing else is installed.",
+		find: "Search",
+		findHelp: "For example: editor, video or Python",
+		found: (n: number) => (n ? `${n} found.` : "Nothing found here. You can still add a program by its name below."),
+		name: "Another program, by its name",
+		nameHelp: (system: string, remove?: string) => `The name that ${system} uses for it, for example neovim. Setup installs it at the end, and asks you if it can't find it.${remove ? ` To remove it later, type "${remove} neovim" in the terminal.` : ""}`,
+		remove: { debian: "sudo apt remove", ubuntu: "sudo apt remove", arch: "sudo pacman -R", alpine: "sudo apk del" } as Record<string, string>,
+		namedSize: "The size of programs added by name is unknown, so this number is without them.",
+		known: (name: string, title: string) => `${name} is ${title}. It's ticked in the list above now.`,
+		add: "Add",
+		badName: "That isn't the name of a program. Names have small letters, digits and dashes, for example neovim.",
+		take: (name: string) => `Remove ${name}`,
+		notHere: (n: number) => `Not possible here (${n})`,
+		notWith: (system: string) => `Nobody has tested these with ${system} yet, so setup doesn't offer them:`,
+		noLine: "These need the internet service of this site, and it has none:",
 	},
-	groups: { daily: "Everyday use", code: "Programming", server: "Servers" } satisfies Record<FeatureGroup, string>,
-	/** The features by their ids. `short` goes after "with". */
-	feature: {
-		desktop: { title: "Desktop", short: "a desktop", line: "Use a menu and a mouse pointer to work with programs in windows." },
-		browser: { title: "Web browser", short: "a web browser", line: "Browse the web with Firefox inside your Linux." },
-		office: { title: "Office programs", short: "office programs", line: "Create documents, spreadsheets and slides with LibreOffice. You can open Word and Excel files." },
-		media: { title: "Photos, music and video", short: "photo and media programs", line: "Edit pictures with GIMP. Use the media player for music and videos." },
-		python: { title: "Python", short: "Python", line: "Learn to write programs in Python. Use the included tool, pip, to install Python packages." },
-		node: { title: "Node.js", short: "Node.js", line: "Run JavaScript outside a browser. Use the included tool, npm, to install packages." },
-		code: { title: "Programming tools", short: "programming tools", line: "Build C and C++ programs with a compiler and make." },
-		containers: { title: "Containers", short: "containers", line: "Use Podman to run programs packaged in containers." },
-		tools: { title: "Handy tools", short: "handy tools", line: "Manage files side by side with mc, and see what your Linux is doing with htop. Both work without a desktop." },
-		ssh: { title: "Remote access", short: "remote access", line: "Use SSH to connect to other computers. You can copy files to and from them." },
-	} as Record<string, CardWords & { short: string }>,
 	with: (system: string, what: string) => `${system} with ${what}`,
 
 	pc: {
@@ -124,6 +131,7 @@ const EN = {
 	summary: {
 		title: "Ready to install",
 		lead: "Choose \"Install\" to start setup.",
+		namedCosts: "The size of the programs you added by name is unknown. The numbers above are without them, so setup may need more download data, drive space and time.",
 		main: "Install",
 		name: "Name",
 		system: "Linux",
@@ -180,10 +188,24 @@ const EN = {
 		saving: "Save your Linux, close it and open it again",
 	} satisfies Record<Exclude<State, "chosen" | "reopening" | "ready">, string>,
 
+	/** A program of an installed Linux whose files are not whole. */
+	incomplete: {
+		fetching: (ids: string[], done: string, all: string) => `Some files of ${titles(ids)} are missing in this browser. Getting them again: ${done} of ${all}.`,
+		title: (ids: string[]) => `${upper(titles(ids))}: some files are missing, and the site doesn't send them`,
+		text: (all: string[]) => `Try again, or start without saving. Then you have your home folder, and changes in it are kept. Everything else is like in a new Linux with only the basic programs, so without ${titles(all)}. Programs and settings that you added are back when nothing is missing any more, and those that you add now are gone then. Programs that were still open are closed.`,
+		again: "Try again",
+		start: "Start without saving",
+		now: (ids: string[]) => `Started without ${titles(ids)}. Only your home folder is saved.`,
+		back: "Start with everything",
+		backText: "Linux restarts. What is open now is closed, and only your home folder stays. If the files are still missing, you're asked again.",
+		backYes: "Restart",
+	},
+
 	trouble: {
 		again: "Try again",
 		offline: "You're offline. Setup has kept your files and progress. It will continue when you're back online.",
 		slow: "The site isn't responding. Setup has kept your files and progress. It will try again on its own.",
+		shared: "Another tab is downloading the same files. Setup continues here when they're ready.",
 		gaveUp: "The site isn't responding. Setup has kept your files and progress. Choose \"Try again\" when you're ready, or close this tab and come back later.",
 		full: "This browser couldn't save any more Linux files. Free up space on the drive, then choose \"Try again\". Setup will pick up where it left off.",
 		feature: (what: string) => `Setup couldn't install "${what}". Your Linux works without it.`,
@@ -202,7 +224,7 @@ const EN = {
 		lead: "Tick the programs you want. Your Linux keeps running while its package manager makes the changes.",
 		nothing: "Nothing changes yet.",
 		adds: (what: string, bytes: string) => `Adds ${what} (about ${bytes}).`,
-		removes: (what: string) => `Removes ${what}. Linux may also remove programs that need these packages and dependencies it no longer uses.`,
+		removes: (what: string) => `Removes ${what}. Linux may also remove programs that need these packages and dependencies it no longer uses. The files that belong to these programs go too, even if you changed them. Your files in the home folder stay.`,
 		apply: "Apply",
 		back: "Back to Linux",
 		working: "Changing your programs",
@@ -238,6 +260,39 @@ const EN = {
 		back: "Back to your Linux computers",
 		addTitle: "Set up another Linux",
 		addLead: "It gets its own programs, files and settings. The Linux you already have stays as it is.",
+	},
+
+	own: {
+		use: "Use my own Linux",
+		title: "Use your own Linux",
+		lead: "Bring a Linux system from a file or from a container image. Setup makes a computer from it. Your file stays as it is.",
+		fileTitle: "From a file",
+		file: "A .tar file with a whole Linux system, also packed (.tar.gz, .tar.xz, .tar.zst), or a file from \"docker save\".",
+		choose: "Choose a file",
+		imageTitle: "From a container image",
+		image: "Name of the image",
+		imageHelp: "For example: fedora:latest, or docker.io/library/alpine:3. The image must be public.",
+		get: "Get this image",
+		badName: "That isn't the name of a container image. Try something like fedora:latest.",
+		arm: "It must be a Linux for 64-bit ARM processors (arm64 or aarch64). A Linux made for an Intel or AMD PC can't start here.",
+		time: "This takes a few minutes. While it works, it needs about four times the size of your file on the drive.",
+		noLine: "To do this, bunix needs its internet service, and this site has none.",
+		working: "Making a computer from your Linux",
+		workingLead: "You can use other tabs and programs meanwhile. Keep this tab open: if you close it, you'll need to start this step again.",
+		steps: { helper: "Start a helper Linux", tools: "Prepare the tools", read: "Read your Linux and check it", keep: "Save it in this browser" },
+		/** What happens in the step "read". */
+		parts: { get: "Loading it", unpack: "Unpacking it", look: "Looking at its files", sort: "Putting its files in order", pack: "Packing it for this browser" } as Record<string, string>,
+		bytes: (n: string) => `Checking it: ${n} so far`,
+		stop: "Cancel",
+		faults: {
+			architecture: "This Linux is made for another kind of processor. It needs to be one for 64-bit ARM (arm64 or aarch64).",
+			archive: "This doesn't look like a whole Linux system. Setup needs a .tar file with folders such as etc, usr and bin, or a file from \"docker save\".",
+			digest: "The image arrived with wrong content, so setup didn't use it. Try again.",
+			space: "There wasn't enough room to unpack this Linux. Free up space on the drive, then try again.",
+			source: "Setup couldn't find this image. Check its name, and that it's public.",
+			network: "The connection to the image's server broke. Check your internet connection, then try again.",
+		} as Record<string, string>,
+		other: (detail: string) => `Setup couldn't use this Linux. ${detail}`,
 	},
 
 	ready: {
@@ -278,6 +333,13 @@ export const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(
 export const list = (all: string[]): string => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 
 export const systemWords = (id: string, title: string): CardWords & { project: string } => Object.hasOwn(text.systems, id) ? text.systems[id]! : { title, line: "", project: title };
-export const featureWords = (id: string): CardWords & { short: string } => Object.hasOwn(text.feature, id) ? text.feature[id]! : { title: id, short: id, line: "" };
+const titles = (ids: string[]): string => list(ids.map((id) => id === UNNAMED ? "the programs of this copy" : featureWords(id).title));
+/** `id` can be several ones: "desktop+browser". */
+export const featureWords = (id: string): CardWords & { short: string } => {
+	if (id.includes("+")) return { title: list(id.split("+").map((x) => featureWords(x).title)), short: id, line: "" };
+	const { title = id, line = "", short = title } = entry(id) ?? {};
+	return { title, line, short };
+};
+export const groupWords = (id: string): string => CATALOG.groups[id] ?? id;
 /** What a recipe has, in a few words: "Debian with a desktop and a web browser". */
 export const recipeWords = (system: string, features: string[]): string => (features.length ? text.with(system, list(features.map((f) => featureWords(f).short))) : system);

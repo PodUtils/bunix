@@ -210,7 +210,10 @@ A held request may complete much later. The resume flag shows time
 overlap with the guest command. It cannot identify the issuing process.
 The trace counts resume and checkpoint commands. It splits completed
 flushes at the first VM freeze call and the first kernel snapshot request.
-The last group includes retries.
+The last group includes retries. Add `PAIR_BLOCKS=1` to compare the
+first changed flat disk with its retained map while the guest is frozen.
+The trace reports a byte offset for a difference. It treats holes as
+zeroes. It does not sample a layered disk or a disk without a retained map.
 
 For the set5 guest with an ext4 data disk, use
 `PAIR_EXT4=1 node mem/test/return-close.ts kill pending 2`.

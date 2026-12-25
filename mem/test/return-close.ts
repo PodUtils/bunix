@@ -63,7 +63,7 @@ try {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
 			${confirmed ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
-			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}${tables || process.env.PAIR_TRACE === "1" ? "&writes" : ""}" };
+			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}${tables || process.env.PAIR_TRACE === "1" ? "&writes" : ""}${process.env.PAIR_BLOCKS === "1" ? "&blocks" : ""}" };
 		}`;
 		tab = await Tab.open(browser, site, script);
 		if (confirmed) {

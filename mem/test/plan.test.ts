@@ -189,3 +189,18 @@ test("save new input without a worker restart before the next park", () => {
 	// A later wake with no new input can still release memory.
 	assert.equal(at(30_000, input, fat), "renew");
 });
+
+test("a short quiet sample cannot hide a due checkpoint", () => {
+	for (const jobs of [[], undefined, ["make"], null]) {
+		const p = new SavePlan(), at = asker(p);
+		const input = { typedAt: 10_000 };
+		// Each page sample follows the start of a new quiet interval.
+		const sample = (now: number) => ({ quietSince: now - 50, jobs });
+		assert.equal(at(14_000, input, { ...sample(14_000), sessions: 1 }), null);
+		assert.equal(at(14_000, input, sample(14_000)), "keep");
+		p.wrote(1000, "keep");
+		const due = 14_000 + SAVES.keepEvery;
+		assert.equal(at(due - 1, input, sample(due - 1)), null);
+		assert.equal(at(due, input, sample(due)), "keep");
+	}
+});

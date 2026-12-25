@@ -116,17 +116,19 @@ export class SavePlan {
 			this.#checkStale = false;
 			return "park";
 		}
-		if (since === null || (!network && s.jobs === undefined)) {
-			// A continuously busy guest can reach its first checkpoint without a quiet sample.
-			const periodic = since === null && now - Math.max(this.#firstAt, this.#savedAt) >= t.keepEvery && now - typedAt >= t.quietVisible;
-			return (inputDue || periodic) && this.#left >= 0 && now >= this.#retryAt && allows("keep") ? "keep" : null;
-		}
+		// CPU bursts can restart the quiet interval before every page sample.
+		const periodic = now - Math.max(this.#firstAt, this.#savedAt) >= t.keepEvery && now - typedAt >= t.quietVisible;
+		const due = () => (inputDue || periodic) && room && allows("keep") ? "keep" : null;
+		if (since === null) return due();
 		const quiet = now - Math.max(since, typedAt);
+		// In a stable quiet interval, wait for the first job list.
+		if (!network && s.jobs === undefined) return (inputDue || quiet < quietFor) ? due() : null;
 		if (long && quiet >= Math.min(t.sleepAfter, 5000)) {
 			this.#sleepTry = now;
 			return "sleep";
 		}
-		if ((!idle && quiet < quietFor) || this.#left < 0 || now < this.#retryAt) return null;
+		if (!room) return null;
+		if (!idle && quiet < quietFor) return due();
 		const keep = (inputDue || now - this.#savedAt >= t.keepEvery) && allows("keep") ? "keep" : null;
 		if (works) return keep;
 		const park = allows("park");

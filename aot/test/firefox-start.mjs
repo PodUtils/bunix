@@ -13,7 +13,7 @@ import { drop } from '../../mem/test/leftovers.ts';
 const rounds = Number(process.argv[2] ?? 9);
 assert.ok(Number.isSafeInteger(rounds) && rounds > 0, 'give a positive round count');
 const trial = process.argv[3] ?? 'stock';
-assert.ok(['stock', 'saved-window', 'no-network', 'prepared-profile'].includes(trial), 'choose stock, saved-window, no-network or prepared-profile');
+assert.ok(['stock', 'saved-desktop', 'saved-window', 'no-network', 'prepared-profile'].includes(trial), 'choose stock, saved-desktop, saved-window, no-network or prepared-profile');
 assert.ok(process.argv.length <= 4, 'too many arguments');
 const screen = 'document.querySelector("#desktop canvas")';
 const now = t => t.p.evaluate('performance.now()');
@@ -203,8 +203,7 @@ async function showFirefox(x, t, phase, round, saved) {
   const profile = sampleDir && await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");
   const after = {...await vmStats(t), ...await guestStats(t)};
   assert.match(await t.must('DISPLAY=:0 icesh -f getWindowTitle', 'user'), /Mozilla Firefox/i);
-  const rendererMiB = Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own));
-  assert.ok(rendererMiB > 0);
+  const rendererMiB = rendererMemory(x);
   const focused = await focusedFirefox(t);
   if (saved) assert.deepEqual(focused, saved, 'the click must show the saved Firefox window');
   if (trial === 'prepared-profile') await checkPreparedProfile(t, focused.pid);
@@ -265,12 +264,25 @@ async function closeFirefox(t) {
   }
 }
 
-async function resume(x) {
+function rendererMemory(x) {
+  const values = x.b.processes().filter(p => p.type === 'renderer').map(p => p.own);
+  const mib = Math.max(...values);
+  assert.ok(Number.isFinite(mib) && mib > 0, 'renderer memory unavailable');
+  return mib;
+}
+
+async function resumeDesktop(x, round, reason) {
   await x.b.close();
   await x.browser();
+  const start = performance.now();
   const t = await x.tab();
   assert.equal((await t.waitRunning()).how, 'resumed');
-  return t;
+  const resumeMs = Math.round(performance.now() - start);
+  const desktopMs = await desktop(t);
+  const tabToDesktopMs = Math.round(performance.now() - start);
+  console.log(JSON.stringify({trial, round, resume: reason, resumeMs, desktopMs, tabToDesktopMs,
+    rendererMiB: rendererMemory(x)}));
+  return {t, desktopMs};
 }
 
 const samples = {first: [], second: [], return: []};
@@ -291,22 +303,25 @@ for (let round = 1; round <= rounds; round++) {
       console.log(JSON.stringify({trial, round, profileBytes, prepareMs: Math.round(performance.now() - start)}));
     }
     let saved;
-    if (trial === 'saved-window') {
+    if (trial === 'saved-window' || trial === 'saved-desktop') {
       const start = performance.now();
-      await showFirefox(x, t, 'prepare', round);
-      saved = await focusedFirefox(t);
-      // The taskbar hides a focused window when its button is pressed.
-      await t.p.mouse.click(...await button(t, ''));
-      await t.waitFor(`!(${painted})`);
+      if (trial === 'saved-window') {
+        await showFirefox(x, t, 'prepare', round);
+        saved = await focusedFirefox(t);
+        // The taskbar hides a focused window when its button is pressed.
+        await t.p.mouse.click(...await button(t, ''));
+        await t.waitFor(`!(${painted})`);
+      } else {
+        assert.deepEqual(await liveFirefox(t), [], 'Firefox already runs before the control save');
+      }
       const snapshot = await t.p.evaluate('bunix.session.machine.suspend()');
-      assert.ok(snapshot?.size > 0, 'missing Firefox snapshot');
+      assert.ok(snapshot?.size > 0, 'missing desktop snapshot');
       const prepareMs = Math.round(performance.now() - start);
-      t = await resume(x);
       const prepareDesktopMs = desktopMs;
-      desktopMs = await desktop(t);
+      ({t, desktopMs} = await resumeDesktop(x, round, 'prepared'));
       console.log(JSON.stringify({trial, round, prepareMs, prepareDesktopMs, snapshotBytes: snapshot.size, saved}));
     }
-    console.log(JSON.stringify({trial, round, setupMs, desktopMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own))}));
+    console.log(JSON.stringify({trial, round, setupMs, desktopMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: rendererMemory(x)}));
     for (const phase of ['first', 'second']) {
       const result = trial === 'no-network' && phase === 'first' ? await offlineFirst(x, t, round) :
         await showFirefox(x, t, phase, round, phase === 'first' ? saved : undefined);
@@ -314,8 +329,7 @@ for (let round = 1; round <= rounds; round++) {
       await closeFirefox(t);
     }
     await t.p.evaluate('bunix.session.machine.suspend()');
-    t = await resume(x);
-    await desktop(t);
+    ({t} = await resumeDesktop(x, round, 'return'));
     samples.return.push(await showFirefox(x, t, 'return', round));
     await closeFirefox(t);
     const digest = process.env.FIREFOX_COMPARE_PACK;

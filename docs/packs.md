@@ -308,6 +308,7 @@ to the pending-read interval or to JIT time to estimate total CPU time.
 ### Compare a saved Firefox window
 
 ```sh
+node aot/test/firefox-start.mjs 9 saved-desktop
 node aot/test/firefox-start.mjs 9 saved-window
 ```
 
@@ -321,8 +322,13 @@ from the three launch medians.
 
 Record the setup time, preparation time, total saved bytes and desktop
 memory before the click. Preparation includes the save and the identity
-checks. Compare the desktop time and memory after resume with the stock
-desktop. This trial prepares one local save after setup. A change to the
+checks. The saved-desktop control saves the same fresh desktop with no
+Firefox process. Compare its snapshot size with the saved-window size.
+For both trials, `resumeMs` starts when the open host browser opens the
+tab. It ends when Linux reports a resume. `tabToDesktopMs` includes the
+next desktop click and the wait for the taskbar. Compare these times and
+the renderer memory at that point across the two settings. Keep the
+ordinary stock setup as the user-facing baseline. This trial prepares one local save after setup. A change to the
 setup wizard needs a separate end-to-end check.
 
 ### Use the staged release for a test build

@@ -32,6 +32,7 @@ mkdir "$out" "$out/root"
 profiles=()
 while [ $# -gt 1 ]; do
     if [ "$1" = --profile ]; then profiles+=("$2"); fi
+    if [ "$1" = --image ]; then image=$(realpath "$2"); fi
     shift 2
 done
 if [ ${#profiles[@]} = 0 ]; then
@@ -41,10 +42,10 @@ if [ ${#profiles[@]} = 0 ]; then
 fi
 test ${#profiles[@]} = 2
 test "${profiles[0]##*:}" = 10
-cat "${profiles[0]%:10}" "${profiles[1]}" > "$out/module"
+cat "${profiles[0]%:10}" "${profiles[1]}" "${image%.erofs}.json" > "$out/module"
 sum=$(sha256sum "$out/module")
 mv "$out/module" "$out/web-arm64-base-${sum:0:12}.wasm"
-for file in packs.json abi.txt SOURCES.tsv files.txt omitted.jsonl; do echo data > "$out/$file"; done
+for file in packs.json abi.txt SOURCES.tsv files.txt omitted.jsonl covered.txt; do echo data > "$out/$file"; done
 """)
         tools = self.root / "bin"
         tools.mkdir()
@@ -103,6 +104,7 @@ for file in packs.json abi.txt SOURCES.tsv files.txt omitted.jsonl; do echo data
         for directory, name, error in (
                 (self.first, "boot.json", "boot.json"), (self.first, "jobs.json", "jobs.json"),
                 (self.first, origin["file"], origin["file"]), (self.first, "SOURCES.tsv", "SOURCES.tsv"),
+                (self.first, "covered.txt", "covered.txt"),
                 (self.root, "disk.erofs", "disk.erofs"), (self.root, "kernel", "kernel"),
                 (self.root, "disk.json", "disk.json")):
             with self.subTest(file=name):
@@ -113,6 +115,15 @@ for file in packs.json abi.txt SOURCES.tsv files.txt omitted.jsonl; do echo data
                 path.unlink()
                 self.replay(error)
                 path.write_bytes(original)
+
+    def test_image_link_uses_locked_command_line(self):
+        store = self.root / "store"
+        store.mkdir()
+        image = self.root / "disk.erofs"
+        image.rename(store / image.name)
+        image.symlink_to(store / image.name)
+        (store / "disk.json").write_text("different command line")
+        self.replay()
 
     def test_tool_with_same_version(self):
         for tool in (self.root / "bin").iterdir():

@@ -16,7 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 RECORDINGS = ("boot.json", "jobs.json")
 TOOLS = ("clang", "llvm-link", "opt", "llc", "wasm-ld")
-TABLES = ("packs.json", "abi.txt", "SOURCES.tsv", "files.txt", "omitted.jsonl")
+TABLES = ("packs.json", "abi.txt", "SOURCES.tsv", "files.txt", "omitted.jsonl", "covered.txt")
 
 
 def digest(path):
@@ -68,8 +68,6 @@ def release(args, paths, tools):
     lock = json.loads((ROOT / "inputs.lock.json").read_text())["release"]
     image, kernel = (args.inputs / lock["site"][key] for key in ("image", "kernel"))
     cmdline = image.with_suffix(".json")
-    for path in (image, kernel, cmdline):
-        check(path.name, digest(path), lock["files"][path.name]["sha256"])
     commit = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip()
     subprocess.run(["git", "-C", ROOT, "diff", "--quiet", "HEAD", "--",
                     "aot", "sdk/patches", "inputs.lock.json"], check=True)
@@ -90,13 +88,19 @@ def release(args, paths, tools):
             asset = Path(pack).with_suffix("." + name).name
             records[name] = (args.published / asset, lock["files"][asset]["sha256"])
 
-    options = ["--name", "web-arm64-base", "--workload", "boot,shell,python",
-               "--kernel", kernel, "--image", image]
     env = dict(os.environ, LLVM=str(paths["clang"].parent), FSCK=str(paths["fsck.erofs"]),
                BOOT="10", LC_ALL="C")
     env.pop("SYSTEM", None)
     # The build consumes the checked copies. Keep these same bytes with its output.
     with tempfile.TemporaryDirectory() as temp:
+        inputs = Path(temp)
+        # make.sh resolves the image link before it reads the adjacent command line.
+        for source in (image, kernel, cmdline):
+            copy = inputs / source.name
+            shutil.copyfile(source, copy)
+            check(source.name, digest(copy), lock["files"][source.name]["sha256"])
+        options = ["--name", "web-arm64-base", "--workload", "boot,shell,python",
+                   "--kernel", inputs / kernel.name, "--image", inputs / image.name]
         for name, (src, expected) in records.items():
             copy = Path(temp) / name
             shutil.copyfile(src, copy)

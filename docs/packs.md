@@ -225,8 +225,9 @@ recordings, add `--published DIR` to the first build. Give the files
 their release names from `inputs.lock.json`. A missing or changed
 recording stops that build. Replay copies both checked recordings and
 uses weights 10 and 1. It checks the image, kernel and command line
-against the release lock. It checks both pack files and the source,
-ABI, selection and omission tables. The two origin files can differ
+against the release lock. The builder reads private copies of these three
+files from one directory. It checks both pack files and the source, ABI,
+selection, coverage and omission tables. The two origin files can differ
 in date and runner details. Publish only after both commands succeed.
 
 Run `python3 aot/test/release.py` for the input refusal tests. These

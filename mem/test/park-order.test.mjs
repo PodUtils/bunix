@@ -243,14 +243,17 @@ for (const outcome of ["saved", "cancelled", "failed"]) {
   });
 }
 
-for (const late of ["frame", "key", "none", "explicit"]) {
+for (const late of ["frame", "key", "held frame", "held key", "none", "explicit"]) {
   test("check the final park decision after the network pause: " + late, async t => {
     const link = { frames: 3, pause: async () => {}, resume() {}, close() {} };
     const decisions = [];
     const kernel = { kernel: {}, async snapshot({ hold }) {
       if (late === "frame" || late === "explicit") link.frames++;
       if (late === "key") vm.need();
-      decisions.push(await hold());
+      const held = hold();
+      if (late === "held frame") link.onWant();
+      if (late === "held key") kernel.kernel.onHeldIrq(2);
+      decisions.push(await held);
     } };
     const vm = new Vm({ savesStopped: true }, kernel, {}, () => {}, {
       snap: { close() {} }, link, more: [],
@@ -258,8 +261,8 @@ for (const late of ["frame", "key", "none", "explicit"]) {
     t.after(() => vm.close());
     const freeze = vm.freeze(undefined, { park: true, noJobs: true,
       idleFrames: late === "explicit" ? undefined : 3 });
-    if (late === "frame" || late === "key") {
-      await assert.rejects(freeze, { code: "save-cancelled", detail: late === "frame" ? "network" : "event" });
+    if (late.endsWith("frame") || late.endsWith("key")) {
+      await assert.rejects(freeze, { code: "save-cancelled", detail: late.endsWith("frame") ? "network" : "event" });
       assert.equal(vm.frozen, false);
     } else {
       await freeze;
@@ -269,5 +272,17 @@ for (const late of ["frame", "key", "none", "explicit"]) {
     await nextTurn();
     assert.equal(decisions.length, 1);
     assert.match(decisions[0], /^continue/);
+  });
+}
+
+for (const why of ["event", "network"]) {
+  test("a wake before the park reply leaves the page running: " + why, async t => {
+    const machine = await openPage(t, (worker, message) => {
+      if (message.op !== "freeze") return;
+      worker.send({ t: "woke", why });
+      worker.reply(message, {});
+    });
+    await assert.rejects(machine.park(), { code: "save-cancelled", detail: why });
+    assert.equal(machine.state, "running");
   });
 }

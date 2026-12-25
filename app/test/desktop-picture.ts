@@ -76,5 +76,6 @@ export async function asInSetup(x: Bench, theme: "light" | "dark", from = fromSe
 	await shot(t, `as-in-setup-wall-${theme}`);
 	// On that screen the icons are at the upper left, and the dock and the clock at the bottom.
 	await compare("wall", { x: 0, y: 0, w: 1920, h: 1080 }, 25, [{ x: 0, y: 0, w: 60, h: 180 }, { x: 0, y: 420, w: 800, h: 30 }]);
+	if (bad.length && process.env.PICTURES) await (t.p as unknown as { screenshot(o: object): Promise<unknown> }).screenshot({ path: `${process.env.PICTURES}/not-as-in-setup-${theme}.png` });
 	x.eq(bad, [], "what opens is not what setup shows");
 }

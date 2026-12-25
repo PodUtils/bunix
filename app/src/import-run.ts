@@ -91,6 +91,9 @@ export function resultOf(line: string): ({ ok: true; layers: Volume[] } & Import
 		if (x.ok === false && word("code") && word("detail")) return { ok: false, code: x.code as string, detail: (x.detail as string).slice(0, 300) };
 		if (x.ok !== true || !Array.isArray(x.layers) || !x.layers.length || !word("title")) return null;
 		if (typeof x.id !== "string" || !/^[a-z0-9]{1,40}$/.test(x.id) || typeof x.version !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(x.version)) return null;
+		if (x.arch !== "arm64" && x.arch !== "aarch64") {
+			return { ok: false, code: "architecture", detail: "the maker did not identify a 64-bit ARM system" };
+		}
 		return { ok: true, id: x.id, version: x.version, title: (x.title as string).slice(0, 160), layers: x.layers as Volume[] };
 	} catch {
 		return null;

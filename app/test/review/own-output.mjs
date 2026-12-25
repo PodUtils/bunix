@@ -6,7 +6,7 @@ import { runImport } from "../../src/import-run.ts";
 
 const bytes = Buffer.from("one volume");
 const result = {
-	ok: true, id: "alpine", version: "3", title: "Alpine",
+	ok: true, arch: "arm64", id: "alpine", version: "3", title: "Alpine",
 	layers: [{ bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }],
 };
 

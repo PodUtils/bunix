@@ -6,7 +6,7 @@ import { runImport } from "../../src/import-run.ts";
 
 const volume = "a small volume";
 const ok = {
-	ok: true, id: "alpine", version: "3", title: "Alpine",
+	ok: true, arch: "arm64", id: "alpine", version: "3", title: "Alpine",
 	layers: [{
 		bytes: volume.length,
 		sha256: createHash("sha256").update(volume).digest("hex"),

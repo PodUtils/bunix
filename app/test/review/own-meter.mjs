@@ -18,7 +18,7 @@ async function run({ data: { pieces, total, digest } }) {
 				if (this.sent === pieces) c.close();
 			},
 		});
-		const result = { ok: true, id: "alpine", title: "Alpine", version: "3", layers: [{ bytes: total, sha256: digest }] };
+		const result = { ok: true, arch: "arm64", id: "alpine", title: "Alpine", version: "3", layers: [{ bytes: total, sha256: digest }] };
 		const p = {
 			stdin: new WritableStream(), stdout, stderr: new Blob([JSON.stringify(result) + "\n"]).stream(),
 			exitCode: 0, ended: Promise.resolve(),

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { fork, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
 
 // Select an installed Text Services profile for this Windows session.
@@ -58,10 +60,14 @@ public class InputProfiles {
     }
 }`;
 
+function exitStatus(child: ChildProcess): Promise<number | null> {
+	return once(child, "close").then(([code]) => code);
+}
+
 test("type with the registered Microsoft Pinyin profile in locked Edge", {
 	skip: process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true" || process.env.IMMERSIVE_PINYIN !== "1",
-	timeout: 300_000,
-}, async () => {
+	timeout: 900_000,
+}, async t => {
 	const command = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Windows.Forms
@@ -83,18 +89,45 @@ function Wait-Profile($requested) {
 $target = $profiles.Pinyin()
 try {
     $profiles.Activate($target, $true)
-    Write-Output ("The input helper reports Microsoft Pinyin active: " + (Wait-Profile $target))
-    # Edge and its focused text field supply the input verdict.
-    & node app/test/immersive.ts layouts-terminal
-    $result = $LASTEXITCODE
+    [Console]::Out.WriteLine("The input helper reports Microsoft Pinyin active: " + (Wait-Profile $target))
+    [void][Console]::In.ReadLine()
 } finally {
     $profiles.Activate($before, $false)
     if (!(Wait-Profile $before)) { throw 'The earlier input profile did not return' }
-    Write-Output 'The earlier input profile is active again.'
-}
-exit $result`;
-	const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand",
-		Buffer.from(command, "utf16le").toString("base64")], { stdio: "inherit", windowsHide: true });
-	const status = await new Promise<number | null>((ok, fail) => { child.once("error", fail); child.once("close", ok); });
-	assert.equal(status, 0, "the profile and Linux input checks must pass");
+    [Console]::Out.WriteLine("The earlier input profile is active again.")
+}`;
+	const surface = process.env.IMMERSIVE_PINYIN_SURFACE ?? "terminal";
+	assert.ok(["terminal", "desktop"].includes(surface));
+	const matrix = fork("app/test/immersive.ts", ["layouts-" + surface], {
+		execArgv: [], stdio: ["ignore", "inherit", "inherit", "ipc"], signal: t.signal,
+	});
+	const finished = exitStatus(matrix);
+	try {
+		const [message] = await Promise.race([
+			once(matrix, "message"),
+			finished.then(code => { throw new Error("The matrix ended before the Pinyin field opened: " + code); }),
+		]);
+		assert.equal(message, "pinyin-field-focused");
+		const helper = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand",
+			Buffer.from(command, "utf16le").toString("base64")], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+		const restored = exitStatus(helper);
+		const lines = createInterface({ input: helper.stdout });
+		lines.on("line", line => console.log(line));
+		try {
+			const [active] = await Promise.race([
+				once(lines, "line", { signal: AbortSignal.timeout(25_000) }),
+				restored.then(code => { throw new Error("The profile helper ended before input: " + code); }),
+			]);
+			assert.match(active, /^The input helper reports Microsoft Pinyin active: (True|False)$/i);
+			matrix.send("profile-requested");
+			assert.equal(await finished, 0, "the Linux input checks must pass");
+		} finally {
+			helper.stdin.end();
+			assert.equal(await restored, 0, "restore the earlier input profile");
+			lines.close();
+		}
+	} finally {
+		if (matrix.exitCode === null && matrix.signalCode === null) matrix.kill();
+		await finished;
+	}
 });

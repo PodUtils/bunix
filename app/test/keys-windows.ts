@@ -13,6 +13,7 @@
 // the keyboard itself, and gives it to no program.
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -131,8 +132,6 @@ async function probe(): Promise<void> {
 	windows.close();
 	server.close();
 }
-
-
 
 // Press physical keys in the marked Edge window. Verify its input language
 // before the first key and restore it even when a key fails.
@@ -412,9 +411,16 @@ export async function runWindowsLayoutRows(
 		}, true);
 	});
 	const failures: string[] = [];
+	let activatePinyin = process.env.IMMERSIVE_PINYIN === "1" && !!process.send;
 	const native = async (layout: string, scans: string) => {
 		await p.evaluate(title => { document.title = title; }, title);
 		await p.bringToFront();
+		if (activatePinyin && layout === "00000804") {
+			activatePinyin = false;
+			const reply = once(process, "message", { signal: AbortSignal.timeout(30_000) });
+			process.send!("pinyin-field-focused");
+			if ((await reply)[0] !== "profile-requested") throw new Error("The Pinyin profile request failed");
+		}
 		const sequence = layout === "switch" ? ["00000409", "00000407", "00000409"] : [layout];
 		if (!await pressLayoutSequence(title, sequence.map(id => [id, scans] as const))) throw new Error("Edge lost the foreground window during text input");
 	};

@@ -6,18 +6,20 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { FIRST, TEXT, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
 import { delayMaintenance, maskMaintenance, maintenanceLog, units, verifyLater } from "./maintenance.mjs";
+import { observeProbe } from "./probe-requests.mjs";
 import { bootResult, watchSetupBoot } from "./boot-route.mjs";
 import { deferBackground, prefixResult, takeLastSample, traceGuestReads, watchPrefix } from "./prefix.mjs";
 
 const [choice, oldDir, newDir, mode = "pairs", service] = process.argv.slice(2);
-if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "later-pairs", "trace", "scene-trace", "boot-trace", "boot-pairs", "prefix-trace", "fill-trace", "fill-pairs", "maintenance-trace", "sample"].includes(mode)) {
-	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|boot-trace|boot-pairs|prefix-trace|fill-trace|fill-pairs|maintenance-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service|later]");
+if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "later-pairs", "trace", "scene-trace", "boot-trace", "boot-pairs", "probe-trace", "prefix-trace", "fill-trace", "fill-pairs", "maintenance-trace", "sample"].includes(mode)) {
+	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|boot-trace|boot-pairs|probe-trace|prefix-trace|fill-trace|fill-pairs|maintenance-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service|later]");
 }
 const dirs = [oldDir, newDir].map(dir => resolve(dir));
 const sceneTrace = mode === "scene-trace", sameMaintenance = mode === "maintenance-trace";
 const laterPairs = mode === "later-pairs", maintenance = sameMaintenance || laterPairs;
 const later = laterPairs || service === "later";
 if (service && (!sameMaintenance || ![...units, "later"].includes(service))) throw Error("Unknown maintenance trial.");
+const probeTrace = mode === "probe-trace";
 const bootTrace = mode === "boot-trace" || mode === "boot-pairs";
 if (bootTrace) assert.equal(choice, "text", "the boot comparison needs text only");
 const fillTrace = mode === "fill-trace";
@@ -27,7 +29,16 @@ const trialUnits = later ? [] : service ? [service] : units;
 if (fillTrace || fillPairs) assert.equal(choice, "text", "the background comparison needs text setup");
 if (maintenance) assert.equal(choice, "text", "the maintenance comparison needs text setup");
 if (bootTrace || sceneTrace || sameMaintenance || prefixTrace || fillPairs) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), mode + " needs the same published directory twice");
-const builds = dirs.map(dir => JSON.parse(readFileSync(join(dir, "site.json"), "utf8")).build);
+const sites = dirs.map(dir => JSON.parse(readFileSync(join(dir, "site.json"), "utf8")));
+const builds = sites.map(site => site.build);
+const releases = bootTrace || probeTrace ? dirs.map((dir, i) =>
+	JSON.parse(readFileSync(join(dir, "c", sites[i].release, "release.json"), "utf8"))) : [];
+if (probeTrace) {
+	assert.equal(choice, "text", "use the default system with text setup");
+	const [a, b] = releases.map(r => r.systems[r.system]);
+	assert.deepEqual([a.image, a.kernel, a.runtime, a.packs], [b.image, b.kernel, b.runtime, b.packs], "use the same guest inputs");
+	assert.equal(releases[0].parts[a.image].piece, releases[1].parts[b.image].piece, "use the same base piece size");
+}
 const results = [[], []];
 const sample = mode === "sample", tenPairs = mode === "pairs" || mode === "boot-pairs" || laterPairs || fillPairs;
 const timed = tenPairs || sample;
@@ -67,8 +78,9 @@ function skipScene() {
 async function visit(dir, index) {
 	const skip = sceneTrace && index === 1, trial = maintenance && index === 1;
 	const server = await serve(dir, 2500, 40);
-	let browser;
+	let browser, probe;
 	try {
+		if (probeTrace) probe = observeProbe(server.url, releases[index]);
 		browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
 		const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: "light" });
 		if (skip) await page.addInitScript(skipScene);
@@ -106,6 +118,7 @@ async function visit(dir, index) {
 			};
 		}
 		mark("install");
+		probe?.click();
 		await page.click(button);
 		if (button !== "#start") {
 			await until(page, 'document.querySelector("#setup").dataset.page === "ready" || document.body.dataset.view === "problem" || document.querySelector(".trouble:not([hidden]) button")', 1200000);
@@ -119,6 +132,9 @@ async function visit(dir, index) {
 			await type(page, 'uname -m; read t rest </proc/uptime; echo "U:$t R:$EPOCHREALTIME Z$((7*6))Z"', "/aarch64\\s+U:[0-9.]+ R:[0-9.]+ Z42Z/");
 		} else await type(page, "uname -m; echo Z$((7*6))Z", "/aarch64\\s+Z42Z/");
 		mark("answer");
+		const measuredProbe = probe?.result();
+		probe?.close();
+		probe = null;
 		page.context().off("request", trace);
 		const hardware = tenPairs ? await page.evaluate(() => ({
 			logicalProcessors: navigator.hardwareConcurrency, browserMemoryGiB: navigator.deviceMemory ?? null
@@ -155,10 +171,8 @@ async function visit(dir, index) {
 		let boot;
 		if (bootTrace) {
 			const boots = await page.evaluate(front => front ? [{ fresh: true, how: window.bunix.session.how }] : window.setupBoots, front);
-			const site = JSON.parse(readFileSync(join(dir, "site.json"), "utf8"));
-			const release = JSON.parse(readFileSync(join(dir, "c", site.release, "release.json"), "utf8"));
 			const prepared = front ? index === 0 : index === 1;
-			boot = bootResult(boots, prepared ? "source" : "booted", requests, release);
+			boot = bootResult(boots, prepared ? "source" : "booted", requests, releases[index]);
 		}
 		let activity;
 		if (maintenance) {
@@ -170,8 +184,9 @@ async function visit(dir, index) {
 			activity = await maintenanceLog(page, trial ? trialUnits : [], Number(stamp[1]), wallSeconds);
 			if (trial && later) activity.finished = await verifyLater(page, activity, wallSeconds);
 		}
-		return { browser: browser.version(), recipe, ...(boot ? { boot } : {}), ...(hardware ? { hardware } : {}), ...(prefix ? { prefix } : {}), ...(offline ? { offline } : {}), ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(!tenPairs ? { requests } : {}) };
+		return { browser: browser.version(), recipe, ...(measuredProbe ? { probe: measuredProbe } : {}), ...(boot ? { boot } : {}), ...(hardware ? { hardware } : {}), ...(prefix ? { prefix } : {}), ...(offline ? { offline } : {}), ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(!tenPairs ? { requests } : {}) };
 	} finally {
+		probe?.close();
 		try { await browser?.close(); } finally { server.stop(); }
 	}
 }
@@ -181,6 +196,10 @@ for (let pair = 1; pair <= pairs; pair++) {
 		const result = await visit(dirs[index], index);
 		if (tenPairs) results[index].push(result.marks.answer);
 		console.log(JSON.stringify({ pair, site: index ? "B" : "A", build: builds[index], ...result }));
+		if (probeTrace) {
+			const expected = { beforeClick: 1, afterClick: index ? 0 : 1, finished: index ? 1 : 2 };
+			assert.deepEqual(result.probe.counts, [expected, expected], "the candidate must reuse both measured pieces through the answer");
+		}
 	}
 }
 

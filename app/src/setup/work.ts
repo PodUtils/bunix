@@ -168,7 +168,10 @@ export class SetupWork implements Work {
 		const s = await this.#open(fresh, o, stop);
 		stop?.throwIfAborted();
 		try {
-			await this.#lined(Promise.all([s.start(), this.#answered]));
+			// Setup works in this Linux, so it is in use. Else the first writes of one that goes on from its save wait for a user (disk/src/hold.ts), and
+			// Linux gives its whole answer only after them: setup stood still for 3 s at its end.
+			const running = (async () => { await s.start(); s.machine?.use(); })();
+			await this.#lined(Promise.all([running, this.#answered]));
 		} catch (e) {
 			// A running guest may never have answered. Retry with a new session.
 			if (this.session === s) await this.end();

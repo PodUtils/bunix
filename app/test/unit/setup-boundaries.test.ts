@@ -130,7 +130,7 @@ test("D. A refused host name cannot complete settings", async () => {
 
 test("D2. A refusal while Linux also waits for its image stays a refusal, and a silence is one of the line", async () => {
   for (const [silent, code] of [[false, "guest-refused"], [true, "content-offline"]]) {
-    const session = new EventTarget(), machine = new EventTarget();
+    const session = new EventTarget(), machine = Object.assign(new EventTarget(), { use() {} });
     machine.ask = async (_method, order) => {
       if (!silent) machine.dispatchEvent(new CustomEvent("note", { detail: { t: "line", id: order.id, fd: 1, line: JSON.stringify({ op: "settings", ok: false, ms: 1, faults: [{ step: "zone", code: "exit", exit: 2 }] }) } }));
       return { code: silent ? null : 1, silent };
@@ -140,6 +140,24 @@ test("D2. A refusal while Linux also waits for its image stays a refusal, and a 
     await work.start(new AbortController().signal);
     session.dispatchEvent(new CustomEvent("stats", { detail: { image: { stuckMs: 9000, chunks: 1, total: 2 } } }));
     await assert.rejects(work.settings(), (e) => e.code === code && (silent || e.steps[0] === "zone"));
+  }
+});
+
+test("setup opens the finished Linux as one in use, before it waits for its answer: else the first writes wait for a user who is not there", async () => {
+  for (const step of ["reopen", "start"]) {
+    const session = new EventTarget(), did = [];
+    // As the real one: Linux answers only after its first writes, and they wait until somebody uses it.
+    const machine = Object.assign(new EventTarget(), { use() { did.push("use"); session.dispatchEvent(new CustomEvent("proven")); } });
+    Object.assign(session, {
+      state: "starting", how: "resumed", record: { system: "linux", setup: newSetup(recipe) }, end: async () => {},
+      async start() { did.push("start"); this.machine = machine; this.state = "running"; },
+    });
+    const work = new SetupWork({ release, record: session.record, begin: () => session, line() {}, rest() {}, waits() {} });
+    const late = Promise.withResolvers(), timer = setTimeout(() => late.reject(new Error(`${step}: setup waits for a user`)), 1000);
+    try {
+      await Promise.race([step === "reopen" ? work.reopen() : work.start(new AbortController().signal), late.promise]);
+    } finally { clearTimeout(timer); await work.end(); }
+    assert.deepEqual(did, ["start", "use"]);
   }
 });
 

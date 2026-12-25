@@ -200,7 +200,7 @@ function summary(w: Wizard): View {
 				w.sets && row(t.place, w.system.english ? zoneWords(s.zone) : `${languageName(s.language)}, ${zoneWords(s.zone)}`, "pc"),
 			),
 			h("dl", { className: "summary numbers" }, row(t.load, t.about(size(cost.parts + cost.packages))), row(t.space, t.about(size(cost.needs))), row(t.time, secs !== null ? t.timeText(time(secs)) : w.tried ? t.timeUnknown : `${text.progress.measuring}.`, undefined, "setup-time")),
-			...(!w.desktop && onlyNow(w) ? [h("p", { className: "quiet", id: "setup-no-desktop" }, `${text.use.terminal.title}: ${text.use.notLater}`)] : []),
+			...(!w.desktop && onlyNow(w) ? [h("p", { className: "quiet", id: "setup-no-desktop" }, t.noDesktop)] : []),
 			...(x.packages?.length ? [h("p", { className: "quiet" }, t.namedCosts)] : []),
 			...(w.pc.saver ? [h("p", { className: "test" }, t.saver)] : []),
 		],

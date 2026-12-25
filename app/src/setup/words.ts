@@ -134,6 +134,7 @@ const EN = {
 	summary: {
 		title: "Ready to install",
 		lead: "Choose \"Install\" to start setup.",
+		noDesktop: "This Linux will be text only, and you can't add a desktop to it later yet.",
 		namedCosts: "The size of the programs you added by name is unknown. The numbers above are without them, so setup may need more download data, drive space and time.",
 		main: "Install",
 		name: "Name",

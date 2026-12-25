@@ -20,12 +20,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
-import { mkdirSync, mkdtempSync, openAsBlob, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, mkdtempSync, openAsBlob, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readEnvelope } from "../src/envelope.ts";
 import { words } from "../src/words.ts";
 import type { Digest, Release, System } from "../src/release.ts";
 import { selectionFor, withSelection } from "../systems/layers.ts";
-import { packages } from "../systems.ts";
+import { snapshotLayers } from "../systems/snapshot-layers.ts";
+import { canBeGolden, packages } from "../systems.ts";
 import { main, type Bench } from "./case.ts";
 import { leave, open, page, ready } from "./setup-steps.ts";
 import { sleep, type Tab } from "./site.ts";
@@ -128,6 +129,31 @@ if (process.argv[2] === "--guest") {
 		vm.stop({ reason: "fixture complete" });
 		await vm.exited;
 	}
+	process.exit(0);
+}
+
+/** Check all published copies after the last page build. */
+if (process.argv[2] === "--goldens") {
+	const out = process.env.OUT!, work = process.env.WORK!, pointer = JSON.parse(readFileSync(join(out, "site.json"), "utf8"));
+	const r: Release = JSON.parse(readFileSync(join(out, "c", pointer.release, "release.json"), "utf8"));
+	let count = 0;
+	for (const pkg of packages().filter(canBeGolden)) {
+		const p = r.systems[pkg.id]!;
+		if (!p.golden) throw new Error(`${pkg.id}: missing plain golden`);
+		for (const s of p.selections ?? []) {
+			const key = s.features.join("+"), part = s.golden && r.parts[s.golden];
+			if (!s.golden || !part || part.role !== "golden") throw new Error(`${pkg.id}: missing golden for ${key}`);
+			const file = join(work, "golden", pkg.id, key, "golden.bin"), saved = createHash("sha256");
+			await snapshotLayers(file, s.layers);
+			for await (const bytes of createReadStream(file)) saved.update(bytes);
+			const hash = createHash("sha256");
+			for (const file of part.files) hash.update(readFileSync(join(out, "c", s.golden, file)));
+			if (hash.digest("hex") !== s.golden || saved.digest("hex") !== s.golden) throw new Error(`${key}: incomplete published golden`);
+			console.log(`${key}: layer count ${s.layers.length}, golden ${s.golden}`);
+			count++;
+		}
+	}
+	if (!count) throw new Error("the site has no selection goldens to check");
 	process.exit(0);
 }
 

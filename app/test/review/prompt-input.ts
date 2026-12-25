@@ -29,6 +29,10 @@ await main({
 		await tab.waitView("setup");
 		await tab.p.evaluate("navigator.clipboard.writeText('echo LINE-ONE-$TERM\\necho LINE-TWO-$TERM')");
 		await start(tab);
+		if (process.env.PASTE_AFTER_LOGIN === "1") {
+			await tab.waitText(PROMPT, 240_000);
+			await tab.waitFor("bunix.screen.term.modes.bracketedPasteMode");
+		}
 		x.eq(await tab.p.evaluate("document.activeElement === bunix.screen.term.textarea"), true, "The terminal has focus");
 		await tab.p.keyboard.press("Control+v");
 		await tab.waitText(/user@[\w-]+:~\$/, 240_000);

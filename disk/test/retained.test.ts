@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { verifyCkpt } from "../src/ckpt.ts";
 import { SegDisk } from "../src/disk.ts";
 import { CLUSTER, segName } from "../src/format.ts";
 import { fix } from "../src/moment.ts";
@@ -107,4 +108,38 @@ test("a cut at each disk map operation retains the last point and the confirmed 
 	const n = await trial(0, 502);
 	for (let cut = 1; cut <= n; cut++) for (let seed = 1; seed <= 4; seed++) await trial(cut, seed);
 	t.diagnostic(`${n} operations, ${4 * n} power cuts`);
+});
+
+test("readback checks the writer without changing its maps", async t => {
+	const d = await SegDisk.open(new ModelDir().mount(), { ...opts, create: true });
+	t.after(() => d.close());
+	await d.format({ size: 64 * BLOCK, segment: 2 * CLUSTER });
+	await retain(d); // An empty map precedes the other maps.
+	await d.write(0, [dataOf(1, 0, 1)]);
+	await d.write(3 * BLOCK, [dataOf(2, 3, 1)]);
+	const { gen } = d.seal();
+	await retain(d);
+	const s = d.store;
+	d.keeper.checkpointNow((file, id) => {
+		const verify = () => verifyCkpt(s, file, id);
+		assert.equal(verify(), true);
+		assert.equal(verifyCkpt(s, file, id + 1), false);
+		for (const a of [s.segs.used, s.retained.get(gen)!.words]) {
+			const before = a[0]!;
+			a[0] = before ^ 1;
+			assert.equal(verify(), false);
+			assert.equal(a[0], before ^ 1);
+			a[0] = before;
+			assert.equal(verify(), true);
+		}
+		const lookup = s.map.lookup.bind(s.map);
+		s.map.lookup = (c, out) => {
+			const n = lookup(c, out);
+			out[0]!.loc ^= 1;
+			return n;
+		};
+		assert.equal(verify(), false);
+		s.map.lookup = lookup;
+		assert.equal(verify(), true);
+	});
 });

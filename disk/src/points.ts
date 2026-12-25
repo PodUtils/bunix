@@ -1,30 +1,17 @@
 // SPDX-License-Identifier: 0BSD
 // The guest stands still while the machine saves or compares its disk points.
 import { CorruptDiskError, type SyncFile } from "./backend.ts";
-import { loadCkpt, readCkptHead } from "./ckpt.ts";
+import { verifyCkpt } from "./ckpt.ts";
 import type { SegDisk } from "./disk.ts";
 import { BLOCK, CLUSTER, popcount } from "./format.ts";
-import { Store } from "./log.ts";
 import { newRefs } from "./map.ts";
 import { gather } from "./moment.ts";
 import { MAX_MAPS, RetainedMap } from "./retained.ts";
-import { Segments } from "./segments.ts";
 
 export const pointToken = (d: SegDisk, gen: number) => `seglog/1/${d.super.id}/${gen}`;
 
 function check(d: SegDisk, file: SyncFile, id: number): void {
-	const s = d.store;
-	const head = readCkptHead(s.c, s.io, file, s.seed, s.super.uid);
-	const copy = new Store(new Segments(d.be, s.segs.opts), s.c, s.super, s.superFile);
-	if (head?.id !== id || !loadCkpt(copy, file, head) || copy.retained.size !== s.retained.size) {
-		throw new CorruptDiskError("cannot read the saved disk maps");
-	}
-	for (const [gen, map] of s.retained) {
-		const words = copy.retained.get(gen)?.words;
-		if (words?.length !== map.words.length || !words.every((word, i) => word === map.words[i])) {
-			throw new CorruptDiskError("a saved disk map changed");
-		}
-	}
+	if (!verifyCkpt(d.store, file, id)) throw new CorruptDiskError("cannot read the saved disk maps");
 }
 
 /** The RAM head may refer to this map only after its checkpoint is durable. */

@@ -109,12 +109,17 @@ class Writer {
 
 const mix = (a: number, b: number): number => Math.imul(a ^ b, 0x9e3779b1) + (a >>> 15) >>> 0;
 
-/** Write checkpoint `id`, without a flush of its file. The log must be in its files and durable. The result is the size. */
-export function writeCkpt(s: Store, f: SyncFile, id: number): number {
-	const { c, segs, map } = s, dv = c.dv, w = new Writer(s, f, id), refs = newRefs();
+function slotCount({ segs }: Store): number {
 	// Without the free segments at the end whose names are perhaps not durable: then each program, also an older one, sees new files at its start.
 	let slots = segs.count;
 	while (slots && !segs.state[slots - 1] && segs.absent.has(slots - 1)) slots--;
+	return slots;
+}
+
+/** Write checkpoint `id`, without a flush of its file. The log must be in its files and durable. The result is the size. */
+export function writeCkpt(s: Store, f: SyncFile, id: number): number {
+	const { c, segs, map } = s, dv = c.dv, w = new Writer(s, f, id), refs = newRefs();
+	const slots = slotCount(s);
 	for (let i = 0; i < slots; i++) {
 		const p = w.next(SLOT_BYTES);
 		dv.setUint32(p, segs.used[i]!, true);
@@ -214,19 +219,42 @@ export class CkptRefs {
  * usable, and the caller starts again with a new one.
  */
 export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
+	return decode(s, f, h, false);
+}
+
+/** Check a flushed checkpoint against the writer without building a second set of maps. */
+export function verifyCkpt(s: Store, f: SyncFile, id: number): boolean {
+	const h = readCkptHead(s.c, s.io, f, s.seed, s.super.uid);
+	if (!h || h.id !== id || h.version !== VERSION || !h.names || h.epoch !== s.epoch || h.seq !== s.seq ||
+		h.headSeg !== s.log.seg || h.headAt !== s.log.pos || h.coldSeg !== s.cold.seg || h.coldAt !== s.cold.pos ||
+		h.line !== s.line || h.slots !== slotCount(s) || h.refs !== s.map.refs || h.retained.length !== s.retained.size ||
+		h.refuse !== (s.retained.size ? RETAINED_MAPS : 0)) return false;
+	let i = 0;
+	for (const [gen, map] of s.retained) {
+		const r = h.retained[i++]!;
+		if (r.gen !== gen || r.refs * 3 !== map.words.length) return false;
+	}
+	return decode(s, f, h, true);
+}
+
+function decode(s: Store, f: SyncFile, h: CkptHead, verify: boolean): boolean {
 	const { c, segs, map, io, inBuf } = s, dv = c.dv, seed = (s.seed ^ h.id) >>> 0;
 	let at = HEAD, have = 0, pos = 0, chain = 0, slot = 0, refs = 0;
 	let total = h.refs;
 	for (const { gen, refs: count } of h.retained) {
-		if (!Number.isSafeInteger(gen) || s.retained.has(gen) || count > map.clusters * 16) return false;
+		if (!Number.isSafeInteger(gen) || (!verify && s.retained.has(gen)) || count > map.clusters * 16) return false;
 		total += count;
 		if (total * REF_BYTES + h.slots * SLOT_BYTES > h.chunks * CHUNK) return false;
-		s.retained.set(gen, new RetainedMap(count));
+		if (!verify) s.retained.set(gen, new RetainedMap(count));
 	}
 	const maps = Array.from(s.retained.values());
 	let index = 0, endRefs = h.refs;
-	segs.count = Math.max(segs.count, h.slots);
-	segs.nextCkpt = h.id + 1;
+	const live = newRefs();
+	let cluster = -1, left = 0;
+	if (!verify) {
+		segs.count = Math.max(segs.count, h.slots);
+		segs.nextCkpt = h.id + 1;
+	}
 	for (let i = 0; i < h.chunks; i++) {
 		if (have - pos < CHUNK_HEAD + CHUNK) {
 			c.u8.copyWithin(io, io + pos, io + have);
@@ -247,6 +275,12 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 		const end = inBuf + n;
 		for (; q < end && slot < h.slots; q += SLOT_BYTES, slot++) {
 			if (q + SLOT_BYTES > end || slot >= MAX_SLOTS) return false;
+			if (verify) {
+				const word = segs.state[slot] ? segs.born[slot]! * 2 + 1 : segs.absent.has(slot) ? UNSURE : 0;
+				if (dv.getUint32(q, true) !== segs.used[slot] || dv.getUint32(q + 4, true) !== segs.total[slot] ||
+					dv.getUint32(q + 8, true) !== segs.deadAt[slot] || dv.getUint32(q + 12, true) !== word) return false;
+				continue;
+			}
 			segs.used[slot] = dv.getUint32(q, true);
 			segs.total[slot] = dv.getUint32(q + 4, true);
 			segs.deadAt[slot] = dv.getUint32(q + 8, true);
@@ -258,13 +292,25 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 		for (; q < end; q += REF_BYTES, refs++) {
 			const k = dv.getUint32(q, true), loc = dv.getUint32(q + 4, true);
 			if (q + REF_BYTES > end || k >= map.clusters || loc >>> UNIT_BITS >= h.slots || refs >= total) return false;
-			if (refs < h.refs) map.set(k, dv.getUint16(q + 10, true), loc, dv.getUint16(q + 8, true));
+			if (refs < h.refs && verify) {
+				if (!left) {
+					cluster = map.next(cluster + 1);
+					if (cluster < 0) return false;
+					left = map.lookup(cluster, live);
+				}
+				const r = live[--left]!;
+				if (k !== cluster || loc !== r.loc || dv.getUint16(q + 8, true) !== r.len || dv.getUint16(q + 10, true) !== r.mask) return false;
+			} else if (refs < h.refs) map.set(k, dv.getUint16(q + 10, true), loc, dv.getUint16(q + 8, true));
 			else {
 				while (refs >= endRefs) endRefs += h.retained[index++]!.refs;
 				if (!segs.state[loc >>> UNIT_BITS]) return false;
-				maps[index - 1]!.add(k, loc, dv.getUint32(q + 8, true));
+				const saved = maps[index - 1]!, bits = dv.getUint32(q + 8, true);
+				if (verify) {
+					const a = saved.words, j = a.length - (endRefs - refs) * 3;
+					if (a[j] !== k || a[j + 1] !== loc || a[j + 2] !== bits) return false;
+				} else saved.add(k, loc, bits);
 			}
 		}
 	}
-	return chain === h.chain && slot === h.slots && refs === total;
+	return (!verify || !left && map.next(cluster + 1) === -1 && at - have + pos === h.bytes) && chain === h.chain && slot === h.slots && refs === total;
 }

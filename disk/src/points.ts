@@ -3,6 +3,8 @@
 import { CorruptDiskError } from "./backend.ts";
 import type { SegDisk } from "./disk.ts";
 import { BLOCK, CLUSTER, popcount } from "./format.ts";
+import type { LayerDisk } from "./layer.ts";
+import { sameLayer } from "./layer-point.ts";
 import { newRefs } from "./map.ts";
 import { gather } from "./moment.ts";
 import { MAX_MAPS, RetainedMap } from "./retained.ts";
@@ -36,12 +38,13 @@ export function retire(d: SegDisk, roots: ReadonlySet<string>): void {
 }
 
 /** A later generation may have written back the same bytes. Never replace a different block. */
-export async function sameContents(d: SegDisk, gen: number, key: string): Promise<boolean> {
+export async function sameContents(d: SegDisk, gen: number, key: string, layer?: LayerDisk): Promise<boolean> {
 	const k = d.keeper, saved = k.store.retained.get(gen);
 	if (!saved || key !== pointToken(d, gen) || d.failed) return false;
 	const live = d.seal();
 	k.holds++;
 	try {
+		if (layer) return await sameLayer(layer, saved) && d.point.gen === live.gen && !d.failed;
 		const { map } = k.store, refs = newRefs();
 		const a = new Uint8Array(CLUSTER), b = new Uint8Array(CLUSTER);
 		// Check changed locations first. Read each shared record once before accepting a match.

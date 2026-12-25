@@ -125,6 +125,11 @@ export class LayerDisk implements Source {
 		return this.#base;
 	}
 
+	/** A retained bitmap can use this base while its header names only this file. */
+	get recoveryBase(): Base | undefined {
+		return this.#head.next === null && !this.#saving ? this.#base : undefined;
+	}
+
 	async #setHead(change: Partial<Head>): Promise<void> {
 		const head = { ...this.#head, ...change, seq: this.#head.seq + 1 };
 		await this.top.write(FAR, [encodeHead(this.top, head)]);
@@ -188,7 +193,7 @@ export class LayerDisk implements Source {
 	}
 
 	/** The blocks of cluster c that only the base has. */
-	#old(c: number): number {
+	baseBlocks(c: number): number {
 		return this.#base.mask(c) & ~this.#cut.get(c);
 	}
 
@@ -203,7 +208,7 @@ export class LayerDisk implements Source {
 		this.#inside(off, sizeOf(views));
 		const end = off + sizeOf(views), first = Math.floor(off / BLOCK), last = Math.ceil(end / BLOCK), need: [number, number][] = [];
 		for (let c = this.#base.next(Math.floor(first / CLUSTER_BLOCKS)); c >= 0 && c * CLUSTER_BLOCKS < last; c = this.#base.next(c + 1)) {
-			const m = this.#old(c) & maskOf(c, first, last);
+			const m = this.baseBlocks(c) & maskOf(c, first, last);
 			if (m) need.push([c, m]);
 		}
 		const top = this.top.read(off, views), wait = need.length ? this.#over(off, end, views, need, top) : top;

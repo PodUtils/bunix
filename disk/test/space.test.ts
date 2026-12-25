@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CorruptDiskError } from "../src/backend.ts";
 import { SegDisk, type DiskOptions } from "../src/disk.ts";
 import { UNIT, UNIT_BITS } from "../src/format.ts";
 import type { DiskEvent } from "../src/keeper.ts";
@@ -320,4 +321,19 @@ test("a host that takes no new file: a disk without some of its empty files open
 		await again.read((64 + i * 16) * BLOCK, [data]);
 		assert.deepEqual(data, dataOf(2 + i, 64 + i * 16, 16), `write ${i}`);
 	}
+});
+
+test("idle collection goes on after it skips each damaged segment", async t => {
+	const { d } = await fresh();
+	t.after(() => d.close());
+	for (let b = 0; b < 512; b += 16) await d.write(b * BLOCK, [dataOf(dense(1), b, 16)]);
+	for (let b = 0; b < 512; b += 32) await d.write(b * BLOCK, [dataOf(dense(2), b, 16)]);
+	await d.flush();
+	const { collector, reader } = d.keeper, load = reader.load.bind(reader);
+	reader.load = (...args) => {
+		if (collector.bad.size < 3) throw new CorruptDiskError("damaged record");
+		return load(...args);
+	};
+	await settle(d);
+	assert.equal(collector.bad.size, 3);
 });

@@ -362,7 +362,7 @@ export class Keeper {
 		if (this.closed || this.#making) return false;
 		const s = this.store, seg = s.segBytes, dead = this.holds ? 0 : this.collector.dead().length;
 		// The rest of the reserve is enough to empty one segment, not some of them at the same time.
-		const full = this.space !== "ok";
+		const full = this.space !== "ok", skipped = this.collector.bad.size;
 		const limits: CollectLimits = full ? { ...ONE, segmentPart: idle ? ONE.segmentPart : 0.2 } : idle
 			? { garbageBytes: seg, garbagePart: 0.1, segmentPart: 0.2, victims: 8, ...this.#o.idle }
 			: { garbageBytes: 16 * seg, garbagePart: 0.5, segmentPart: 0.5, victims: 4, ...this.#o.busy };
@@ -379,6 +379,8 @@ export class Keeper {
 			if (isFull(e) || this.closed) return false;
 			if (errorName(e) !== "CorruptDiskError") throw e;
 			this.emit({ type: "error", error: e as Error });
+			// The next step can collect another segment after this one was set aside.
+			if (this.collector.bad.size > skipped) return true;
 			if (!idle || !retry) return false;
 			const seq = s.seq;
 			await (this.#o.delay ?? sleep)(300);

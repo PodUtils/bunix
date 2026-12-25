@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // Bundle this entry only for the diagnostic site. The release uses app/src/vm-worker.ts.
 import { CachedImage } from '../../mem/src/image.ts';
+import { observeDataDisk } from './firefox-data-io.mjs';
 import { Vm } from '../../mem/src/vm.ts';
 import '../../app/src/vm-worker.ts';
 
@@ -25,6 +26,22 @@ CachedImage.prototype.read = function (off, views) {
   });
 };
 
+const diskCounters = new WeakMap();
+const startVm = Vm.start;
+Vm.start = async function (cfg, port, log, output, hooks) {
+  if (!hooks?.openData) return startVm.call(this, cfg, port, log, output, hooks);
+  let sample;
+  const vm = await startVm.call(this, cfg, port, log, output, {...hooks,
+    async openData(...args) {
+      const disk = await hooks.openData(...args);
+      sample = observeDataDisk(disk);
+      return disk;
+    },
+  });
+  if (sample) diskCounters.set(vm, sample);
+  return vm;
+};
+
 const stats = Vm.prototype.stats;
 Vm.prototype.stats = function () {
   const base = stats.call(this);
@@ -38,6 +55,7 @@ Vm.prototype.stats = function () {
       diskBytes, netBytes, ramBytesRead: ramHits};
   });
   return {...base, firefoxImages, firefox: {
+    ...diskCounters.get(this)?.(),
     jitCompileMs: jit.compileMs, jitCompiled: jit.compiled, packInsns: packs.insns,
     packActive: packs.active, kernelIdleMs, imageReadPendingMs: waitedMs + (waiting ? performance.now() - since : 0),
   }};

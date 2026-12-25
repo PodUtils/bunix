@@ -42,13 +42,23 @@ def offset(sample, endpoint):
     return f"{sent - endpoint:+.1f} to {received - endpoint:+.1f}"
 
 
+def disk_change(first, last):
+    fields = ("dataReadBytes", "dataWriteBytes", "dataFlushes", "dataBusyMs")
+    if first is None or not any(k in first or k in last for k in fields):
+        return ["unmeasured"] * len(fields)
+    if any(k not in first or k not in last for k in fields):
+        raise ValueError("incomplete writable disk sample")
+    reads, writes, flushes, busy = (change(first, last, k) for k in fields)
+    return [str(reads), str(writes), str(flushes), f"{busy:.1f}"]
+
+
 def costs(row):
     click = number(row["clickAt"])
     for interval, start, end, first, last in intervals(row):
         label = [row["trial"], str(row["round"]), row["phase"], interval, str(end - start),
                  offset(first, click + start)]
         if last is None:
-            yield [*label, *["unmeasured"] * 7]
+            yield [*label, *["unmeasured"] * 11]
             continue
         if number(first["receivedAt"]) > number(last["askedAt"]):
             raise ValueError("worker samples are out of order")
@@ -67,7 +77,7 @@ def costs(row):
             idle = f'{change(a, b, "kernelIdleMs"):.1f}'
         yield [*label, offset(last, click + end),
                *counters, idle, str(change(first, last, "imageDiskBytes")),
-               str(change(first, last, "imageNetBytes"))]
+               str(change(first, last, "imageNetBytes")), *disk_change(a, b)]
 
 
 def main():
@@ -83,8 +93,8 @@ def main():
                     rows.extend(costs(sample))
     if not rows:
         parser.error("no completed launch in the log")
-    print("| Trial | Round | Launch | Interval | Elapsed ms | Start sample offset ms | End sample offset ms | JIT compile ms | JIT modules | Pending image reads ms | CPU 0 idle ms | Image disk bytes | Image fetch bytes |")
-    print("| --- | ---: | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    print("| Trial | Round | Launch | Interval | Elapsed ms | Start sample offset ms | End sample offset ms | JIT compile ms | JIT modules | Pending image reads ms | CPU 0 idle ms | Image disk bytes | Image fetch bytes | Data read bytes | Data write bytes | Data flushes | Data busy ms |")
+    print("| --- | ---: | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for row in rows:
         print("| " + " | ".join(row) + " |")
 

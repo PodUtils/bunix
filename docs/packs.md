@@ -309,8 +309,9 @@ The diagnostic worker also returns one row per mounted image under
 Subtract the samples to obtain read calls, bytes read from RAM and disk,
 bytes fetched, and time inside the synchronous part of the read call
 (`syncMs`). This time includes copying and cache work before the read
-returns. A pending read can overlap another read. Do not add these times
-to the pending-read interval or to JIT time to estimate total CPU time.
+returns. On the writable guest disk, `dataReadBytes`, `dataWriteBytes` and
+`dataFlushes` count requests in bytes or flush calls, including failed requests.
+`dataBusyMs` counts time with any such request open. These intervals can overlap image reads and JIT work.
 
 Use the raw log to make a table of the observed intervals.
 

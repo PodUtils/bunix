@@ -447,3 +447,28 @@ the cut. Repeat with published to interrupt after RAM publication.
 On reopening, the test reads that offset before Linux runs. It compares
 the live byte with both retained maps. Only the location and equality
 results leave the test worker.
+
+### First shell after a PC restart
+
+Use a persistent test directory and the same static site for both runs.
+Set OUT, NODE_PATH_DIR, CHROME and TEST_WORK as for the page tests. On
+Windows set CHROME to Edge. Start with a new TEST_WORK for each trial.
+
+    node mem/test/restart.ts prepare
+
+This saves a value in the interactive shell, closes the browser and
+records the OS boot time. After the next scheduled PC restart, run:
+
+    node mem/test/restart.ts measure
+
+The test uses the same profile, port and build. It checks the OS boot
+time before opening the profile. It requires a reply with the saved
+value from the resumed shell. It reports the elapsed time from page
+navigation to observation of the reply. Terminal polling adds up to
+one poll interval under normal scheduling. Browser launch has a separate
+time. A reply at or after five seconds fails the gate. The first attempt
+spends the trial. Specify a physical PC and record its configuration for
+a row 11 result. A virtual machine can also report a new OS boot time.
+
+For a same-boot control, run prepare and then replace measure with
+control. Use a separate TEST_WORK for the physical restart.

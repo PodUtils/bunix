@@ -121,7 +121,7 @@ export class SavePlan {
 			return "park";
 		}
 		// CPU bursts can restart the quiet interval before every page sample.
-		const periodic = now - Math.max(this.#firstAt, this.#savedAt) >= t.keepEvery && now - typedAt >= t.quietVisible;
+		const periodic = this.periodicDue(typedAt);
 		const due = () => (inputDue || periodic) && room && allows("keep") ? "keep" : null;
 		if (since === null) return due();
 		const quiet = now - Math.max(since, typedAt);
@@ -144,6 +144,12 @@ export class SavePlan {
 			return "renew";
 		}
 		return park ? "park" : keep;
+	}
+
+	/** The last timer sample reached the running checkpoint deadline. */
+	periodicDue(typedAt: number): boolean {
+		return this.#firstAt !== undefined && this.#at - Math.max(this.#firstAt, this.#savedAt) >= this.t.keepEvery &&
+			this.#at - typedAt >= this.t.quietVisible;
 	}
 
 	/** A save has written `bytes`. Null: it did not work, so wait before the next try. */

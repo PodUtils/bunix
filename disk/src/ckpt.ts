@@ -12,7 +12,7 @@
 // deadAt, state), then 12 bytes for each reference of the map (cluster,
 // location, size in units, mask).
 
-import { readFully, writeFully, type SyncFile } from "./backend.ts";
+import { CorruptDiskError, readFully, writeFully, type SyncFile } from "./backend.ts";
 import type { Codec } from "./codec.ts";
 import { CLUSTER, MAX_SLOTS, UNIT_BITS } from "./format.ts";
 import { IO_BUF, type Store } from "./log.ts";
@@ -116,8 +116,8 @@ function slotCount({ segs }: Store): number {
 	return slots;
 }
 
-/** Write checkpoint `id`, without a flush of its file. The log must be in its files and durable. The result is the size. */
-export function writeCkpt(s: Store, f: SyncFile, id: number): number {
+/** Write a checkpoint after the log is durable. A checked save verifies the body before publishing the header. */
+export function writeCkpt(s: Store, f: SyncFile, id: number, checked = false): number {
 	const { c, segs, map } = s, dv = c.dv, w = new Writer(s, f, id), refs = newRefs();
 	const slots = slotCount(s);
 	for (let i = 0; i < slots; i++) {
@@ -155,8 +155,21 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	];
 	words.forEach((v, i) => dv.setUint32(p + 4 * i, v, true));
 	dv.setUint32(p, c.hash(p + 4, HEAD - 4, s.seed), true);
-	writeFully(f, c.u8.subarray(p, p + HEAD), 0);
 	if (f.getSize() > w.at + 1048576) f.truncate(w.at);
+	const buf = c.u8.subarray(p, p + HEAD);
+	if (checked) {
+		const header = buf.slice();
+		f.flush();
+		s.stats.fileFlushes++;
+		const h = parseHead(c, p, s.seed, s.super.uid);
+		if (!h || !verifyCkpt(s, f, h, id)) throw new CorruptDiskError("cannot read the saved disk maps");
+		writeFully(f, header, 0);
+		f.flush();
+		s.stats.fileFlushes++;
+		if (readFully(f, buf, 0) !== HEAD || !header.every((byte, i) => byte === buf[i])) {
+			throw new CorruptDiskError("cannot read the saved disk map header");
+		}
+	} else writeFully(f, buf, 0);
 	s.stats.checkpoints++;
 	s.stats.ckptBytes += w.at;
 	s.stats.fileBytes += w.at;
@@ -165,8 +178,12 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 
 /** The header of a checkpoint file, or null if it is not correct. The caller must look at the version. The buffer at `io` is used. */
 export function readCkptHead(c: Codec, io: number, f: SyncFile, seed: number, uid: string): CkptHead | null {
-	const dv = c.dv, w = (i: number) => dv.getUint32(io + 4 * i, true);
 	if (readFully(f, c.u8.subarray(io, io + HEAD), 0) !== HEAD) return null;
+	return parseHead(c, io, seed, uid);
+}
+
+function parseHead(c: Codec, io: number, seed: number, uid: string): CkptHead | null {
+	const dv = c.dv, w = (i: number) => dv.getUint32(io + 4 * i, true);
 	if (w(1) !== MAGIC || w(6) !== parseInt(uid.slice(8, 16), 16)) return null;
 	if (w(0) !== c.hash(io + 4, HEAD - 4, seed)) return null;
 	if (w(3) & RETAINED_MAPS && w(21) > MAX_MAPS) return null;
@@ -223,9 +240,8 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 }
 
 /** Check a flushed checkpoint against the writer without building a second set of maps. */
-export function verifyCkpt(s: Store, f: SyncFile, id: number): boolean {
-	const h = readCkptHead(s.c, s.io, f, s.seed, s.super.uid);
-	if (!h || h.id !== id || h.version !== VERSION || !h.names || h.epoch !== s.epoch || h.seq !== s.seq ||
+export function verifyCkpt(s: Store, f: SyncFile, h: CkptHead, id: number): boolean {
+	if (h.id !== id || h.version !== VERSION || !h.names || h.epoch !== s.epoch || h.seq !== s.seq ||
 		h.headSeg !== s.log.seg || h.headAt !== s.log.pos || h.coldSeg !== s.cold.seg || h.coldAt !== s.cold.pos ||
 		h.line !== s.line || h.slots !== slotCount(s) || h.refs !== s.map.refs || h.retained.length !== s.retained.size ||
 		h.refuse !== (s.retained.size ? RETAINED_MAPS : 0)) return false;

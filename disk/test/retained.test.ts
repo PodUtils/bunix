@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { verifyCkpt } from "../src/ckpt.ts";
+import { readCkptHead, verifyCkpt } from "../src/ckpt.ts";
 import { SegDisk } from "../src/disk.ts";
 import { CLUSTER, segName } from "../src/format.ts";
 import { fix } from "../src/moment.ts";
@@ -120,10 +120,14 @@ test("readback checks the writer without changing its maps", async t => {
 	const { gen } = d.seal();
 	await retain(d);
 	const s = d.store;
-	d.keeper.checkpointNow((file, id) => {
-		const verify = () => verifyCkpt(s, file, id);
+	await d.keeper.urgent(() => {
+		const k = d.keeper;
+		k.checkpointNow(true);
+		const { id, slot } = k.ckpt, file = k.files.ckpts[slot]!;
+		const h = readCkptHead(s.c, s.io, file, s.seed, s.super.uid)!;
+		const verify = () => verifyCkpt(s, file, h, id);
 		assert.equal(verify(), true);
-		assert.equal(verifyCkpt(s, file, id + 1), false);
+		assert.equal(verifyCkpt(s, file, h, id + 1), false);
 		for (const a of [s.segs.used, s.retained.get(gen)!.words]) {
 			const before = a[0]!;
 			a[0] = before ^ 1;
@@ -142,4 +146,37 @@ test("readback checks the writer without changing its maps", async t => {
 		s.map.lookup = lookup;
 		assert.equal(verify(), true);
 	});
+});
+
+for (const cut of ["kill", "power"]) test(cut + " ignores a rejected map even when its checksums are correct", async t => {
+	const dir = new ModelDir();
+	const d = await SegDisk.open(dir.mount(), { ...opts, create: true });
+	t.after(() => d.close());
+	await d.format({ size: 32 * BLOCK });
+	await d.write(0, [dataOf(1, 0, 1)]);
+	const first = d.seal();
+	await retain(d);
+	const old = d.store.retained.get(first.gen)!.parts().next().value!.parts[0]!;
+	await d.write(0, [dataOf(2, 0, 1)]);
+	await d.flush();
+	d.seal();
+	await retain(d);
+	const { map } = d.store, lookup = map.lookup.bind(map);
+	// Write a real older record to the new map. Restore the lookup before readback.
+	map.lookup = (c, out) => {
+		const n = lookup(c, out);
+		Object.assign(out[0]!, old);
+		map.lookup = lookup;
+		return n;
+	};
+	await assert.rejects(retain(d), /saved disk maps/);
+	if (cut === "kill") dir.kill();
+	else dir.powerCut(random(613));
+	d.close();
+	const next = await SegDisk.open(dir.mount(), opts);
+	t.after(() => next.close());
+	const buf = new Uint8Array(BLOCK);
+	await next.read(0, [buf]);
+	const expected = dataOf(2, 0, 1);
+	assert.ok(buf.every((v, i) => v === expected[i]), "restart opened the rejected map");
 });

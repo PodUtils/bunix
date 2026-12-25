@@ -240,8 +240,10 @@ follow the live map in the checked stream. Four RAM slots can keep four
 maps. One more can be in preparation. A failed scan keeps all maps.
 If no slot remains, the save fails before it writes RAM.
 
-The disk flushes and reads the checkpoint back before it changes the
-fallback slot. A restart loads the maps before collection. The collector
+The disk writes the segment table and maps to the alternate checkpoint.
+It flushes them and compares each entry with the writer. Only then does
+it write the new header. It flushes the header and reads it back before
+it returns a point. A restart selects the newest valid header. A restart loads the maps before collection. The collector
 skips all their segments. Once no RAM slot names a map, the next scan
 can drop it. The usual two checkpoints must retire a dead segment before
 the disk can reuse it. Exports read the live map only.

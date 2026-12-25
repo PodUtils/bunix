@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // The guest stands still while the machine saves or compares its disk points.
-import { CorruptDiskError, type SyncFile } from "./backend.ts";
-import { verifyCkpt } from "./ckpt.ts";
+import { CorruptDiskError } from "./backend.ts";
 import type { SegDisk } from "./disk.ts";
 import { BLOCK, CLUSTER, popcount } from "./format.ts";
 import { newRefs } from "./map.ts";
@@ -9,10 +8,6 @@ import { gather } from "./moment.ts";
 import { MAX_MAPS, RetainedMap } from "./retained.ts";
 
 export const pointToken = (d: SegDisk, gen: number) => `seglog/1/${d.super.id}/${gen}`;
-
-function check(d: SegDisk, file: SyncFile, id: number): void {
-	if (!verifyCkpt(d.store, file, id)) throw new CorruptDiskError("cannot read the saved disk maps");
-}
 
 /** The RAM head may refer to this map only after its checkpoint is durable. */
 export async function retain(d: SegDisk): Promise<string> {
@@ -25,7 +20,7 @@ export async function retain(d: SegDisk): Promise<string> {
 		if (added && retained.size >= MAX_MAPS) throw new Error("no free disk point for the save");
 		if (added) retained.set(gen, RetainedMap.copy(map));
 		try {
-			k.checkpointNow((file, id) => check(d, file, id));
+			k.checkpointNow(true);
 		} catch (error) {
 			if (added) retained.delete(gen);
 			throw error;

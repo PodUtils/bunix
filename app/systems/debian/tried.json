@@ -5,109 +5,109 @@
 			"of": "db66a65f39702182239810cd08ed31c6f67eaca608679296459c9c3e98124eeb",
 			"bytes": 3817000,
 			"space": 16100000,
-			"seconds": 11
+			"seconds": 13
 		},
 		"python": {
 			"of": "0c8cb38e00b3fa2100f78b28200441f950a58f39c7c5fc820736301d724ea2c2",
 			"bytes": 4317000,
 			"space": 13700000,
-			"seconds": 28
+			"seconds": 36
 		},
 		"node": {
 			"of": "bb639beafc69746e301c1d8acbac400e6e3952a89903914a61cbc53c3d13f560",
 			"bytes": 38100000,
 			"space": 217000000,
-			"seconds": 80
+			"seconds": 88
 		},
 		"code": {
 			"of": "7adeb4dc0c5701d3b42e386f8f93df7ab12dd802a5c9e3633cbdaf162c802a22",
 			"bytes": 75500000,
 			"space": 528000000,
-			"seconds": 67
+			"seconds": 84
 		},
 		"containers": {
 			"of": "799da96e8044b0c5b90e6c7d1570bfe5cdd224ef5150e472a3416e03fa6cebab",
 			"bytes": 29302000,
 			"space": 218000000,
-			"seconds": 54
+			"seconds": 72
 		},
 		"zip": {
 			"of": "644f024e536eb295f109f6a9eb3a3fd95cc2197909b2118d6cd7f7291543f1cc",
 			"bytes": 227000,
 			"space": 822000,
-			"seconds": 7
+			"seconds": 10
 		},
 		"go": {
 			"of": "96c949249c71edaa5c8ae9c0bfb05312b3dca6106edec3962486a90a280d7b91",
 			"bytes": 47700000,
 			"space": 263000000,
-			"seconds": 32
+			"seconds": 41
 		},
 		"rust": {
 			"of": "214261c2ab5e22157e05ba18f5a9c8d103e5f0ad7cc87a39d50e20ec6f71c8f3",
-			"bytes": 147000000,
-			"space": 642000000,
-			"seconds": 76
+			"bytes": 159600000,
+			"space": 1284000000,
+			"seconds": 125
 		},
 		"php": {
 			"of": "6d64fcbf7bc4040e269950717aa62e85e94474d85527557a7cac156369fca5c1",
 			"bytes": 6757000,
 			"space": 43700000,
-			"seconds": 49
+			"seconds": 70
 		},
 		"ruby": {
 			"of": "18ad72d66e7eb55dfb0cb921176e7ab468d2d2bff0565a5d0a5614cc0ad2b119",
 			"bytes": 6090000,
 			"space": 37200000,
-			"seconds": 15
+			"seconds": 16
 		},
 		"sqlite": {
 			"of": "c973d77757591b5c594dafa76a685097bfd911d13446898511b21bce25f84823",
 			"bytes": 373000,
 			"space": 654000,
-			"seconds": 7
+			"seconds": 10
 		},
 		"vim": {
 			"of": "1b0ca85b31254a71ae207cfc4e500a1eca93a120e7d932409fdb671acc6f765a",
 			"bytes": 9213000,
 			"space": 45800000,
-			"seconds": 14
+			"seconds": 18
 		},
 		"tmux": {
 			"of": "623f079a3783b0d83c36994feb36e49c44e2bcc15907230d2a9a89156d5602b5",
 			"bytes": 798000,
 			"space": 2272000,
-			"seconds": 9
+			"seconds": 12
 		},
 		"ripgrep": {
 			"of": "177f7f5523baf7a9fe0d4c6c185345e73f3af2aad2d8648cbb3bc547defce2e4",
 			"bytes": 1247000,
 			"space": 4925000,
-			"seconds": 8
+			"seconds": 11
 		},
 		"jq": {
 			"of": "e6daefc6895d7d09794ded616855dbb353fe3d6d3f89839ce971b4cd73560f70",
 			"bytes": 411000,
 			"space": 1299000,
-			"seconds": 8
+			"seconds": 11
 		},
 		"rsync": {
 			"of": "9db114d986075f47502f1dd4b9b21c5ad495afab9b76055ea66e3009b5106fcb",
 			"bytes": 523000,
 			"space": 1306000,
-			"seconds": 11
+			"seconds": 15
 		},
 		"zsh": {
 			"of": "4e700d6134cf49d3313b146e99d3dc27528002883a1947ab3e4fd133357dd423",
 			"bytes": 4990000,
 			"space": 21000000,
-			"seconds": 11
+			"seconds": 13
 		},
 		"fish": {
 			"of": "217f4069191b2b9be05841c30591a24574c9f0c9865c99f7409b801c1f0b78c0",
 			"bytes": 6710000,
 			"space": 32500000,
-			"seconds": 24
+			"seconds": 28
 		},
 		"shell-zsh": {
 			"of": "0469744b0f256cbb5db9decfbed52ab895f156a85f59d365410b787410883746",
@@ -127,48 +127,54 @@
 			"space": 0,
 			"seconds": 1
 		},
+		"screen-reader": {
+			"of": "437e2a9ea8d611d9c706226f861413d2042b37b4eca7c5caae93403f2fa66711",
+			"bytes": 36800000,
+			"space": 183000000,
+			"seconds": 88
+		},
 		"writer": {
 			"of": "a674ae0e2495a73e16618d74d5bc67253a30f107eb110940592b9eb0cf7f9e59",
 			"bytes": 94800000,
 			"space": 358000000,
-			"seconds": 65
+			"seconds": 76
 		},
 		"calc": {
 			"of": "ccad877f39b705c26e85c69edb7ba625593bdc52b7798783c846cc33844de333",
 			"bytes": 97400000,
 			"space": 365000000,
-			"seconds": 71
+			"seconds": 80
 		},
 		"pictures": {
 			"of": "b518abe08eee6213f9caa27c713156b3eb1a0b81ac5514419e3ed3f897ec5d4c",
 			"bytes": 2740000,
 			"space": 17000000,
-			"seconds": 13
+			"seconds": 15
 		},
 		"paint": {
 			"of": "add45a055dde7ddab307a7e9340df9915e8b6cc24d7721e7720b3460e1010dad",
 			"bytes": 5069000,
 			"space": 30500000,
-			"seconds": 14
+			"seconds": 15
 		},
 		"player": {
 			"of": "9c715fb5d4a851795222a823c71585603518e5bd21472ed14fc7e5dfe6c5e716",
 			"bytes": 57500000,
 			"space": 170000000,
-			"seconds": 44
+			"seconds": 49
 		}
 	},
 	"selections": {
 		"code": "71797f76b9164058e8e507d41ff677265603eb8276e9865a77580dfd0ae0ff9a",
-		"code+desktop": "2ef5a7131c04d902bc76416af72517b393db928dd7f6195a86c902fa315a3669",
-		"browser+code+desktop": "056a637a3b7600ac95756a87d5a42c53bcb37898dae991667c16eee00106192d",
-		"browser+desktop+media": "61a424d88c734dd1867e5da055f731f62227d56bfc027e76b2129f0e84ee17df",
-		"browser+desktop+media+office": "0cebcec5d3c2675d174e36322678348a7a27cac828f8b8cce35006bf0699df09",
-		"browser+desktop+office": "abaf2d4d3a9c4e24c4e5e014379f49d5699502135c69044844556b345c60a650",
-		"browser+desktop": "bdcaa81a436a74b9aa247260bc94fd23f80bebe2aba86e935058c61da3ea7da7",
-		"desktop+media": "4eaf19342def5135794b5291f65fbc890087d6a097e87c7543e424546405fb7b",
-		"desktop+media+office": "46cf01a411f06f25babbfb62f2840d329105547c5627182e386ef473ba2f7e5d",
-		"desktop+office": "3787dc2edd2a0843696da320ad993b620d3351b7d35af050eda8bebb2446074a",
-		"desktop": "38bd6b2ee97ba1be7c058e363cadd48e4852a526238d8f0455099af851dcaa33"
+		"code+desktop": "ab06e07fa52ac19a48d51f655aa7a4aa0d17d97bd9697e0cee5f776e124f539c",
+		"browser+code+desktop": "d77ec4becb36179790b93ac6987d6433641b9851225e6682abcbedcc9b9f6220",
+		"browser+desktop+media": "8feae1b1a777aaec170dc8b2cfe505c31472225eaf77324262045ed9fb08ad83",
+		"browser+desktop+media+office": "b699492861d78ed3d61bacc1b9dc97e35b139676a518e7e2a1ccbf4715154125",
+		"browser+desktop+office": "0ed3ef9ea682d62a5d4ce4724c53ada432664283f53018a4eace76caf6202ab8",
+		"browser+desktop": "bc52458ab358dcb8ecabaf40da8c70a33748485d1c146fa2ccd8b82ea745ddc5",
+		"desktop+media": "c47904c63739f17d0c53645e6d834fc90f12e59ea2b042e01f23e0b2bc29406c",
+		"desktop+media+office": "a7ddeb8708d3236928d417c0f3564dd6902fcb6523ed14a7aa0d7ff92427fbb6",
+		"desktop+office": "b078bb6ef93029ba3bbd809ca6ab1164679a7a21d2d39764bcea06bc81feea66",
+		"desktop": "593308c89f62fc59ee961bc0903f33b0c6e089638a37822fcd7b19cae125efe2"
 	}
 }

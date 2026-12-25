@@ -24,6 +24,8 @@ await main(async () => {
 			// The title bar over the window has another height in each look.
 			await d.page.mouse.click(300, 200);
 			const top = 200 - await d.until("the first click", async () => Number(/^\d+ button 1 at \d+ (\d+)/m.exec((await d.sh("cat /tmp/events")).replaceAll("\0", ""))?.[1] ?? 0), 10_000);
+			// Its end too, or that comes into the empty list.
+			await d.until("the end of the first click", async () => /^\d+ button up 1 at /m.test((await d.sh("cat /tmp/events")).replaceAll("\0", "")), 10_000);
 			await d.sh("chmod 666 /tmp/events; : >/tmp/events; systemd-run --quiet --unit=hog sh -c 'while :; do :; done'");
 			for (let i = 0; i < 40; i++) {
 				const y = 34 + ((i * 5) % 14) * 19, [name, code] = Object.entries(keys)[i % 4]!;
@@ -335,19 +337,29 @@ print([(v.get_depth(), v.get_red_pixel_details()[0], v.get_visual_type().value_n
 			await d.until("the agent", () => d.eval("lab.view.agent.up"), 30_000);
 			await line();
 			await sees(3);
-			await d.until("a pen again", async () => (await pen("mouseMoved", 320 + Math.random() * 50, 0), await user("xinput list --name-only")).includes("web pen Pen"), 20_000, 300);
-			await sleep(500);
+			// X opens a new device twice before it reads it. The first line at the moment when the page has a pen again must come too.
+			await d.sh("pkill -x web-desktop-age");
+			await d.until("the page knows again", () => d.eval("!lab.view.agent.up"), 10_000, 20);
+			await d.until("a pen again", () => d.eval("lab.view.agent.takes('pen')"), 30_000, 5);
 			await line();
 			await sees(4);
+			assert.equal((await presses()).at(-1), "pen");
+			// A pen that never hovers: X makes its device only when it comes near, which is the moment of the press.
+			await d.sh("pkill -x web-desktop-age");
+			await d.until("the page knows once more", () => d.eval("!lab.view.agent.up"), 10_000, 20);
+			await d.until("a pen that comes down at once", () => d.eval("lab.view.agent.takes('pen')"), 30_000, 5);
+			await sleep(500);
+			for (const [type, x, force] of [["mousePressed", 300, 0.5], ["mouseMoved", 340, 0.5], ["mouseReleased", 340, 0]] as const) await pen(type, x, force);
+			await sees(5);
 			assert.equal((await presses()).at(-1), "pen");
 			// Only the service with the devices ends, while the pen is over the screen.
 			await pen("mouseMoved", 300, 0);
 			await d.sh("systemctl kill -s KILL web-desktop-hid.service");
 			await d.until("the page knows of the service", () => d.eval("!lab.view.agent.takes('pen')"), 10_000, 20);
 			await line();
-			await sees(5);
+			await sees(6);
 			assert.equal((await presses()).at(-1), "mouse");
-			return `five lines: ${(await presses()).join(", ")}`;
+			return `six lines: ${(await presses()).join(", ")}`;
 		} finally {
 			await d.sh("pkill -f /tmp/in.py; true");
 		}

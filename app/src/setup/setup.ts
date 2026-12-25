@@ -14,6 +14,7 @@ import type { App } from "../main.ts";
 import { lockName, type MachineRecord } from "../machines.ts";
 import { part, type Digest, type Named, type Release } from "../release.ts";
 import { scene } from "../scene.ts";
+import { hasPickers } from "../storage.ts";
 import { getNote, setNote } from "../store.ts";
 import { ask, el, show } from "../ui.ts";
 import { noRelayText, say, size } from "../words.ts";
@@ -79,6 +80,8 @@ export class Setup {
 	/** The end of the present run, also of one that was stopped. */
 	#ended: Promise<void> = Promise.resolve();
 	#rate: number | null = null;
+	/** An open wizard uses the parts of its release, and no machine names them yet. The clean-up of another tab, perhaps of a newer build, leaves them. */
+	#held: Promise<() => void> | null = null;
 	readonly #loader = () => new Worker(new URL("load-worker.js", this.app.base), { type: "module", name: "load" });
 
 	constructor(app: App) {
@@ -96,6 +99,7 @@ export class Setup {
 
 	/** Show the wizard. */
 	async open(release: Release, warnings: Problem[], free: number | null, another = false): Promise<void> {
+		await (this.#held ??= this.app.content.holdOpen()).catch(() => (this.#held = null));
 		const pc = await this.#pc(warnings, free), draft = parseRecipe(getNote("setup"), pc.settings), { content } = this.app;
 		pc.here = await partsHere(release, content, this.#loader);
 		pc.another = another;
@@ -106,6 +110,7 @@ export class Setup {
 				if (no) w.refuse(no);
 			},
 			openSaved: () => void this.app.menu.do("open"),
+			openFolder: this.app.offered.copy && hasPickers() ? () => void this.app.menu.do("copy") : undefined,
 			// The helper gets its tools and the images over the line.
 			own: this.ways["own-linux"] && helperOf(release) && (this.app.hasRelay || this.app.hasMirror) ? () => {
 				w.close();
@@ -184,7 +189,11 @@ export class Setup {
 				});
 			});
 			app.busy = writing;
-			return await writing;
+			const made = await writing;
+			// The machine names them now.
+			void this.#held?.then((end) => end());
+			this.#held = null;
+			return made;
 		} catch (e) {
 			if (claim.held) claim.release();
 			if (app.claim === claim) app.claim = null;

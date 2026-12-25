@@ -62,7 +62,7 @@ export class Programs {
 		const { change, features = [] } = session.record, { features: all = {}, layered = [] } = session.system;
 		// Linux is in order again before the user does anything, also when they never go on with the change.
 		if (change && session.machine) await heal(session.machine).catch((e: Error) => this.app.note(`programs: ${e.message}`));
-		if (change) return notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
+		if (change) return notice("programs", change.moved ? text.programs.moved : text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
 		if (!this.can) return;
 		const desktop = features.includes("desktop") || layered.includes("desktop");
 		if (!desktop && !features.some((id) => all[id] && !changes(all[id]) && !all[id].onBase && !layered.includes(id))) return;
@@ -225,8 +225,11 @@ export class Programs {
 		this.app.screen?.focus();
 	}
 
-	end(): void {
+	/** `moving`: this Linux goes to another tab, which tells why a change is not finished. */
+	async end(moving = false): Promise<void> {
+		const session = this.app.session, change = this.#stop && moving ? session?.record.change : undefined;
 		this.#stop?.abort(new Error("the machine is not in this tab any more"));
+		if (change) await session!.set({ change: { ...change, moved: true } }).catch((e: Error) => this.app.note(`programs: ${e.message}`));
 		dropNotice("programs-wait");
 	}
 }

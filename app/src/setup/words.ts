@@ -266,6 +266,9 @@ const EN = {
 		notUpdated: "The desktop isn't updated yet. You can try again in \"Add or remove programs\".",
 		later: "Later",
 		cut: "Setup was still changing your programs when this page closed.",
+		moved: "Setup was still changing your programs when your Linux moved to another tab.",
+		stayed: (what: string) => `Still in Linux, because you installed them yourself: ${what}.`,
+		noRecord: "The programs that came with the desktop are still in Linux, because it has no record of which ones they were.",
 		goOn: "Continue",
 	},
 

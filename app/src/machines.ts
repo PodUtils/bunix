@@ -59,7 +59,7 @@ export interface MachineRecord {
 	/** The programs that setup put in, by their ids in the release. The look of the page uses them. */
 	features?: string[];
 	/** A change of its programs that has begun and not ended (setup/change.ts). */
-	change?: { add: string[]; remove: string[]; update?: boolean };
+	change?: { add: string[]; remove: string[]; update?: boolean; moved?: boolean };
 	/** The newer desktop that the page has offered in a notice, once. */
 	desktopAsked?: string;
 	/** What the user chose in setup: the same machine can be made again from it. */

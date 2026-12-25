@@ -19,6 +19,10 @@ export interface Change {
 	left?: string[];
 	failed?: string[];
 	kept?: string[];
+	/** What came with a removed desktop and stays in Linux (SetupAnswer). */
+	stayed?: string[];
+	/** The work was cut because this Linux moved to another tab. */
+	moved?: boolean;
 }
 
 export function planChange(all: Record<string, Feature>, has: string[], wants: string[]): Change {
@@ -66,10 +70,11 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const agent = new SetupOps(system.agent, machine);
 	agent.onLine = view.line;
 	const ops = o.ops ?? agent, has = () => o.record().features ?? [];
-	const left = [...change.left ?? []], failed = [...change.failed ?? []], kept = [...change.kept ?? []];
+	const left = [...change.left ?? []], failed = [...change.failed ?? []], kept = [...change.kept ?? []], stayed = [...change.stayed ?? []];
 	const patient = <T>(what: string, fn: () => Promise<T>, id: string | null, tested = false) => patiently({ view, stop, pause, what, tested }, fn, id);
 	const keep = (x: Partial<MachineRecord>) => patient("save program choices", () => o.set(x), null);
-	let pending = { ...change };
+	const { moved: _, ...plan } = change;
+	let pending: Change = plan;
 	await keep({ change: pending });
 	const of = change.add.length + change.remove.length + (change.update ? 1 : 0);
 	let n = 0;

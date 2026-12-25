@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 from statistics import median
 
+from firefox_cpu import cpu_percent
+
 PHASES = ("first", "second", "return")
 
 
@@ -127,6 +129,27 @@ def baseline(log, build, release, packs, host, guest_mib):
     return browser, times
 
 
+def check_cpu(log, expected):
+    lines = log.splitlines()
+    entries = [(i, json.loads(line.removeprefix("Firefox CPU "))) for i, line in enumerate(lines)
+               if line.startswith("Firefox CPU ")]
+    if not entries and expected is None:
+        return
+    if [sample["when"] for _, sample in entries] != ["before", "after"]:
+        raise ValueError("missing CPU allocation before or after the run")
+    raw = [i for i, line in enumerate(lines) if line.startswith('{"trial":')]
+    if not raw or not entries[0][0] < raw[0] <= raw[-1] < entries[1][0]:
+        raise ValueError("CPU samples must bracket the visits")
+    before, after = (sample for _, sample in entries)
+    for key in ("affinity", "quotas", "percent"):
+        if before[key] != after[key]:
+            raise ValueError("CPU allocation changed during the series")
+    if before["percent"] != cpu_percent(before["affinity"], before["quotas"]):
+        raise ValueError("reported CPU allocation differs from the affinity and quotas")
+    if expected and (before["affinity"] != 1 or before["percent"] != expected):
+        raise ValueError(f"the series needs one allowed CPU at {expected}%")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("log", type=Path)
@@ -135,15 +158,20 @@ def main():
     p.add_argument("--pack", action="append", required=True)
     p.add_argument("--host", choices=("linux", "win32"), required=True)
     p.add_argument("--guest-mib", type=int, default=1024)
+    p.add_argument("--cpu-percent", choices=("50", "100"), help="require the recorded Linux allocation")
     args = p.parse_args()
+    if args.cpu_percent and args.host != "linux":
+        p.error("--cpu-percent applies to Linux")
     log = args.log.read_text().strip()
     try:
         browser, times = baseline(log, args.build, args.release, args.pack, args.host, args.guest_mib)
+        if args.host == "linux":
+            check_cpu(log, args.cpu_percent)
     except (ValueError, TypeError, KeyError) as error:
         p.exit(1, f"Incomplete Firefox baseline. {error}\n")
     print(f"{args.host}, browser {browser}, build {args.build}, {args.guest_mib} MiB.")
     for line in log.splitlines():
-        if line.startswith(("Affinity CPU count ", "/sys/fs/cgroup/cpu", "edge-job: ")):
+        if line.startswith(("Affinity CPU count ", "/sys/fs/cgroup/cpu", "Firefox CPU ", "edge-job: ")):
             print(line)
     print("| Launch | Visits | Median to toolbar (s) | Median to page (s) |")
     print("| --- | ---: | ---: | ---: |")

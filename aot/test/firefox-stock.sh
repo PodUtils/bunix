@@ -6,10 +6,6 @@ case "${1-}" in
     linux)
         test "$(uname -s)" = Linux || { echo "This run needs Linux." >&2; exit 1; }
         uname -v
-        python3 -c 'import os; print("Affinity CPU count", len(os.sched_getaffinity(0)))'
-        for cpu in /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu/cpu.cfs_quota_us /sys/fs/cgroup/cpu/cpu.cfs_period_us; do
-            if test -r "$cpu"; then printf '%s %s\n' "$cpu" "$(cat "$cpu")"; fi
-        done
         ;;
     edge) export FIREFOX_REQUIRE_EDGE=1 ;;
     *) echo "Usage: sh aot/test/firefox-stock.sh linux|edge nine|1|4|7" >&2; exit 64 ;;
@@ -22,10 +18,19 @@ case "$2" in
 esac
 export FIREFOX_FIRST_ROUND
 unset FIREFOX_SAMPLES FIREFOX_SAMPLE_UNTIL FIREFOX_DIAG FIREFOX_COMPARE_PACK
+cpu_sample() {
+    if test -n "${FIREFOX_CPU_PERCENT:-}"; then
+        python3 aot/test/firefox_cpu.py "$1" --expect "$FIREFOX_CPU_PERCENT"
+    else
+        python3 aot/test/firefox_cpu.py "$1"
+    fi
+}
+if test "$1" = linux; then cpu_sample before; fi
 site=$(node tools/site-hash.mjs "${OUT:?set OUT to the public release directory}")
 echo "Static site SHA-256 $site"
 test "$site" = 43a782fb154e17e170907d66ca7f3380fb0627295a32fd2e187a945b1b19f3d7 || {
     echo "The static files differ from release three." >&2
     exit 1
 }
-exec node aot/test/firefox-start.mjs "$count" stock
+node aot/test/firefox-start.mjs "$count" stock
+if test "$1" = linux; then cpu_sample after; fi

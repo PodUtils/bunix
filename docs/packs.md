@@ -538,7 +538,13 @@ Each command checks the hash of the static site before opening the browser.
 This reads site files into the host file cache. Each visit starts with a new
 browser profile and a new guest installation. On Linux, use
 `sh aot/test/firefox-stock.sh linux nine` on the allocated machine.
-Record the effective CPU quota, including any limit on a parent group.
+For the one-CPU and half-CPU series, set `FIREFOX_CPU_PERCENT=100` and
+`FIREFOX_CPU_PERCENT=50`, respectively. These runs need one allowed
+logical CPU. The launcher reads the benchmark process's affinity and
+the quotas of its visible cgroup and parents before and after the visits.
+It does not change the allocation. The host owner must confirm any
+limits outside the box. Pass the same value to the baseline reader with
+`--cpu-percent` to check both samples against the requested allocation.
 
 Pass the complete Windows artifact `log.txt` to the baseline reader with
 `--host win32`. It checks each step exit, the visit numbers from 1 to 9,

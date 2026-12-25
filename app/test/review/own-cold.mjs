@@ -193,7 +193,63 @@ async function cold(x, mode, choose = false) {
 	if (offered) x.ok(readHome, "the offered fallback opens the ordinary user's saved home");
 }
 
+/** Repair the private layer from a backup that predates the user's file. */
+async function repairFromBackup(x) {
+	const tab = await x.tab("delete globalThis.showDirectoryPicker");
+	await tab.waitView("setup");
+	const { id, volumes } = await imported(x, tab);
+	await tab.waitFor("bunix.session.machine.stats?.offline");
+	await tab.p.click("#m-save");
+	await tab.p.click("#save-whole");
+	const download = tab.p.waitForEvent("download", { timeout: 120_000 });
+	await tab.p.click("#save-ok");
+	const backup = join(x.dir, "before.bunix");
+	await (await download).saveAs(backup);
+	const sum = await tab.must("head -c 8192 /dev/urandom > ~/after-backup && sync && sha256sum ~/after-backup", "user");
+	const parts = await tab.p.evaluate(async () => {
+		const { release, system } = bunix.session;
+		const named = d => ({ ...release.parts[d], digest: d });
+		const codec = await bunix.content.bytes(named(system.runtime), "codec.wasm");
+		return { worker: new URL("files-worker.js", bunix.base).href, base: [system.image, ...system.layers].map(named), codec: Array.from(new Uint8Array(codec)) };
+	});
+	await tab.p.evaluate("bunix.session.powerOff()");
+	await tab.waitFor("['off', 'gone'].includes(bunix.session?.state)");
+	await tab.p.close();
+	const raw = await x.b.ctx.newPage();
+	await raw.goto(new URL("config.json", x.s.url).href);
+	await change(raw, volumes[1].tree, "damaged");
+	await raw.evaluate(() => {
+		const input = document.createElement("input");
+		input.type = "file";
+		document.body.append(input);
+	});
+	await raw.setInputFiles("input[type=file]", backup);
+	const result = await raw.evaluate(async ({ worker, base, codec }) => {
+		const file = document.querySelector("input[type=file]").files[0];
+		const issue = t => new Promise((resolve, reject) => {
+			const w = new Worker(worker, { type: "module" });
+			w.onerror = e => { w.terminate(); reject(new Error(e.message)); };
+			w.onmessage = ({ data }) => {
+				if (data.t === "progress") return;
+				w.terminate();
+				if (data.t === "error") reject(new Error(data.error.detail));
+				else resolve(data.answer);
+			};
+			w.postMessage({ t, base, codec: Uint8Array.from(codec).buffer, file });
+		});
+		return [await issue("check-own"), await issue("repair-own"), await issue("check-own")];
+	}, parts);
+	x.eq(result, [{ index: 1, digest: volumes[1].digest, reason: "damaged" }, true, null], "repaired the named volume");
+	await raw.close();
+	const back = await Tab.open(x.b, { url: `${x.s.url}?m=${id}` });
+	await back.waitRunning();
+	x.eq(await back.p.evaluate("bunix.record.id"), id, "original machine");
+	x.eq(await back.must("sha256sum ~/after-backup", "user"), sum, "the user file made after the backup survived");
+	x.note("The original guest read all 8192 bytes that were written after the whole backup.");
+}
+
 await main({
+	repair: { run: repairFromBackup },
 	missing: { run: x => cold(x, "missing") },
 	damaged: { run: x => cold(x, "damaged") },
 	fallback: { run: x => cold(x, "missing", true) },

@@ -130,7 +130,7 @@ async function noDesktop(x: Bench, t: Tab, name: string): Promise<void> {
 
 async function textOnly(x: Bench): Promise<void> {
 	const t = await open(x);
-	x.match(await text(t), /Text only has no desktop, and you can't add one later yet\./, "the first page says it before the click");
+	x.match(await text(t), /Install text only: \d+ MB[^]*It has no desktop, and you can't add one later yet\./, "the first page says it before the click");
 	await picture(t, "first-page");
 	await t.p.click("#setup-text");
 	await ready(x, t);
@@ -139,7 +139,7 @@ async function textOnly(x: Bench): Promise<void> {
 	await t.must("echo mine >/home/user/file; sync");
 	await noDesktop(x, t, "text-only");
 	await t.p.click("#programs-new");
-	await until(t, "the first page of setup", "document.getElementById('setup').dataset.page === 'welcome'", 60_000);
+	await t.waitFor("document.getElementById('setup')?.dataset.page === 'welcome'");
 	x.match(await text(t), /Set up another Linux/);
 	await t.p.goto(x.s.url);
 	await t.waitRunning();

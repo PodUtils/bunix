@@ -29,7 +29,7 @@ const EN = {
 		lead: (os: string) => `${os || "Your operating system"} stays as it is. Linux runs in this browser. Your Linux files stay here when you close the tab. You can delete your Linux and its files at any time. You don't need an account.`,
 		main: "Install the recommended Linux",
 		text: (bytes: string, time: string | null) => `Install text only: ${bytes}${time ? `, ${time}` : ""}`,
-		textNote: "Text only has no desktop, and you can't add one later yet.",
+		textNote: "It has no desktop, and you can't add one later yet.",
 		noDesktop: "This one is text only, without a desktop, and you can't add one later yet. If you want a desktop, choose \"Choose my own setup\".",
 		own: "Choose my own setup",
 		open: "Open a saved copy (.bunix file)",

@@ -104,8 +104,8 @@ export class Programs {
 	#never(session: Session, { never }: Here): Node[] {
 		const { app } = this, t = text.programs, r = app.newest, system = r?.systems[session.record.system];
 		const cost = r && system && costOf(r, { system: session.record.system, features: Object.keys(system.features ?? {}).filter((id) => system.features![id]!.recommended) });
-		// Single programs stand in their bundles, and nobody needs the names of all.
-		const names = list(never.filter((id) => id !== "desktop" && !entry(id)?.more).slice(0, 3).map((id) => featureWords(id).title));
+		// Two names say enough. Single programs stand in their bundles.
+		const names = list(never.filter((id) => id !== "desktop" && !entry(id)?.more && !never.some((b) => entry(b)?.of?.includes(id))).slice(0, 2).map((id) => featureWords(id).title));
 		return [
 			h("p", { className: "test", id: "programs-never" }, never.includes("desktop") ? t.noDesktop(names) : t.never(names), " ", t.another(cost ? size(cost.parts + cost.packages) : null)),
 			h("p", {}, plain(text.home.add, () => void session.sleep().then(() => location.assign("?new")), "programs-new")),

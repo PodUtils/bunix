@@ -350,9 +350,10 @@ memory before the click. Preparation includes the save and the identity
 checks. The saved-desktop control saves the same fresh desktop with no
 Firefox process. Compare its snapshot size with the saved-window size.
 For both trials, `resumeMs` starts when the open host browser opens the
-tab. It ends when Linux reports a resume. `tabToDesktopMs` includes the
-next desktop click and the wait for the taskbar. Compare these times and
-the renderer memory at that point across the two settings. Keep the
+tab. It ends when Linux reports a resume. `tabToDesktopMs` ends when the
+desktop and its taskbar are ready. The test clicks the desktop button only
+if the terminal is visible. Compare these times and the renderer memory
+at that point across the two settings. Keep the
 ordinary stock setup as the user-facing baseline. This trial prepares one local save after setup. A change to the
 setup wizard needs a separate end-to-end check.
 

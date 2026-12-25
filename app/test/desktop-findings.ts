@@ -31,7 +31,7 @@ const printed = (re: string) => `${re}.test(document.querySelector("#setup-say p
 const done = (t: Tab) => until(t, "the end", "document.getElementById('setup').dataset.page === 'ready'", 20 * 60_000);
 async function asked(x: Bench, t: Tab): Promise<void> {
 	for (let i = 1, end = Date.now() + 15 * 60_000; !await t.p.evaluate("!!document.querySelector('#setup .trouble:not([hidden]) button')"); i++) {
-		if (i % 60 === 0) x.note(one(String(await t.p.evaluate("document.getElementById('setup').dataset.page + ' | ' + [...document.querySelectorAll('#setup .trouble:not([hidden]), #setup-say pre')].map((e) => e.textContent.slice(-300)).join(' | ')"))));
+		if (i % 60 === 0) x.note(one(String(await t.p.evaluate("document.getElementById('setup').dataset.page + ' | notice: ' + (document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText) + ' | ' + [...document.querySelectorAll('#setup .trouble:not([hidden]), #setup-say pre')].map((e) => e.textContent.slice(-300)).join(' | ')"))));
 		if (Date.now() > end) throw new Error("no question came");
 		await sleep(500);
 	}
@@ -168,7 +168,7 @@ const quotaUpdate = (x: Bench) => old(x, async (t) => {
 	const good = await t.must(WELL);
 	await programs(t);
 	await t.p.click("#desktop-update");
-	const free = await fillUp(x, t, 2);
+	const free = await fillUp(x, t, Number(process.env.ROOM ?? 25));
 	await t.p.click("#setup button.main");
 	await full(x, t, free, "quota-update");
 	x.eq(await t.must(WELL), good, "files and packages");

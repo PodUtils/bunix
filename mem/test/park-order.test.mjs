@@ -242,3 +242,32 @@ for (const outcome of ["saved", "cancelled", "failed"]) {
     assert.equal(vm.frozen, outcome === "saved");
   });
 }
+
+for (const late of ["frame", "key", "none", "explicit"]) {
+  test("check the final park decision after the network pause: " + late, async t => {
+    const link = { frames: 3, pause: async () => {}, resume() {}, close() {} };
+    const decisions = [];
+    const kernel = { kernel: {}, async snapshot({ hold }) {
+      if (late === "frame" || late === "explicit") link.frames++;
+      if (late === "key") vm.need();
+      decisions.push(await hold());
+    } };
+    const vm = new Vm({ savesStopped: true }, kernel, {}, () => {}, {
+      snap: { close() {} }, link, more: [],
+    });
+    t.after(() => vm.close());
+    const freeze = vm.freeze(undefined, { park: true, noJobs: true,
+      idleFrames: late === "explicit" ? undefined : 3 });
+    if (late === "frame" || late === "key") {
+      await assert.rejects(freeze, { code: "save-cancelled", detail: late === "frame" ? "network" : "event" });
+      assert.equal(vm.frozen, false);
+    } else {
+      await freeze;
+      assert.equal(vm.frozen, true);
+      vm.thaw();
+    }
+    await nextTurn();
+    assert.equal(decisions.length, 1);
+    assert.match(decisions[0], /^continue/);
+  });
+}

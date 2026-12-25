@@ -20,8 +20,8 @@ export const SAVES = {
 	keepEvery: 2 * 60_000,
 	/** A new worker costs a whole load, so it comes this often at most. */
 	renewEvery: 10 * 60_000,
-	/** After a save that did not work. */
-	retry: 15_000,
+	/** After a save that did not work, and after one that came too early: another save still ran. */
+	retry: 15_000, early: 1000,
 	/** Bytes that saves can write at once, and in each hour after that. */
 	burst: 300e6, hour: 1e9,
 };
@@ -69,9 +69,14 @@ export class SavePlan {
 		this.#left = this.t.burst;
 	}
 
-	/** The guest starts (again). */
+	/** The guest starts (again), or it goes on after a page that ended and then did not: the next save is a first one, and it is due soon. */
 	started(): void {
 		this.#saved = this.#stood = false;
+	}
+
+	/** Another save still ran, so this one was refused. That is no fault, and what the user did since then is in no save yet. */
+	refused(): void {
+		this.#retryAt = this.#at + this.t.early;
 	}
 
 	next({ now, hiddenSince, typedAt, readyAt, stats: s }: Facts): Step {

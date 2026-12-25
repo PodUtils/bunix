@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""Recover the locked Firefox test inputs from a static release and two sidecars."""
+"""Recover the locked Firefox test inputs from a static release and their sidecars."""
 
 import argparse
 import hashlib
@@ -38,11 +38,17 @@ def recover(site, sidecars, dest):
     release = json.loads(raw)
     system = release["systems"]["debian"]
     layers = spec["layers"]["debian"]
-    names = ["desktop.erofs", "firefox.erofs", "desktop+firefox.select.erofs"]
-    wanted = [files[layers[name]]["sha256"] for name in names]
-    if not any(sorted(s["features"]) == ["browser", "desktop"] and s["layers"] == wanted
-               for s in system.get("selections", [])):
-        raise ValueError("missing locked Firefox selection")
+    # Offline setup must offer the desktop before the user can add Firefox.
+    selections = [
+        (["desktop"], ["desktop.erofs", "desktop.select.erofs"]),
+        (["browser", "desktop"], ["desktop.erofs", "firefox.erofs", "desktop+firefox.select.erofs"]),
+    ]
+    for features, parts in selections:
+        wanted = [files[layers[name]]["sha256"] for name in parts]
+        if not any(sorted(s["features"]) == features and s["layers"] == wanted
+                   for s in system.get("selections", [])):
+            raise ValueError(f"missing locked selection: {', '.join(features)}")
+    names = dict.fromkeys(name for _, parts in selections for name in parts)
     if (system["image"] != files[spec["image"]]["sha256"] or system["kernel"] != files[spec["kernel"]]["sha256"]
             or system["packs"] != [files[name]["sha256"] for name in spec["packs"]]):
         raise ValueError("unexpected kernel, image or base packs")
@@ -64,12 +70,13 @@ def recover(site, sidecars, dest):
                 raise ValueError(f"{name}: invalid file list")
             copy_checked((directory / member for member in members), dst, pin)
         image_meta = str(Path(spec["image"]).with_suffix(".json"))
-        select_meta = "desktop+firefox.json"
-        for name, dst in [(image_meta, root / image_meta), (layers[select_meta], disks / select_meta)]:
+        metadata = [(image_meta, root / image_meta)]
+        metadata += [(layers[name], disks / name) for name in ("desktop.json", "desktop+firefox.json")]
+        for name, dst in metadata:
             copy_checked([sidecars / name], dst, files[name])
         (root / "packs" / "abi.txt").write_text(spec["packAbi"] + "\n")
         root.rename(dest)
-    print(f"Verified {len(assets)} release assets and 2 sidecars.")
+    print(f"Verified {len(assets)} release assets and {len(metadata)} sidecars.")
 
 
 if __name__ == "__main__":

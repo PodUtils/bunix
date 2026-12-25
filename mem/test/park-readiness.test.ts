@@ -223,3 +223,32 @@ for (const how of ["resumed", "booted", "source"]) test("a disk change before th
 	await poll();
 	assert.deepEqual(calls, expected, "one early checkpoint per return");
 });
+
+for (const why of ["network", "job", "event", "session", "disabled"]) test("a due park stops for " + why, async () => {
+	let now = 10_000;
+	const calls: string[] = [];
+	const stats = { sessions: 0, frames: 0, networkSince: null, quietSince: 0,
+		jobs: [] as string[], fresh: false, peakUsed: 100, needed: 100 };
+	const machine = {
+		state: "running", refresh: async () => stats,
+		park: async () => {
+			calls.push("park");
+			if (why === "session") stats.sessions++;
+			if (why === "job") throw new CodedError("guest-works", "make");
+			throw new CodedError("save-cancelled", why === "event" ? "event" : "network");
+		},
+		freeze: async () => { calls.push("keep"); return { bytes: 10 }; },
+		resume: async () => { calls.push("resume"); },
+	};
+	const saver = new Saver({
+		machine, state: "running", host: { now: () => now, view: { hidden: false } },
+		serial: (fn: () => Promise<unknown>) => fn(), log() {},
+	} as unknown as Saved);
+	saver.started();
+	saver.typed();
+	now += 4000;
+	await saver.watch(step => step !== "keep" || why !== "disabled");
+	const fallback = why === "network" || why === "job";
+	assert.deepEqual(calls, fallback ? ["park", "keep", "resume"] : ["park"]);
+	assert.equal(saver.unsavedInput, !fallback);
+});

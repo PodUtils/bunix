@@ -64,19 +64,20 @@ body[data-view=home] #home .machines li + li { border-top: 1px solid var(--line)
 body[data-view=home] #home .machines .row { margin: 0; }
 @media (min-width: 60rem) {
 	body[data-view=home][data-stage] { --home-picture-height: min(79svh, 46vw); }
-	body[data-view=home][data-stage] #sheet { position: absolute; inset: 0 0 auto; height: calc(var(--home-picture-height) + 3rem); }
-	body[data-view=home][data-stage] #home {
+	body[data-view=home][data-stage] #sheet { position: absolute; inset: 0 0 auto; height: 100svh; }
+	body[data-view=home][data-stage] #home:has(> h1) {
 		display: grid;
 		width: 100%;
 		padding-inline: var(--edge);
 		grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+		grid-template-rows: max-content 1fr auto;
 	}
-	body[data-view=home][data-stage] #home::before {
+	body[data-view=home][data-stage] #home:has(> h1)::before {
 		content: "";
 		grid-area: 1 / 2 / span 2;
 		min-height: var(--home-picture-height);
 	}
-	body[data-view=home][data-stage] #home-title { grid-area: 1 / 1; align-self: end; }
+	body[data-view=home][data-stage] #home > h1 { grid-area: 1 / 1; align-self: start; }
 	body[data-view=home][data-stage] .machine-first { grid-area: 2 / 1; align-self: start; }
 	body[data-view=home] #home .machines { grid-column: 1 / -1; }
 	body[data-view=home] #home .machines li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-block: .9rem; }

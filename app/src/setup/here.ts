@@ -8,6 +8,7 @@
 import type { Content } from "../content.ts";
 import { releaseFor, type Fit } from "../releases.ts";
 import type { Feature, Release, System } from "../release.ts";
+import { newer } from "./bring.ts";
 import { bundled, closure } from "./choices.ts";
 
 export interface Here {
@@ -21,6 +22,8 @@ export interface Here {
 	stays: string[];
 	/** What this Linux cannot get, because it needs a layer. */
 	never: string[];
+	/** The desktop package of the release, for a Linux that has a desktop. `newer`: it is newer than the one there. */
+	desktop: { feature: Feature; newer: boolean } | null;
 }
 
 /** Can a Linux that runs get it, and lose it again? */
@@ -46,7 +49,7 @@ async function triedFor(image: string, newest: Release | null, published?: Publi
 }
 
 /** `present`: which of these packages are in Linux. Null: Linux does not say it, and the record counts. */
-export async function look(system: System, record: string[], newest: Release | null, present: (names: string[]) => Promise<string[] | null>, published?: PublishedPrograms): Promise<Here> {
+export async function look(system: System, record: string[], newest: Release | null, present: (names: string[]) => Promise<string[] | null>, published?: PublishedPrograms, desktopThere?: () => Promise<string | null>): Promise<Here> {
 	// A machine of release three does not know the packages of its layers. A release with the same image has tried them.
 	const fit = await triedFor(system.image, newest, published);
 	const tried = fit?.release.systems[fit.system]?.features ?? {};
@@ -64,6 +67,9 @@ export async function look(system: System, record: string[], newest: Release | n
 		const trial = tried[id];
 		return [id, !changes(f) && trial && changes(trial) ? trial : f];
 	}));
+	// A newer desktop brings switches that the release of this Linux does not know, such as the screen reader.
+	const pack = tried.desktop?.own ? tried.desktop : null, desktopHas = pack ? await desktopThere?.() || "" : "";
+	if (desktopHas && desktopHas !== "0") for (const [id, f] of Object.entries(tried)) if (!known[id] && f.needs.includes("desktop") && changes(f) && f.needs.every((n) => known[n])) known[id] = f;
 	const ids = Object.keys(known);
 	const maybe = ids.filter((id) => record.includes(id) || layered(id)), names = [...new Set(maybe.flatMap((id) => known[id]!.packages))];
 	const said = names.length ? await present(names) : [], there = new Set(said);
@@ -78,5 +84,6 @@ export async function look(system: System, record: string[], newest: Release | n
 	// What is there without what it needs can only go. Else its tick would ask for the rest.
 	const all = Object.fromEntries(ids.filter(can).map((id) => [id, { ...known[id]!, needs: known[id]!.needs.filter((n) => mine.includes(n) || can(n)) }]));
 	const has = bundled(all, mine);
-	return { packageRelease: fit?.release ?? null, all, has, stays: has.filter((id) => !changes(all[id]!)), never: ids.filter((id) => !can(id)) };
+	const desktop = pack && mine.includes("desktop") ? { feature: pack, newer: newer(pack.own!.version, desktopHas) } : null;
+	return { desktop, packageRelease: fit?.release ?? null, all, has, stays: has.filter((id) => !changes(all[id]!)), never: ids.filter((id) => !can(id)) };
 }

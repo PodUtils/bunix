@@ -19,11 +19,11 @@ find "$tree" -type d -exec chmod 755 {} +
 find "$tree" -type f -exec chmod go-w,a+r {} +
 mkdir "$tree/DEBIAN"
 needs=$(sed 's/#.*//' "$from/packages.debian" | grep -o '[a-z0-9][a-z0-9.+-]*' | sort -u | paste -sd, | sed 's/,/, /g')
-# The version says which files are in it. A newer one is another number.
-hash=$(cd "$tree" && find . -path ./DEBIAN -prune -o -type f -print | LC_ALL=C sort | while IFS= read -r f; do sha256sum "$f"; done | sha256sum | cut -c1-12)
+# The version of the files, which the layer has too (desktop/build.sh features).
+version=$(cat "$tree/usr/share/bunix/desktop-version")
 cat >"$tree/DEBIAN/control" <<C
 Package: bunix-desktop
-Version: ${VERSION:-1}+$hash
+Version: $version
 Architecture: $arch
 Maintainer: bunix <https://github.com/PodUtils/bunix>
 Installed-Size: $(du -sk --apparent-size "$tree" | cut -f1)
@@ -39,10 +39,17 @@ C
 # ours goes. A new one shows itself: the installation fails in its trial.
 aside='/etc/xdg/pcmanfm/default/pcmanfm.conf'
 for f in $aside; do [ -f "$tree$f" ] || { echo "package: $f is not ours any more" >&2; exit 1; }; done
+etc=$(cd "$tree" && find etc -type f | LC_ALL=C sort | sed 's,^,/,' | paste -sd' ' -)
 # Without a list of conffiles: what is ours goes with the package.
 cat >"$tree/DEBIAN/preinst" <<C
 #!/bin/sh
 set -e
+# A file in /etc that is there already, from a layer or from an older package,
+# can have a change of the user: it is kept when ours is another one.
+kept=/var/lib/bunix/replaced
+for f in $etc; do
+	[ ! -f "\$f" ] || [ -e "\$kept\$f" ] || { mkdir -p "\$kept\${f%/*}" && cp -p "\$f" "\$kept\$f"; }
+done
 for f in $aside; do dpkg-divert --package bunix-desktop --divert "\$f.debian" --rename --add "\$f" >/dev/null; done
 C
 cat >"$tree/DEBIAN/postrm" <<C
@@ -57,6 +64,12 @@ cat >"$tree/DEBIAN/postinst" <<'C'
 #!/bin/sh
 set -e
 [ "$1" = configure ] || exit 0
+# What preinst has kept and ours did not change.
+kept=/var/lib/bunix/replaced
+if [ -d $kept ]; then
+	find $kept -type f | while IFS= read -r f; do cmp -s "$f" "${f#"$kept"}" && rm -f "$f"; done
+	find $kept -depth -type d -empty -delete
+fi
 # At once: what is installed after it must come into the menu and the dock.
 systemctl enable --now web-desktop-menu.path >/dev/null 2>&1
 fc-cache -s
@@ -79,4 +92,6 @@ chmod 755 "$tree/DEBIAN/preinst" "$tree/DEBIAN/postinst" "$tree/DEBIAN/prerm" "$
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 find "$tree" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 dpkg-deb --root-owner-group -Zxz -z9 -b "$tree" "$out" >/dev/null
+# What the page says about it (app/systems.ts): the version, and the KiB on the drive.
+echo "$version $(sed -n 's/^Installed-Size: //p' "$tree/DEBIAN/control")" >"${out%.deb}.version"
 echo "package: $out, $(wc -c <"$out") bytes, $(sha256sum <"$out" | cut -c1-12)"

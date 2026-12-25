@@ -98,7 +98,7 @@ export interface Feature {
 	/** Names for the package manager of the system. */
 	packages: string[];
 	/** One of `packages` is a file of the site, and `brings` are the packages of the system that it needs. Linux gets no other source of packages for it. */
-	own?: { part: Digest; brings: string[] };
+	own?: { part: Digest; brings: string[]; version: string; size: number; space: number };
 	/** The same packages as a layer: files that lie between the image and the changes. Null: the guest installs the packages. */
 	layer: Digest | null;
 	packs: Digest[];

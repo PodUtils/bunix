@@ -101,7 +101,9 @@ function ownFile({ own, ...f }: FeatureJson, system: string, files: Map<string, 
 	if (!process.env.LAYERS || !existsSync(file)) return { ...f, packages: [] };
 	const part = createHash("sha256").update(readFileSync(file)).digest("hex");
 	files.set(part, file);
-	return { ...f, own: { part, brings: own.brings } };
+	// package.sh writes beside the file: its version and the KiB that it takes.
+	const [version, kib] = readFileSync(file.replace(/deb$/, "version"), "utf8").trim().split(" ");
+	return { ...f, own: { part, brings: own.brings, version: version!, size: statSync(file).size, space: Number(kib) * 1024 } };
 }
 
 /** Whether the build can make a golden machine of it. Without `template`, all users would get the keys and the journal of the build. */

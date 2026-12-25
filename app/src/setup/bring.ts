@@ -61,6 +61,17 @@ const sh = async (m: Machine, script: string, args: string[], timeout: number): 
 	throw new CodedError("guest-refused", detail);
 };
 
+/** The desktop that this Linux has: of the package, else of its layer. "0": a layer from before versions. "": none. */
+const VERSION = `s=$(dpkg-query -W -f '\${db:Status-Abbrev}|\${Version}' bunix-desktop 2>/dev/null)
+case $s in ii*) echo "\${s#*|}" ;; *) cat /usr/share/bunix/desktop-version 2>/dev/null || { [ ! -x /usr/lib/podos/web-desktop-agent ] || echo 0; } ;; esac`;
+export async function desktopVersion(m: Machine, timeout = 10_000): Promise<string> {
+	const r = await m.exec({ file: "/bin/sh", args: ["-c", VERSION], timeout });
+	if (r.exitCode !== 0) throw new CodedError("guest-refused", `the version of the desktop: ${r.exitCode}: ${r.stderr.slice(-300)}`);
+	return r.stdout.trim();
+}
+/** A version is "TIME+HASH" of its source. */
+export const newer = (offered: string, has: string): boolean => !!has && (Number(offered.split("+")[0]) || 0) > (Number(has.split("+")[0]) || 0);
+
 export const before = (m: Machine, brings: string[]): Promise<void> => sh(m, BEFORE, brings, 60_000);
 /** Nothing is torn: nothing happens. */
 export const heal = (m: Machine): Promise<void> => sh(m, HEAL, [], 300_000);

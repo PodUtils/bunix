@@ -13,6 +13,8 @@ import { patiently, type Asks } from "./patient.ts";
 export interface Change {
 	add: string[];
 	remove: string[];
+	/** Put the newer package of the desktop over the desktop that is there. */
+	update?: boolean;
 	testing?: string;
 	left?: string[];
 	failed?: string[];
@@ -39,7 +41,7 @@ export interface ChangeOptions {
 	machine: () => Machine | null;
 	set: (x: Partial<MachineRecord>) => Promise<void>;
 	view: Asks & {
-		step(id: string, what: "add" | "remove" | "test", n: number, of: number): void;
+		step(id: string, what: "add" | "remove" | "test" | "update", n: number, of: number): void;
 		part(done: number): void;
 		line(s: string): void;
 	};
@@ -47,7 +49,9 @@ export interface ChangeOptions {
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
 	/** The bytes of a package of ours. */
 	file: (part: string) => Promise<Uint8Array>;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "install">;
+	/** The desktop package of the release, for `update`. */
+	desktop?: Feature;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "install" | "update">;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -67,9 +71,9 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const keep = (x: Partial<MachineRecord>) => patient("save program choices", () => o.set(x), null);
 	let pending = { ...change };
 	await keep({ change: pending });
-	const of = change.add.length + change.remove.length;
+	const of = change.add.length + change.remove.length + (change.update ? 1 : 0);
 	let n = 0;
-	const show = (id: string, what: "add" | "remove" | "test") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
+	const show = (id: string, what: "add" | "remove" | "test" | "update") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
 	const changeGuest = async (what: string, id: string, apply: () => Promise<unknown>): Promise<boolean> => {
 		const changed = await patient(what, async () => {
 			const m = machine();
@@ -124,6 +128,15 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		if (features.includes(id)) kept.push(id);
 		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept] };
 		await keep({ features, change: pending });
+	}
+	if (change.update) {
+		n++;
+		show("desktop", "update");
+		const f = o.desktop;
+		// The release can have lost the package meanwhile: then the old desktop stays.
+		if (!f?.own || !await changeGuest("update the desktop", "desktop", () => ops.update(f, o.file, part))) left.push("desktop");
+		pending = { ...pending, update: false };
+		await keep({ change: pending });
 	}
 	for (const id of change.add) {
 		n++;

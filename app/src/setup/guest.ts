@@ -10,7 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { before, bring, heal, INSTALL, LinuxSpaceError } from "./bring.ts";
+import { before, bring, desktopVersion, heal, INSTALL, LinuxSpaceError, newer } from "./bring.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -116,11 +116,25 @@ export class SetupOps {
 		const bytes = await file(own.part);
 		await heal(m);
 		await before(m, own.brings);
-		const got = (await this.run("install", own.brings, (part) => on(part * 0.95))).packages ?? [];
+		const got = own.brings.length ? (await this.run("install", own.brings, (part) => on(part * 0.95))).packages ?? [] : [];
 		await bring(m, own, bytes);
 		await this.order(["/bin/sh", "-c", INSTALL, "sh", ...own.brings]);
 		on(1);
 		return [...got, ...f.packages];
+	}
+
+	/** A newer package of ours over what this Linux has. Only what it needs and does not have comes from the servers. */
+	async update(f: Pick<Feature, "packages" | "own">, file: (part: string) => Promise<Uint8Array>, on: (part: number) => void = () => {}): Promise<void> {
+		const own = f.own!, there = await this.present(own.brings);
+		try {
+			await this.install({ packages: f.packages, own: { ...own, brings: own.brings.filter((p) => !there.includes(p)) } }, file, on);
+		} catch (e) {
+			// Whatever the user answers, the old desktop or the new one is whole.
+			await heal(this.#machine()).catch(() => {});
+			throw e;
+		}
+		const has = await desktopVersion(this.#machine());
+		if (newer(own.version, has)) throw new CodedError("guest-refused", `the desktop is still ${has} and not ${own.version}`);
 	}
 
 	/** Linux itself says which of these packages it has. */

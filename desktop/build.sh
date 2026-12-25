@@ -60,6 +60,12 @@ step_features() {
 	cp -R "$out/look/." "$out/features/desktop/files/"
 	mkdir -p "$out/features/desktop/files/usr/lib/podos/glx"
 	cp "$out/guest/swrast_dri.$ARCH.so" "$out/features/desktop/files/usr/lib/podos/glx/swrast_dri.so"
+	# Which desktop a Linux has, as a layer or as the package: the time of the
+	# source says which of two is newer.
+	v=${VERSION:-$(git -C "$here" log -1 --format=%ct 2>/dev/null || echo 1)}
+	mkdir -p "$out/features/desktop/files/usr/share/bunix"
+	sum=$(cd "$out/features/desktop/files" && find . -type f ! -path ./usr/share/bunix/desktop-version | LC_ALL=C sort | while IFS= read -r f; do sha256sum "$f"; done | sha256sum | cut -c1-12)
+	echo "$v+$sum" >"$out/features/desktop/files/usr/share/bunix/desktop-version"
 	# The layer build of podos installs plain files only, and says nothing about the rest (features-in.sh).
 	links=$(find "$out"/features/*/files -type l 2>/dev/null)
 	[ -z "$links" ] || { echo "build: a layer cannot have these links: $links" >&2; exit 1; }

@@ -184,7 +184,7 @@ async function layers(system, id, artifact) {
 	if (!Object.keys(need).length) fail(`the artifact ${artifact} of run ${id} has no selection for ${system}`);
 	// The package of the desktop, from the same files as its layer: for a Linux that is there already (app/src/setup/bring.ts).
 	const deb = "bunix-desktop.deb";
-	if (existsSync(join(dir, deb)) && Object.keys(need).some((n) => n === "desktop.erofs")) need[deb] = `${system}-${deb}`;
+	if (existsSync(join(dir, deb)) && need["desktop.erofs"]) for (const n of [deb, deb.replace(/deb$/, "version")]) need[n] = `${system}-${n}`;
 	for (const [n, as] of Object.entries(need)) linkSync(join(dir, n), join(out, as));
 	const { site, files } = lock.release, old = Object.values(site.layers?.[system] ?? {});
 	(site.layers ??= {})[system] = Object.fromEntries(Object.entries(need).sort(([a], [b]) => (a < b ? -1 : 1)));

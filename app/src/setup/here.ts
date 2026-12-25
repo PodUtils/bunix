@@ -30,10 +30,12 @@ export async function look(system: System, record: string[], newest: Release | n
 	const ids = Object.keys(known), layered = (id: string) => !!system.layered?.includes(id) || !!known[id]!.onBase;
 	const maybe = ids.filter((id) => record.includes(id) || layered(id)), names = [...new Set(maybe.flatMap((id) => known[id]!.packages))];
 	const said = names.length ? await present(names) : [], there = new Set(said);
-	const is = (id: string) => {
-		const f = known[id]!;
+	const is = (id: string): boolean => {
+		const f = known[id];
+		if (!f) return false;
 		if (f.packages.length && said) return f.packages.every((p) => there.has(p));
-		return changes(f) ? record.includes(id) : layered(id);
+		// A switch of something that is not there is not on.
+		return changes(f) ? record.includes(id) && f.needs.every(is) : layered(id);
 	};
 	const mine = maybe.filter(is), can = (id: string) => mine.includes(id) || closure(known, [id]).every((x) => mine.includes(x) || changes(known[x]!));
 	// What is there without what it needs can only go. Else its tick would ask for the rest.

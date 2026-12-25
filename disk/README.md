@@ -198,8 +198,10 @@ also joins clusters whose data is in many small records.
    sufficient, because two sessions after the same crash would get the same
    number.
 4. *One correct checkpoint is always there.* The two files are used in turn.
-   Before the disk writes over the older one, it flushes the newer one. The
-   checksum of a checkpoint covers all of its parts.
+   Before the disk writes over the older one, it makes the newer one durable.
+   It flushes the new body and compares its segment table and block references
+   with the live tables. Only then does it write, flush and check the header.
+   If the body check fails, recovery can replay the log from the other slot.
 5. *A segment becomes empty only when nothing needs it.* Copies of the
    collector count only from the next checkpoint. The source is emptied when
    neither of the two checkpoints refers to it, and only after the newer one

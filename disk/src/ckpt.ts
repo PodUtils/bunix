@@ -116,8 +116,8 @@ function slotCount({ segs }: Store): number {
 	return slots;
 }
 
-/** Write a checkpoint after the log is durable. A checked save verifies the body before publishing the header. */
-export function writeCkpt(s: Store, f: SyncFile, id: number, checked = false): number {
+/** Write a checkpoint after the log is durable. Verify the body before publishing the header. */
+export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	const { c, segs, map } = s, dv = c.dv, w = new Writer(s, f, id), refs = newRefs();
 	const slots = slotCount(s);
 	for (let i = 0; i < slots; i++) {
@@ -157,19 +157,17 @@ export function writeCkpt(s: Store, f: SyncFile, id: number, checked = false): n
 	dv.setUint32(p, c.hash(p + 4, HEAD - 4, s.seed), true);
 	if (f.getSize() > w.at + 1048576) f.truncate(w.at);
 	const buf = c.u8.subarray(p, p + HEAD);
-	if (checked) {
-		const header = buf.slice();
-		f.flush();
-		s.stats.fileFlushes++;
-		const h = parseHead(c, p, s.seed, s.super.uid);
-		if (!h || !verifyCkpt(s, f, h, id)) throw new CorruptDiskError("cannot read the saved disk maps");
-		writeFully(f, header, 0);
-		f.flush();
-		s.stats.fileFlushes++;
-		if (readFully(f, buf, 0) !== HEAD || !header.every((byte, i) => byte === buf[i])) {
-			throw new CorruptDiskError("cannot read the saved disk map header");
-		}
-	} else writeFully(f, buf, 0);
+	const header = buf.slice();
+	f.flush();
+	s.stats.fileFlushes++;
+	const h = parseHead(c, p, s.seed, s.super.uid);
+	if (!h || !verifyCkpt(s, f, h, id)) throw new CorruptDiskError("the checkpoint does not match the saved disk maps");
+	writeFully(f, header, 0);
+	f.flush();
+	s.stats.fileFlushes++;
+	if (readFully(f, buf, 0) !== HEAD || !header.every((byte, i) => byte === buf[i])) {
+		throw new CorruptDiskError("cannot read the saved disk map header");
+	}
 	s.stats.checkpoints++;
 	s.stats.ckptBytes += w.at;
 	s.stats.fileBytes += w.at;

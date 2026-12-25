@@ -20,7 +20,7 @@ export async function retain(d: SegDisk): Promise<string> {
 		if (added && retained.size >= MAX_MAPS) throw new Error("no free disk point for the save");
 		if (added) retained.set(gen, RetainedMap.copy(map));
 		try {
-			k.checkpointNow(true);
+			k.checkpointNow();
 		} catch (error) {
 			if (added) retained.delete(gen);
 			throw error;

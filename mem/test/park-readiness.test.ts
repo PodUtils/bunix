@@ -252,3 +252,35 @@ for (const why of ["network", "job", "event", "session", "disabled"]) test("a du
 	assert.deepEqual(calls, fallback ? ["park", "keep", "resume"] : ["park"]);
 	assert.equal(saver.unsavedInput, !fallback);
 });
+
+test("input at the same clock tick as a save keeps its own deadline", async () => {
+	let now = 10_000;
+	const stats = { sessions: 0, frames: 0, networkSince: null, quietSince: 0 as number | null,
+		jobs: [] as string[], fresh: false, peakUsed: 100, needed: 100 };
+	const calls: string[] = [];
+	const machine = {
+		state: "running", refresh: async () => stats,
+		park: async () => { calls.push("park"); return { bytes: 10 }; },
+		freeze: async () => { calls.push("keep"); return { bytes: 10 }; },
+		resume: async () => { calls.push("resume"); },
+	};
+	const saver = new Saver({ machine, state: "running", host: { now: () => now, view: { hidden: false } },
+		serial: (fn: () => Promise<unknown>) => fn(), log() {},
+	} as unknown as Saved);
+	saver.started();
+	await saver.watch();
+	assert.deepEqual(calls, ["park"]);
+	saver.typed();
+	stats.quietSince = null;
+	stats.jobs = ["make"];
+	now += 3999;
+	await saver.watch();
+	assert.deepEqual(calls, ["park"]);
+	now++;
+	await saver.watch();
+	assert.deepEqual(calls, ["park", "keep", "resume"]);
+	assert.equal(saver.unsavedInput, false);
+	now += 4000;
+	await saver.watch();
+	assert.deepEqual(calls, ["park", "keep", "resume"]);
+});

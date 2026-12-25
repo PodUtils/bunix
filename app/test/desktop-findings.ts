@@ -3,6 +3,7 @@
 //
 //   node test/desktop-findings.ts CASE...
 //   byhand         what the user installs with apt between a cut and "Continue" stays when the desktop goes
+//   norecord       without the record of what the desktop brought, its removal takes the package only, and says so
 //   quota-desktop, quota-program, quota-setup
 //                  the browser gives no more room: the page says that, and not that Linux is full
 //   quota-update   the same in an update of the desktop of OLD_SITE
@@ -79,6 +80,23 @@ async function byhand(x: Bench): Promise<void> {
 	x.match(words, /Still in Linux, because you installed them yourself: l3afpad, lxterminal(,)? (and )?pcmanfm\./);
 	x.eq(await t.must("for p in lxterminal l3afpad pcmanfm icewm bunix-desktop; do dpkg-query -W -f '${db:Status-Abbrev}' $p 2>/dev/null | grep -q '^ii' && echo $p; done; true"), "lxterminal\nl3afpad\npcmanfm", "what stays and what goes");
 	x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && echo good"), "good", "the packages");
+}
+
+async function norecord(x: Bench): Promise<void> {
+	const t = await textOnly(x), good = await t.must(WELL);
+	await begin(x, t, ["desktop"]);
+	await finish(x, t);
+	// An installation that was ended in another way can leave no record.
+	await t.must("rm /var/lib/bunix/desktop-brought");
+	await untick(t, "desktop");
+	await done(t);
+	const words = one(await text(t));
+	x.note(`after the removal the page says: ${words}`);
+	x.match(words, /The programs that came with the desktop are still in Linux, because it has no record of which ones they were\./);
+	x.eq(await t.must("for p in icewm pcmanfm bunix-desktop; do dpkg-query -W -f '${db:Status-Abbrev}' $p 2>/dev/null | grep -q '^ii' && echo $p; done; true"), "icewm\npcmanfm", "what stays and what goes");
+	// What stayed did not become a choice of the user.
+	x.eq(await t.must("apt-mark showmanual icewm pcmanfm"), "", "the marks of apt");
+	x.eq(await t.must(WELL), good, "Linux is well");
 }
 
 /** The browser gives the site `room` MB more than it has now. */
@@ -249,4 +267,4 @@ async function site(x: Bench): Promise<void> {
 	}
 }
 
-await main({ byhand: { run: byhand }, "quota-desktop": { run: quota("desktop", 120) }, "quota-program": { run: quota("code", 40) }, "quota-setup": { run: quotaSetup }, "quota-update": { run: quotaUpdate }, restart: { run: restart }, small: { run: small }, tabs: { run: tabs }, site: { run: site } });
+await main({ byhand: { run: byhand }, norecord: { run: norecord }, "quota-desktop": { run: quota("desktop", 120) }, "quota-program": { run: quota("code", 40) }, "quota-setup": { run: quotaSetup }, "quota-update": { run: quotaUpdate }, restart: { run: restart }, small: { run: small }, tabs: { run: tabs }, site: { run: site } });

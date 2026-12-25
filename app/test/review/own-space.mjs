@@ -16,10 +16,10 @@ const options = { first(_req, res, path) {
 	return true;
 } };
 
-await main({
-	space: { options, async run(x) {
+function publicationCase(mode) {
+	return { options, async run(x) {
 		const tab = await open(x);
-		const got = await tab.p.evaluate(async settings => {
+		const got = await tab.p.evaluate(async ({ settings, mode }) => {
 			const { makeOwn } = await import("/review-own.js");
 			const app = bunix, release = structuredClone(app.newest);
 			release.systems[release.system].agent.limits.import = 600;
@@ -49,18 +49,23 @@ await main({
 				return { ok: true, id: "alpine", title: "Alpine", version: "3", volumes: 2 };
 			};
 
-			// Reject only the final record. The helpers, stores and their locks
-			// still use production code and actual browser files.
-			const create = app.machines.create, why = "no space for the imported record";
-			app.machines.create = function(o) {
-				if (o.own) throw new DOMException(why, "QuotaExceededError");
-				return create.call(this, o);
+			const stop = new AbortController();
+			const create = app.machines.create;
+			const why = mode === "space" ? "no space for the imported record" : "stopped by the user";
+			let creations = 0;
+			app.machines.create = async function(o) {
+				creations++;
+				if (o.own && mode === "space") throw new DOMException(why, "QuotaExceededError");
+				const record = await create.call(this, o);
+				if (o.own && mode === "stop-record") stop.abort(new Error(why));
+				return record;
 			};
+			if (mode === "stop-first") stop.abort(new Error(why));
 			let message = "";
 			try {
 				await makeOwn({
 					app, release, source: new File([], "root.tar"), settings,
-					stop: new AbortController().signal,
+					stop: stop.signal,
 					view: { step() {}, line() {}, bytes() {}, far() {} },
 					work: () => ({
 						load: async () => {}, start: async () => {}, end: async () => {},
@@ -77,12 +82,20 @@ await main({
 			const imports = await entries("imports");
 			await app.clean();
 			const afterClean = (await entries("images")).filter(n => !before.includes(n));
-			return { message, why, left, helpers, imports, afterClean };
-		}, PLAIN);
-		x.eq(got.message, got.why, "the test reached the final record");
+			return { message, why, creations, left, helpers, imports, afterClean };
+		}, { settings: PLAIN, mode });
+		x.eq(got.creations, mode === "stop-first" ? 0 : 2, "creation attempts");
+		x.eq(got.message, got.why, "the caller received the reason");
 		x.eq(got.helpers, [], "helper records after failure");
 		x.eq(got.imports, [], "staged volumes after failure");
+		if (mode !== "space") return;
 		x.eq(got.afterClean, [], "explicit collection can reclaim the unreferenced volumes");
 		x.eq(got.left, [], "unreferenced stores after the failed import returned");
-	} },
+	} };
+}
+
+await main({
+	space: publicationCase("space"),
+	"stop-first": publicationCase("stop-first"),
+	"stop-record": publicationCase("stop-record"),
 });

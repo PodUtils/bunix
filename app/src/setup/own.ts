@@ -100,10 +100,18 @@ export async function makeOwn({ app, release, source, settings, view, stop, work
 				const kept = await onFiles(app.base, { t: "volumes", place, count: end.volumes, codec }, undefined, stop);
 				const plan = ownRelease(kept, end, system, release), recipe = { format: 1 as const, system, features: [], settings };
 				const id = newId();
-				return navigator.locks.request(lockName(id), () => app.machines.create({
-					id, release: plan, system, own: end.id, setup: newSetup(recipe, true), name: `bunix-${end.id}-${end.version}-own`.toLowerCase(),
-					title: settings.title.trim() || end.title, memoryMiB: settings.memoryMiB, diskGiB: settings.diskGiB,
-				})) as Promise<MachineRecord>;
+				return navigator.locks.request(lockName(id), { signal: stop }, async () => {
+					stop.throwIfAborted();
+					const record = await app.machines.create({
+						id, release: plan, system, own: end.id, setup: newSetup(recipe, true), name: `bunix-${end.id}-${end.version}-own`.toLowerCase(),
+						title: settings.title.trim() || end.title, memoryMiB: settings.memoryMiB, diskGiB: settings.diskGiB,
+					});
+					if (stop.aborted) {
+						await app.removeMachine(id, { setup: true });
+						stop.throwIfAborted();
+					}
+					return record;
+				}) as Promise<MachineRecord>;
 			}).catch(async (error: unknown) => {
 				await app.clean().catch((e: Error) => app.note(`import cleanup: ${e.message}`));
 				throw error;
@@ -115,11 +123,13 @@ export async function makeOwn({ app, release, source, settings, view, stop, work
 
 	async function helper(): Promise<ImportEnd> {
 		const id = newId();
-		return navigator.locks.request(lockName(id), async () => {
+		return navigator.locks.request(lockName(id), { signal: stop }, async () => {
+			stop.throwIfAborted();
 			const record = await app.machines.create({ id, release, system: system!, helper: true, setup: newSetup({ format: 1, system: system!, features: [], settings }), ...HELPER }), w = workOn(record);
 			const cut = () => void w.end();
 			stop.addEventListener("abort", cut, { once: true });
 			try {
+				stop.throwIfAborted();
 				view.step("helper");
 				await w.load(() => {}, stop);
 				await w.start(stop);

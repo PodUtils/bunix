@@ -8,6 +8,7 @@ import { faultOf, type Code, type Fault } from "../../../mem/src/codes.ts";
 export type Answer = "again" | "skip";
 /** What the guest says about its refusal (Refusal in guest.ts). */
 export interface Refused {
+	inLinux?: boolean;
 	steps?: string[];
 	needed?: string[];
 }
@@ -57,14 +58,14 @@ export async function patiently<T>({ view, stop, pause, what, tested }: Patience
 				await pause(Math.min(60_000, 2000 * 2 ** waits++), stop);
 				continue;
 			}
-			const { steps, needed } = e as Refused;
+			const { steps, needed, inLinux } = e as Refused;
 			// A full drive does not get better by itself, and a program that others need stays needed.
 			if (f.code !== "disk-full" && !needed?.length && !PASSES.includes(f.code) && tries++ < TRIES) {
 				await pause(1000, stop);
 				continue;
 			}
 			view.waits(null);
-			if (await view.ask({ ...f, steps, needed, tested }, without, what) === "skip" && without) return null;
+			if (await view.ask({ ...f, steps, needed, inLinux, tested }, without, what) === "skip" && without) return null;
 			tries = 1;
 			waits = 0;
 		}

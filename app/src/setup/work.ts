@@ -8,7 +8,7 @@ import type { MachineStats } from "../../../mem/src/machine.ts";
 import type { Content } from "../content.ts";
 import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { NEW_LOGIN } from "../new-login.ts";
-import { part, type Release, type System } from "../release.ts";
+import { part, type Digest, type Release, type System } from "../release.ts";
 import type { Session, SessionOptions } from "../session.ts";
 import { goneWith } from "../without.ts";
 import { partsFor } from "./catalog.ts";
@@ -21,8 +21,11 @@ import { Replanned, type Work } from "./run.ts";
 import { before, checks, type SetupRecord } from "./state.ts";
 
 /** The first look of the desktop (desktop/feature/look). What the user has chosen there already stays: this step can run again after a cut. */
-const DARK = `f=$(echo ~user)/.config/bunix/look.conf
+export const DARK = `f=$(echo ~user)/.config/bunix/look.conf
 mkdir -p "\${f%/*}" && { grep -qs '^dark ' "$f" || echo 'dark 1' >>"$f"; }`;
+
+/** The bytes of a package of ours, with the right hash. */
+export const packageFile = async (content: Content, r: Release, d: Digest): Promise<Uint8Array> => { const p = part(r, d); return new Uint8Array(await content.bytes(p, p.files[0]!)); };
 
 export interface WorkOptions {
 	machines: Machines;
@@ -243,7 +246,7 @@ export class SetupWork implements Work {
 
 	async install(id: string, on: (part: number) => void): Promise<string[]> {
 		const f = this.system.features![id]!, there = this.system.layered?.includes(id) || f.layer || !f.packages.length;
-		const got = there ? [] : (await this.#lined(this.#ops().run("install", f.packages, on))).packages ?? [];
+		const got = there ? [] : await this.#lined(this.#ops().install(f, (d) => packageFile(this.o.content, this.o.release, d), on));
 		if (f.on) await this.#lined(this.#ops().order(f.on));
 		if (id === "desktop" && this.o.dark) {
 			const { exitCode, stderr } = await this.#machine().exec({ file: "/bin/sh", args: ["-c", DARK], user: "user", timeout: 30_000 });

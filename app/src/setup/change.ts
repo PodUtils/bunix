@@ -13,6 +13,8 @@ import { patiently, type Asks } from "./patient.ts";
 export interface Change {
 	add: string[];
 	remove: string[];
+	/** Put the newer package of the desktop over the desktop that is there. */
+	update?: boolean;
 	testing?: string;
 	left?: string[];
 	failed?: string[];
@@ -39,13 +41,17 @@ export interface ChangeOptions {
 	machine: () => Machine | null;
 	set: (x: Partial<MachineRecord>) => Promise<void>;
 	view: Asks & {
-		step(id: string, what: "add" | "remove" | "test", n: number, of: number): void;
+		step(id: string, what: "add" | "remove" | "test" | "update", n: number, of: number): void;
 		part(done: number): void;
 		line(s: string): void;
 	};
 	stop: AbortSignal;
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present">;
+	/** The bytes of a package of ours. */
+	file: (part: string) => Promise<Uint8Array>;
+	/** The desktop package of the release, for `update`. */
+	desktop?: Feature;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "install" | "update">;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -65,9 +71,9 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const keep = (x: Partial<MachineRecord>) => patient("save program choices", () => o.set(x), null);
 	let pending = { ...change };
 	await keep({ change: pending });
-	const of = change.add.length + change.remove.length;
+	const of = change.add.length + change.remove.length + (change.update ? 1 : 0);
 	let n = 0;
-	const show = (id: string, what: "add" | "remove" | "test") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
+	const show = (id: string, what: "add" | "remove" | "test" | "update") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
 	const changeGuest = async (what: string, id: string, apply: () => Promise<unknown>): Promise<boolean> => {
 		const changed = await patient(what, async () => {
 			const m = machine();
@@ -83,9 +89,9 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		return true;
 	};
 	/** "Done" is what Linux shows afterwards, and never only that nothing went wrong. */
-	const install = (names: string[], id: string): Promise<boolean> | true => !names.length || changeGuest("install", id, async () => {
-		await ops.run("install", names, part);
-		const there = await ops.present(names), no = names.filter((p) => !there.includes(p));
+	const install = (f: Feature, id: string): Promise<boolean> | true => !f.packages.length || changeGuest("install", id, async () => {
+		await ops.install(f, o.file, part);
+		const there = await ops.present(f.packages), no = f.packages.filter((p) => !there.includes(p));
 		if (no.length) throw new CodedError("guest-refused", `not in Linux after the installation: ${no.join(", ")}`);
 	});
 	/** A package of the image stays, also when others of the same program go. When none goes, the program is still there. */
@@ -123,6 +129,15 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept] };
 		await keep({ features, change: pending });
 	}
+	if (change.update) {
+		n++;
+		show("desktop", "update");
+		const f = o.desktop;
+		// The release can have lost the package meanwhile: then the old desktop stays.
+		if (!f?.own || !await changeGuest("update the desktop", "desktop", () => ops.update(f, o.file, part))) left.push("desktop");
+		pending = { ...pending, update: false };
+		await keep({ change: pending });
+	}
 	for (const id of change.add) {
 		n++;
 		const f = all[id];
@@ -131,7 +146,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 			if (!f || !changes(f) || f.needs.some((x) => !has().includes(x))) left.push(id);
 			else {
 				show(id, "add");
-				if (await install(f.packages, id) && await order(f.on, id)) {
+				if (await install(f, id) && await order(f.on, id)) {
 					pending = { ...pending, testing: id };
 					await keep({ features: [...has(), id], change: pending });
 				} else left.push(id);

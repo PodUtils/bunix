@@ -196,6 +196,8 @@ for (const p of all) {
 		selections.push({ ...selection, golden });
 		if (!desktop && selection.features.includes("desktop")) throw new Error(`${p.id}: setup offers a desktop, and the page has no part to open it. Set DESKTOP`);
 	}
+	// The page gets one only when a Linux that is there wants it.
+	for (const { own } of Object.values(p.features)) if (own) one("package", "demand", basename(p.files.get(own.part)!), readFileSync(p.files.get(own.part)!));
 	systems[p.id] = {
 		...p.system, kernel, variant, image, golden, packs, runtime, protocol: PROTOCOL, restoreAbi, packAbi, desktop, memoryMiB, diskGiB, features: featuresOf(p, selections, process.env.FEATURES === "all"), ...(selections.length ? { selections } : {}),
 		firstBytes: scriptBytes + parts[kernel]!.bytes + parts[runtime]!.bytes + (golden ? parts[golden]!.bytes : 0) + needs,

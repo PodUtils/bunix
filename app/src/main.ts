@@ -385,7 +385,7 @@ export class App {
 			if (this.setup.busy) return this.screen?.clear();
 			this.screen?.clear();
 			if (code === "guest-ended") return this.menu.off(words.off);
-			notice("again", code === "guest-fault" ? words.fault : words.restart);
+			notice(code === "guest-fault" ? "fault" : "again", code === "guest-fault" ? words.fault : words.restart);
 		});
 		on<Code>("went-back", () => notice("back", words.wentBack));
 		on<Fault>("fail", (f) => { if (!this.setup.busy) this.fail(f); });
@@ -453,7 +453,7 @@ export class App {
 		if (this.setup.busy) return;
 		if (x === "asleep") cover(words.asleep);
 		else if (x === "saving") cover(words.saving);
-		else if (x === "running") cover("");
+		else if (x === "running") cover(""), dropNotice("again");
 		document.body.dataset.machine = x;
 		this.status.net(s.net);
 	}

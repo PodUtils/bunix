@@ -64,7 +64,9 @@ export class DesktopSlot {
 		if (this.#running) this.#part?.stop();
 		this.#running = false;
 		this.#show(false);
-		el("m-desktop").hidden = !s?.system.desktop || s.without.length > 0;
+		// A user can take the desktop out again: then the record does not have it any more.
+		const gone = !!s?.system.features?.desktop && !!s.record.features && !s.record.features.includes("desktop");
+		el("m-desktop").hidden = !s?.system.desktop || gone || s.without.length > 0;
 		if (!s) return;
 		if (this.#heard !== s) (this.#heard = s).addEventListener("off", (e) => this.#off(s, (e as CustomEvent<string>).detail));
 		if (el("m-desktop").hidden) return;
@@ -118,6 +120,11 @@ export class DesktopSlot {
 	/** Linux ended. After a fault the next start shows the terminal: the desktop can be what makes the fault. */
 	#off(s: Session, why: string): void {
 		if (getNote("seen")[s.record.id]) this.#remember(s, why === "guest-fault" ? null : { misses: 0, off: true });
+	}
+
+	/** The user has just got a desktop: the next start of this Linux opens it. */
+	next(s: Session): void {
+		this.#remember(s, { misses: 0, off: true });
 	}
 
 	#remember(s: Session, seen: Seen | null): void {

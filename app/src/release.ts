@@ -20,6 +20,8 @@ export type Role =
 	| "pack"
 	/** The files of a feature: a read-only disk between the image and the changes. */
 	| "layer"
+	/** A package of ours, which the page gives to the package manager of a Linux that is there (setup/bring.ts). */
+	| "package"
 	| "desktop";
 
 /** `prompt`: Linux does not start without it. `offline`: a later start without internet needs it. `demand`: only when it is used. */
@@ -89,6 +91,8 @@ export interface Feature {
 	needs: string[];
 	/** Names for the package manager of the system. */
 	packages: string[];
+	/** One of `packages` is a file of the site, and `brings` are the packages of the system that it needs. Linux gets no other source of packages for it. */
+	own?: { part: Digest; brings: string[]; version: string; size: number; space: number };
 	/** The same packages as a layer: files that lie between the image and the changes. Null: the guest installs the packages. */
 	layer: Digest | null;
 	packs: Digest[];
@@ -213,7 +217,7 @@ export const partsOf = (p: System): Digest[] => [
 	p.kernel, p.image, ...p.layers ?? [], p.runtime, ...p.packs, ...golden(p), ...(p.desktop ? [p.desktop.part] : []), ...featureParts(p),
 	...(p.selections ?? []).flatMap((s) => [...s.layers, ...golden(s)]),
 ];
-const featureParts = (p: System): Digest[] => Object.values(p.features ?? {}).flatMap((f) => [...(f.layer ? [f.layer] : []), ...f.packs]);
+const featureParts = (p: System): Digest[] => Object.values(p.features ?? {}).flatMap((f) => [...(f.layer ? [f.layer] : []), ...(f.own ? [f.own.part] : []), ...f.packs]);
 
 /** The name of the place where the chunks of an image are kept. */
 export const treeOf = (chunks: string): Promise<Digest> => digestOf(base64Bytes(chunks));
@@ -231,8 +235,9 @@ export function part(r: Release, d: Digest): Named {
  * and the layers that the machine has. They never change under a machine,
  * because its changes lie on them. So all that belongs to the image stays
  * too: the guest program, the command line, the disks, the desktop.
+ * `features`: those of the machine. It can have got a desktop later.
  */
-export function onImage(next: Release, old: Release, system: string): Release {
+export function onImage(next: Release, old: Release, system: string, features: readonly string[] = []): Release {
 	const was = old.systems[system];
 	if (!was) return old;
 	// What another machine could have is of no use for this one.
@@ -242,7 +247,7 @@ export function onImage(next: Release, old: Release, system: string): Release {
 	const merged: System = {
 		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
 		// These are made for one image. The page leaves out the packs that the new kernel cannot use.
-		packs: same ? n.packs : o.packs, desktop: same ? screenFor(n, o.layered ?? []) : o.desktop, abilities: o.abilities.filter((a) => n.abilities.includes(a)), memoryMiB: n.memoryMiB,
+		packs: same ? n.packs : o.packs, desktop: same ? screenFor(n, [...o.layered ?? [], ...features, ...(o.desktop ? ["desktop"] : [])]) : o.desktop, abilities: o.abilities.filter((a) => n.abilities.includes(a)), memoryMiB: n.memoryMiB,
 	};
 	// The machine has all of it already.
 	if (JSON.stringify(merged) === JSON.stringify({ ...o, golden: null })) return old;

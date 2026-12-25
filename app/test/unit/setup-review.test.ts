@@ -185,7 +185,7 @@ for (const adding of [true, false]) for (const command of [false, true]) {
 		await runChange({
 			system: { features: { editor: { packages: command ? [] : ["editor"], needs: [], ...(command ? { on: ["enable"], off: ["disable"] } : {}) } } },
 			record: () => host, machine: () => m, stop: new AbortController().signal, pause: async () => {},
-			ops: { can: () => false, run: write, order: write, present: async names => (ram ? names : []) },
+			file: async () => null, ops: { can: () => false, run: write, install: write, order: write, present: async names => (ram ? names : []) },
 			set: async x => {
 				host = structuredClone({ ...host, ...x });
 				commits.push([host.features.includes("editor"), disk]);

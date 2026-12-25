@@ -182,6 +182,9 @@ async function layers(system, id, artifact) {
 		}
 	}
 	if (!Object.keys(need).length) fail(`the artifact ${artifact} of run ${id} has no selection for ${system}`);
+	// The package of the desktop, from the same files as its layer: for a Linux that is there already (app/src/setup/bring.ts).
+	const deb = "bunix-desktop.deb";
+	if (existsSync(join(dir, deb)) && need["desktop.erofs"]) for (const n of [deb, deb.replace(/deb$/, "version")]) need[n] = `${system}-${n}`;
 	for (const [n, as] of Object.entries(need)) linkSync(join(dir, n), join(out, as));
 	const { site, files } = lock.release, old = Object.values(site.layers?.[system] ?? {});
 	(site.layers ??= {})[system] = Object.fromEntries(Object.entries(need).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -190,6 +193,9 @@ async function layers(system, id, artifact) {
 	writeFileSync(LOCK, `${JSON.stringify(lock, null, "\t")}\n`);
 }
 
+/** What has programs in it, so it names the run that made it (scripts/origin.mjs). */
+const BINARY = /\.(erofs|deb)$/;
+
 async function put(from, origin = null) {
 	if (!lock.release.url.endsWith("/testing")) fail("the inputs are not in the release testing: its files never change");
 	const names = readdirSync(from).filter((n) => n !== "SHA256SUMS" && statSync(join(from, n)).isFile()).sort();
@@ -197,7 +203,11 @@ async function put(from, origin = null) {
 	const tmp = mkdtempSync(join(tmpdir(), "inputs-"));
 	process.on("exit", () => { spawnSync("chmod", ["-R", "u+w", tmp]); rmSync(tmp, { recursive: true, force: true }); });
 	mkdirSync(join(tmp, "x"));
-	for (const n of names) if (n.endsWith(".erofs")) run(process.env.FSCK_EROFS ?? "fsck.erofs", [`--extract=${join(tmp, "x", n)}`, join(from, n)], { stdio: ["ignore", "ignore", "inherit"] });
+	// What is compressed is opened for the scan of private names.
+	for (const n of names) {
+		if (n.endsWith(".erofs")) run(process.env.FSCK_EROFS ?? "fsck.erofs", [`--extract=${join(tmp, "x", n)}`, join(from, n)], { stdio: ["ignore", "ignore", "inherit"] });
+		if (n.endsWith(".deb")) run("dpkg-deb", ["--raw-extract", join(from, n), join(tmp, "x", n)]);
+	}
 	// An archive of a public commit has nothing new in it: name it in SCANNED after you read its hits.
 	const read = (process.env.SCANNED ?? "").split(" ");
 	run(process.platform === "win32" ? "python" : "python3", ["-I", join(root, "scripts/private-names.py"), "--files", tmp, ...names.filter((n) => !read.includes(n)).map((n) => join(from, n))]);
@@ -205,11 +215,11 @@ async function put(from, origin = null) {
 	for (const n of names) {
 		const sum = await sha256(join(from, n)), size = statSync(join(from, n)).size;
 		if (files[n]?.sha256 === sum) {
-			if (origin && n.endsWith(".erofs")) files[n].origin = origin;
+			if (origin && BINARY.test(n)) files[n].origin = origin;
 			continue;
 		}
 		const asset = `${sum.slice(0, 12)}-${n}`;
-		files[n] = { sha256: sum, size, asset, ...(origin && n.endsWith(".erofs") ? { origin } : {}) };
+		files[n] = { sha256: sum, size, asset, ...(origin && BINARY.test(n) ? { origin } : {}) };
 		if (there.has(asset)) continue;
 		copyFileSync(join(from, n), join(tmp, asset));
 		run("gh", ["release", "upload", "testing", "--repo", REPO, join(tmp, asset)]);

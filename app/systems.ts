@@ -3,7 +3,7 @@
 // of directories with ":" between them (Windows: ";"); the first one is what a new user gets.
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { isDigest, isFileName } from "./src/release.ts";
 import { validLayers } from "./systems/layers.ts";
@@ -23,6 +23,8 @@ interface Description {
 
 /** features.json of a system says how it does a feature, and features/catalog.json what it is for a person. Its sizes and its time come from the build. */
 export type FeatureSource = Omit<Feature, "layer" | "packs" | "bytes" | "space" | "seconds"> & { parts?: string[] };
+/** In features.json `own` names a file beside the layers of the system. Its hash takes that place, so a trial counts for these very bytes only. */
+type FeatureJson = Omit<FeatureSource, "group" | "needs" | "own"> & { own?: { file: string; brings: string[] } };
 /** What make-features.ts found, for one image: tried.json beside features.json. With another image nothing in it counts. */
 export interface FeatureResults {
 	image: string;
@@ -34,6 +36,8 @@ export const sourceHash = (f: FeatureSource): string => createHash("sha256").upd
 
 export interface Package {
 	id: string;
+	/** Packages of ours: the files by their hash. */
+	files: Map<string, string>;
 	image: string;
 	kernel: string;
 	/** The SHA-256 and the size that the description names. */
@@ -73,12 +77,25 @@ export function packages(): Package[] {
 		if (d.schema !== "podos-machine-1" || d.engine !== "unkernel" || !guest || !d.agent?.path) throw new Error(`${about}: not a description that this build knows`);
 		for (const op of ["ready", "serve", "stop"]) if (!(op in d.agent.limits)) throw new Error(`${about}: the guest program has no operation ${op}`);
 		for (const r of DISKS) if (!d.disks[r]) throw new Error(`${about}: the image has no disk ${r}`);
+		const files = new Map<string, string>();
 		return {
-			id, image: imageFile, kernel: kernelFile, root: d.root, features: withCatalog(dir, JSON.parse(script("features.json") ?? "{}") as Record<string, Omit<FeatureSource, "group" | "needs">>), triedFile: join(dir, "tried.json"), tried: JSON.parse(script("tried.json") ?? "null") as FeatureResults | null,
+			id, image: imageFile, kernel: kernelFile, root: d.root, files, features: withCatalog(dir, Object.fromEntries(Object.entries(JSON.parse(script("features.json") ?? "{}") as Record<string, FeatureJson>).map(([name, f]) => [name, ownFile(f, id, files)]))), triedFile: join(dir, "tried.json"), tried: JSON.parse(script("tried.json") ?? "null") as FeatureResults | null,
 			system: { ...own, guest, disks: DISKS, cmdline: d.cmdline, agent: d.agent },
 			build: { after: script("build/after.sh"), copy: script("build/copy.sh"), cached: script("build/cached.sh"), warm: script("build/warm.sh") },
 		};
 	});
+}
+
+/** A build without the file offers the feature in its layer only, as before the package. */
+function ownFile({ own, ...f }: FeatureJson, system: string, files: Map<string, string>): Omit<FeatureSource, "group" | "needs"> {
+	if (!own) return f;
+	const file = join(process.env.LAYERS ?? "", system, own.file);
+	if (!process.env.LAYERS || !existsSync(file)) return { ...f, packages: [] };
+	const part = createHash("sha256").update(readFileSync(file)).digest("hex");
+	files.set(part, file);
+	// package.sh writes beside the file: its version and the KiB that it takes.
+	const [version, kib] = readFileSync(file.replace(/deb$/, "version"), "utf8").trim().split(" ");
+	return { ...f, own: { part, brings: own.brings, version: version!, size: statSync(file).size, space: Number(kib) * 1024 } };
 }
 
 /** Whether the build can make a golden machine of it. Without `template`, all users would get the keys and the journal of the build. */
@@ -129,7 +146,7 @@ export function selectionInputs(p: Package, root?: string): { selection: Selecti
  * can be added and removed later, so they must have been tried too: with an
  * empty list the page would install nothing, and the build stops.
  */
-export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried">, selections: Selection[], trial: boolean): NonNullable<System["features"]> {
+export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried"> & Partial<Pick<Package, "files">>, selections: Selection[], trial: boolean): NonNullable<System["features"]> {
 	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
 	if (tried && tried.image !== p.root.sha256) console.log(`pack: the features of ${p.id} were tried with another image. They are left out: run make-features.ts.`);
 	const none = { bytes: 0, space: 0, seconds: 0 }, out: NonNullable<System["features"]> = {};
@@ -143,7 +160,7 @@ export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried"
 		// `parts` without packages: only a layer brings it.
 		if (!covered && (!has || f.parts && !f.packages.length)) continue;
 		const { parts: _, ...own } = f;
-		pending.set(id, { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: own.packages, layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 });
+		pending.set(id, { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: own.packages, layer: null, packs: [], bytes: (has?.bytes ?? 0) + (f.own ? statSync(p.files!.get(f.own.part)!).size : 0), space: has?.space ?? 0, seconds: has?.seconds ?? 0 });
 	}
 	// A dependency can follow its feature in the source file.
 	while (pending.size) {

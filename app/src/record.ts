@@ -30,7 +30,7 @@ export class RecordKeeper {
 
 	/** Try the kernel and the scripts of `newest` at the next start. The image of the machine stays. Null: it has them, or it did not start with them before. */
 	async renew(newest: Release, now: Release, machines: Machines, hold: <T>(fn: () => Promise<T>) => Promise<T>): Promise<Release | null> {
-		const next = onImage(newest, now, this.now.system), name = await digestOf(new TextEncoder().encode(JSON.stringify(next)));
+		const next = onImage(newest, now, this.now.system, this.now.features), name = await digestOf(new TextEncoder().encode(JSON.stringify(next)));
 		return await this.change(async (r) => name === r.release || name === r.refused ? null : hold(() => {
 			this.check();
 			return machines.tryRelease(r, next);

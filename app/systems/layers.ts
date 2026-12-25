@@ -36,16 +36,16 @@ export function layeredIn(p: System, features: readonly string[]): Pick<Selectio
 	return selectionFor(p, features) ?? { layers: [], features: [] };
 }
 
-/** Whether a machine with these features in its layers can show a desktop. Without one it needs no screen, and nothing of it is loaded. */
-export const screenFor = (p: System, layered: readonly string[]): System["desktop"] =>
-	layered.includes("desktop") || !requiredLayers(p, ["desktop"]).length ? p.desktop : null;
+/** Whether a machine with these features can show a desktop. Without one it needs no screen, and nothing of it is loaded. */
+export const screenFor = (p: System, features: readonly string[]): System["desktop"] =>
+	features.includes("desktop") || !p.features?.desktop?.own && !requiredLayers(p, ["desktop"]).length ? p.desktop : null;
 
-/** Keep only the parts that the selected machine can use. */
-export function withSelection(r: Release, system: string, s: Selection | null): Release {
+/** Keep only the parts that the selected machine can use. `features`: all of the machine, also those that are no layer. */
+export function withSelection(r: Release, system: string, s: Selection | null, features: readonly string[] = s?.features ?? []): Release {
 	const source: System = r.systems[system]!;
 	if (s && !source.selections?.includes(s)) throw Object.assign(new Error("the system has no such selection"), { code: "content-missing" });
-	if (!source.selections?.length && !s) return r;
-	const { selections: _, ...all } = source, plain = screenFor(source, s?.features ?? []) || !all.desktop ? all : { ...all, desktop: null };
+	const { selections: _, ...all } = source, plain = screenFor(source, features) || !all.desktop ? all : { ...all, desktop: null };
+	if (!source.selections?.length && plain === all) return r;
 	const chosen: System = s ? { ...plain, layers: s.layers, layered: s.features, golden: s.golden } : plain;
 	const keep = new Set(partsOf(chosen));
 	return { ...r, system, systems: { [system]: chosen }, parts: Object.fromEntries([...keep].map((d) => [d, r.parts[d]!])) };

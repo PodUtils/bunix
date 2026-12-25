@@ -8,8 +8,9 @@
 import { CodedError, type Code } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
-import type { GuestAgent } from "../release.ts";
+import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
+import { before, bring, desktopVersion, heal, INSTALL, LinuxSpaceError, newer } from "./bring.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -29,6 +30,7 @@ const CODES: Record<string, Code> = { network: "content-offline", full: "disk-fu
 
 /** A refusal of the guest that names the steps which did not work. */
 export class Refusal extends CodedError {
+	readonly inLinux = true;
 	readonly steps: string[];
 	readonly needed: string[];
 	constructor(a: SetupAnswer) {
@@ -107,6 +109,34 @@ export class SetupOps {
 		return a.packages as string[];
 	}
 
+	/** Install a feature. `file`: the bytes of a package of ours. The answer names the packages with their versions. */
+	async install(f: Pick<Feature, "packages" | "own">, file: (part: string) => Promise<Uint8Array>, on: (part: number) => void = () => {}): Promise<string[]> {
+		const { own } = f, m = this.#machine();
+		if (!own) return (await this.run("install", f.packages, on)).packages ?? [];
+		const bytes = await file(own.part);
+		await heal(m);
+		await before(m, own.brings);
+		const got = own.brings.length ? (await this.run("install", own.brings, (part) => on(part * 0.95))).packages ?? [] : [];
+		await bring(m, own, bytes);
+		await this.order(["/bin/sh", "-c", INSTALL, "sh", ...own.brings]);
+		on(1);
+		return [...got, ...f.packages];
+	}
+
+	/** A newer package of ours over what this Linux has. Only what it needs and does not have comes from the servers. */
+	async update(f: Pick<Feature, "packages" | "own">, file: (part: string) => Promise<Uint8Array>, on: (part: number) => void = () => {}): Promise<void> {
+		const own = f.own!, there = await this.present(own.brings);
+		try {
+			await this.install({ packages: f.packages, own: { ...own, brings: own.brings.filter((p) => !there.includes(p)) } }, file, on);
+		} catch (e) {
+			// Whatever the user answers, the old desktop or the new one is whole.
+			await heal(this.#machine()).catch(() => {});
+			throw e;
+		}
+		const has = await desktopVersion(this.#machine());
+		if (newer(own.version, has)) throw new CodedError("guest-refused", `the desktop is still ${has} and not ${own.version}`);
+	}
+
 	/** Linux itself says which of these packages it has. */
 	async present(names: string[], timeout = 60_000): Promise<string[]> {
 		const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", THERE, "sh", ...names], timeout });
@@ -123,7 +153,12 @@ export class SetupOps {
 
 	/** Switch something on or off, as root. */
 	async order(program: string[]): Promise<void> {
-		const end = await stream(this.#machine(), { file: "/usr/bin/env", args: program, silence: 120_000 }, (_, s) => this.onLine(s));
+		let spaceError = "";
+		const end = await stream(this.#machine(), { file: "/usr/bin/env", args: program, silence: 120_000 }, (fd, line) => {
+			if (fd === 2 && line.includes("No space left on device")) spaceError = line.slice(-300);
+			this.onLine(line);
+		});
+		if (spaceError && end.code !== 0) throw new LinuxSpaceError(spaceError);
 		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", `${program[0]} ended with ${end.code ?? "a signal"}`);
 	}
 

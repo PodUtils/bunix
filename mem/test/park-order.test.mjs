@@ -287,25 +287,35 @@ for (const why of ["event", "network"]) {
   });
 }
 
-for (const reason of ["job", "cancelled"]) {
+for (const reason of ["job", "cancelled", "network"]) {
   test("a refused park keeps pending writes on an untouched return: " + reason, async t => {
     const { Hold } = await import("../../disk/src/hold.ts");
     const hold = new Hold();
     hold.begin();
     let writes = 0;
     const pending = hold.pass(512, () => { writes++; });
+    const { GuestLink } = await import("../src/netlink.ts");
+    const { port1, port2 } = new MessageChannel();
+    const link = new GuestLink(port1, new Uint8Array(6));
+    port2.onmessage = ({ data }) => {
+      if (data.t === "pause") port2.postMessage({ t: "paused", id: data.id });
+    };
+    t.after(() => { port1.close(); port2.close(); });
     const vm = new Vm({ savesStopped: true }, { kernel: {} }, {}, () => {}, {
-      snap: { close() {} }, data: { hold }, more: [],
+      snap: { close() {} }, data: { hold }, more: [], link,
     });
     t.after(() => vm.close());
     const inspected = Promise.withResolvers(), answer = Promise.withResolvers();
-    vm.agent = { jobs() { inspected.resolve(); return answer.promise; } };
+    vm.agent = { jobs() { inspected.resolve(); return answer.promise; }, async idle() {} };
     const cancel = new AbortController();
-    const park = vm.freeze(cancel.signal, { park: true });
+    const park = vm.freeze(cancel.signal, { park: true, idleFrames: link.frames });
     await inspected.promise;
     if (reason === "cancelled") cancel.abort(new Error("the page cancelled park"));
+    if (reason === "network") link.send(Uint8Array.of(1));
     answer.resolve(reason === "job" ? ["build"] : []);
-    await assert.rejects(park, reason === "job" ? { code: "guest-works" } : /the page cancelled park/);
+    const errors = { job: { code: "guest-works" }, cancelled: /the page cancelled park/,
+      network: { code: "save-cancelled", detail: "network" } };
+    await assert.rejects(park, errors[reason]);
     assert.equal(writes, 0, "the refused operation released the guest write");
     assert.equal(hold.waits, true);
     vm.use();

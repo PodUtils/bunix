@@ -314,6 +314,8 @@ export class Vm {
 		if (o.park && !o.noJobs) await this.#mayPark(signal);
 		if (this.frozen || this.#freezing) throw new CodedError("state", "the machine is frozen");
 		signal?.throwIfAborted();
+		const moved = () => o.idleFrames !== undefined && (this.#link?.frames ?? 0) !== o.idleFrames;
+		if (o.park && moved()) throw new CodedError("save-cancelled", "network");
 		if (!o.held) this.use();
 		this.#freezing = true;
 		this.#owner = o.park ? "park" : "call"; this.#needed = null;
@@ -324,8 +326,7 @@ export class Vm {
 		try {
 			const report = await this.#freeze(signal, o);
 			// The guest could still transmit after the host paused delivery.
-			const moved = o.idleFrames !== undefined && (this.#link?.frames ?? 0) !== o.idleFrames;
-			if (o.park && (moved || signal?.aborted)) {
+			if (o.park && (moved() || signal?.aborted)) {
 				this.thaw();
 				throw signal?.reason ?? new CodedError("save-cancelled", "network");
 			}
@@ -335,7 +336,6 @@ export class Vm {
 			this.#parking = null;
 		}
 	}
-
 	/** Ask the guest now: the last answer can be some seconds old. */
 	async #mayPark(signal?: AbortSignal): Promise<void> {
 		const agent = this.agent, jobs = agent && await waitGuest(() => agent.jobs().catch(() => undefined), signal, 1000);

@@ -14,6 +14,7 @@ import { asking, Messages, pause, TroubleBox } from "./asking.ts";
 import { choose, entry, singles } from "./choices.ts";
 import { chooser } from "./choose.ts";
 import { SetupOps } from "./guest.ts";
+import { heal } from "./bring.ts";
 import { changes, look, type Here } from "./here.ts";
 import { featureWords, list, systemWords, text } from "./words.ts";
 import { DARK, packageFile } from "./work.ts";
@@ -56,6 +57,8 @@ export class Programs {
 	/** After the start of Linux: go on with a change that was cut, and put a record of release three right. */
 	async start(session: Session): Promise<void> {
 		const { change, features = [] } = session.record, { features: all = {}, layered = [] } = session.system;
+		// Linux is in order again before the user does anything, also when they never go on with the change.
+		if (change && session.machine) await heal(session.machine).catch((e: Error) => this.app.note(`programs: ${e.message}`));
 		if (change) notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
 		else if (this.can && features.some((id) => all[id] && !changes(all[id]) && !all[id].onBase && !layered.includes(id))) await this.#look(session);
 	}

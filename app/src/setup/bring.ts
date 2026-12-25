@@ -21,6 +21,16 @@ printf %s "$1" | base64 -d >>${DIR}/package.new`;
 const WHOLE = `cd ${DIR} && echo "$1  package.new" | sha256sum -c --quiet && sync package.new && mv package.new package.deb || exit 1
 need=$(dpkg-deb -f package.deb Installed-Size) free=$(df -Pk / | awk 'NR == 2 { print $4 }')
 [ $((need + 4096)) -lt "$free" ] || { echo "No space left: the package needs $need KiB, and $free KiB are free." >&2; exit 28; }`;
+/**
+ * A cut while dpkg unpacks our file leaves a torn package. apt cannot get it
+ * again, because it comes from no server, and refuses everything until it is
+ * whole. The file is still here. The repair of the system itself goes first
+ * (guest-repair.service).
+ */
+const HEAL = `cd ${DIR} 2>/dev/null && [ -s package.deb ] || exit 0
+n=0; while pgrep -x 'dpkg|apt|apt-get' >/dev/null && [ $n -lt 120 ]; do sleep 1; n=$((n + 1)); done
+case $(dpkg-query -W -f '\${db:Status-Abbrev}' "$(dpkg-deb -f package.deb Package)" 2>/dev/null) in '' | un* | ii* | rc*) exit 0 ;; esac
+dpkg --force-depends --force-confold --force-confdef -i package.deb && dpkg --configure -a`;
 /** What came only for our package is not a choice of the user, so it goes with it. */
 export const INSTALL = `set -e
 cd ${DIR}
@@ -34,6 +44,8 @@ const sh = async (m: Machine, script: string, args: string[], timeout: number): 
 };
 
 export const before = (m: Machine, brings: string[]): Promise<void> => sh(m, BEFORE, brings, 60_000);
+/** Nothing is torn: nothing happens. */
+export const heal = (m: Machine): Promise<void> => sh(m, HEAL, [], 300_000);
 
 /** The file goes to Linux in pieces, and Linux compares its hash. */
 export async function bring(m: Machine, own: NonNullable<Feature["own"]>, bytes: Uint8Array): Promise<void> {

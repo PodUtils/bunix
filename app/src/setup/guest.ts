@@ -10,7 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { before, bring, INSTALL } from "./bring.ts";
+import { before, bring, heal, INSTALL } from "./bring.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -113,6 +113,7 @@ export class SetupOps {
 		const { own } = f, m = this.#machine();
 		if (!own) return (await this.run("install", f.packages, on)).packages ?? [];
 		const bytes = await file(own.part);
+		await heal(m);
 		await before(m, own.brings);
 		const got = (await this.run("install", own.brings, (part) => on(part * 0.95))).packages ?? [];
 		await bring(m, own, bytes);

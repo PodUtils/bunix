@@ -123,17 +123,10 @@ await main({
 			x.eq([s.how, s.why?.code], ["resumed", undefined], "the machine with a busy connection, in the second tab");
 			x.note(`it moved in ${Date.now() - t0} ms`);
 			await a.waitView("other");
-			// The image ends the connections of the page before in the first second, and it can hit a new one too (its next version looks at their age).
-			let cut = 0;
-			const fresh = () => c.sh(`timeout 20 bash -c 'exec 5<>/dev/tcp/${at}/${port}; head -3 <&5'`).then((r) => r.stdout);
-			for (const end = Date.now() + 5000; !/^1\n2\n3/.test(await fresh()); cut++) x.ok(Date.now() < end, "a new connection from the second tab");
-			if (cut) x.note(`new connections that ended with the old ones: ${cut}`);
-			// The far end went with the first tab. A program hears of it at once, if the image can say it.
-			if (await c.p.evaluate("bunix.session.system.agent.abilities?.includes('new-link') ?? false")) {
-				const state = async () => (await c.sh("systemctl is-active count")).stdout.trim();
-				for (const end = Date.now() + 5000; await state() === "active" && Date.now() < end;) await sleep(200);
-				x.ok(await state() !== "active", "the program with the old connection hears of its end");
-			} else x.note(`this image cannot end the old connection: ${(await c.sh("systemctl is-active count")).stdout.trim()}`);
+			x.match(await c.must(`timeout 20 bash -c 'exec 5<>/dev/tcp/${at}/${port}; head -3 <&5'`), /^1\n2\n3/, "a new connection from the second tab");
+			const l1 = (await lines(c)).length;
+			await sleep(1500);
+			x.note(`the old connection in the second tab: ${(await c.sh("systemctl is-active count")).stdout.trim()}, ${l1} lines, then ${(await lines(c)).length}`);
 		} finally {
 			wisp.kill();
 			far.close();

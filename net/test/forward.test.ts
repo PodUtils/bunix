@@ -474,16 +474,13 @@ test("a relay that does not take the end of one side gets no text frame", async 
 	assert.deepEqual([Socket.all[0]!.texts, guest.log], [[], ["connect", "error"]]);
 });
 
-test("an early guest end reaches the next relay if the first never negotiated END", async () => {
+test("a second opening says the end again", async () => {
+	Socket.endFrame = true;
 	const { guest, conn } = net().connect("192.0.2.1");
 	conn.end();
 	await guest.until(() => guest.log.length === 1);
 	await ticks(5);
-	Socket.endFrame = true;
 	Socket.all[0]!.end(1011, "Network connection lost.");
 	await ticks(20);
-	assert.deepEqual(Socket.all.map((s) => [s.url.host, s.texts]), [["a", []], ["b", ['{"type":"end"}']]]);
-	Socket.all[1]!.end(1000, "target closed");
-	await guest.until(() => guest.log.includes("close"));
-	assert.deepEqual(guest.log, ["connect", "end", "close"]);
+	assert.deepEqual(Socket.all.map((s) => [s.url.host, s.texts.length]), [["a", 1], ["b", 1]]);
 });

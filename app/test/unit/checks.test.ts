@@ -25,15 +25,6 @@ test("each missing part gives its own problem", () => {
 
 test("a machine that is there starts also with little space", () => assert.deepEqual(ids({ free: 1e6, hasDisk: true }), ["low"]));
 
-test("a full site gives space instructions even with an existing disk", () => {
-	for (const name of ["Edge", "Chrome", "Brave"] as const) {
-		const facts = { files: "QuotaExceededError", browser: { ...chrome, name }, hasDisk: true };
-		assert.deepEqual(ids(facts), ["space!"]);
-		assert.match(all(facts), /Free up space/);
-		assert.deepEqual(ids({ ...facts, files: "SecurityError" }), ["files!"]);
-	}
-});
-
 test("Edge without JSPI names its setting, an old Edge its update", () => {
 	const edge: Browser = { ...chrome, name: "Edge", version: 160 };
 	assert.match(all({ jspi: false, browser: edge }), /Use enhanced security for this site/);

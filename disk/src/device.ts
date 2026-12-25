@@ -4,8 +4,6 @@
 // It also decides when the disk does its housekeeping.
 
 import type { MaybePromise, SegDisk } from "./disk.ts";
-import { Hold } from "./hold.ts";
-import { sizeOf } from "./views.ts";
 import { BLOCK } from "./format.ts";
 import type { Source } from "./moment.ts";
 
@@ -32,8 +30,6 @@ export class SegDevice<D extends GuestDisk = SegDisk> {
 	readonly blockSize = BLOCK;
 	readonly persistent = true;
 	readonly readOnly = false;
-	/** The first changes of a guest that goes on from a save wait. */
-	readonly hold = new Hold();
 	/** Flushes that started, and the newest one that completed. */
 	flushSeq = 0;
 	#flushed = 0;
@@ -62,28 +58,22 @@ export class SegDevice<D extends GuestDisk = SegDisk> {
 
 	write(off: number, views: Uint8Array[]): MaybePromise<void> {
 		this.#touch();
-		return this.hold.pass(sizeOf(views), () => this.disk.write(off, views));
+		return this.disk.write(off, views);
 	}
 
 	discard(off: number, len: number): MaybePromise<void> {
 		this.#touch();
-		return this.hold.pass(0, () => this.disk.discard(off, len));
+		return this.disk.discard(off, len);
 	}
 
 	writeZeroes(off: number, len: number): MaybePromise<void> {
 		this.#touch();
-		return this.hold.pass(0, () => this.disk.writeZeroes(off, len));
+		return this.disk.writeZeroes(off, len);
 	}
 
 	flush(): MaybePromise<void> {
 		this.#touch();
-		// Its number is the one of the request, and not of the moment when it goes on.
-		const seq = ++this.flushSeq;
-		return this.hold.pass(0, () => this.#flush(seq));
-	}
-
-	#flush(seq: number): MaybePromise<void> {
-		const wait = this.disk.flush();
+		const seq = ++this.flushSeq, wait = this.disk.flush();
 		if (wait) return wait.then(() => this.#done(seq));
 		this.#done(seq);
 	}

@@ -24,7 +24,6 @@ hooks.deregister();
 test("ordinary thaw cannot invalidate a successful unload acknowledgement", async () => {
   globalThis.testVm = {
     frozen: true,
-    use() {},
     report: {},
     kernel: { exited: new Promise(() => {}) },
     startAgent: async () => {},

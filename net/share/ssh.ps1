@@ -19,12 +19,10 @@
     # ProxyCommand: the ssh of Windows gives that one pipe for both ways, and a
     # read of it that waits stops each write.
     $road = {
-        param($Socket, $Listener, $Bridge)
-        $ErrorActionPreference = 'Stop'
+        param($Socket, $Listener)
         $none = [Threading.CancellationToken]::None
         $client = $Listener.AcceptTcpClient(); $Listener.Stop(); $client.NoDelay = $true
         $net = $client.GetStream()
-        $net.WriteTimeout = 300000
         $down = New-Object byte[] 65536; $up = New-Object byte[] 32768
         $segment = New-Object ArraySegment[byte] -ArgumentList (, $down)
         try {
@@ -32,20 +30,16 @@
             $receive = $Socket.ReceiveAsync($segment, $none); $read = $net.ReadAsync($up, 0, $up.Length); $send = $null; $ended = $false
             while ($true) {
                 # A read and a send never wait together: the next read starts when the send is over.
-                $tasks = @($receive)
-                if ($null -ne $read) { $tasks += $read }
-                elseif ($null -ne $send) { $tasks += $send }
-                if ([Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]$tasks, 300000) -lt 0) { throw 'The connection stopped making progress.' }
+                if ($null -ne $read) { $null = [Threading.Tasks.Task]::WaitAny(@($receive, $read)) }
+                elseif ($null -ne $send) { $null = [Threading.Tasks.Task]::WaitAny(@($receive, $send)) }
+                else { $receive.Wait() }
                 if ($null -ne $send -and $send.IsCompleted) {
                     $null = $send.GetAwaiter().GetResult(); $send = $null
                     if (-not $ended) { $read = $net.ReadAsync($up, 0, $up.Length) }
                 }
                 if ($receive.IsCompleted) {
                     $r = $receive.GetAwaiter().GetResult()
-                    if ($r.MessageType -eq 'Close') {
-                        if ([int]$r.CloseStatus -ne 1000) { throw 'The relay ended the connection with an error.' }
-                        break
-                    }
+                    if ($r.MessageType -eq 'Close') { break }
                     if ($r.MessageType -eq 'Binary') { $net.Write($down, 0, $r.Count) }
                     $receive = $Socket.ReceiveAsync($segment, $none)
                 }
@@ -55,10 +49,6 @@
                     else { $ended = $true; $send = $Socket.CloseOutputAsync('NormalClosure', '', $none) }
                 }
             }
-        } catch {
-            $Bridge.Failed = $true
-            $Socket.Abort()
-            $client.Client.LingerState = New-Object Net.Sockets.LingerOption $true, 0
         } finally { $client.Close() }
     }
 
@@ -68,29 +58,9 @@
     function Get-Field($Value) { $b = if ($Value -is [string]) { [Text.Encoding]::ASCII.GetBytes($Value) } else { [byte[]]$Value }; , (Join-Bytes @((Get-Number $b.Length), $b)) }
     function Get-Hex([byte[]]$Bytes) { -join ($Bytes | ForEach-Object { $_.ToString('x2') }) }
 
-    function Test-RelayReady($Socket) {
-        $word = New-Object byte[] 4096
-        $used = 0
-        $limit = New-Object Threading.CancellationTokenSource
-        try {
-            $limit.CancelAfter(20000)
-            do {
-                if ($used -ge $word.Length) { return $false }
-                $part = New-Object ArraySegment[byte] -ArgumentList $word, $used, ($word.Length - $used)
-                $r = $Socket.ReceiveAsync($part, $limit.Token).GetAwaiter().GetResult()
-                if ($r.MessageType -ne 'Text') { return $false }
-                $used += $r.Count
-            } until ($r.EndOfMessage)
-            $hello = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($word, 0, $used)) -ErrorAction Stop
-            return ($hello -is [PSCustomObject] -and $hello.type -is [string] -and $hello.type -ceq 'ready')
-        } finally { $limit.Dispose() }
-    }
-
-    $sftp = $env:BUNIX_SFTP -eq '1'
-    $tool = if ($sftp) { 'sftp.exe' } else { 'ssh.exe' }
-    $program = Join-Path $env:SystemRoot "System32\OpenSSH\$tool"
-    if (-not (Test-Path $program)) { $program = (Get-Command $tool -ErrorAction SilentlyContinue).Source }
-    if (-not $program) { Write-Host "This PC needs $tool. Open Settings, search for 'Optional features', and add 'OpenSSH Client'."; $global:LASTEXITCODE = 65; return }
+    $ssh = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
+    if (-not (Test-Path $ssh)) { $ssh = (Get-Command ssh.exe -ErrorAction SilentlyContinue).Source }
+    if (-not $ssh) { Write-Host 'This PC has no ssh. Open Settings, search for "Optional features", and add "OpenSSH Client". Then paste the line again.'; $global:LASTEXITCODE = 65; return }
     $code = $env:BUNIX_CODE
     if (-not $code) {
         $typed = Read-Host 'Paste the code from bunix, then Enter' -AsSecureString
@@ -121,7 +91,9 @@
     try {
         if (-not $ws.ConnectAsync([Uri]"wss://$relay/v1/connect/p-$(Get-Hex $b[1..16])", $none).Wait(20000)) { throw 'late' }
         $problem = 'bunix is not reachable now. Is its tab open?'
-        if (Test-RelayReady $ws) { $problem = '' }
+        $word = New-Object byte[] 4096
+        $first = $ws.ReceiveAsync((New-Object ArraySegment[byte] -ArgumentList (, $word)), $none)
+        if ($first.Wait(20000) -and $first.Result.MessageType -eq 'Text' -and $first.Result.EndOfMessage -and [Text.Encoding]::UTF8.GetString($word, 0, $first.Result.Count) -match '"type"\s*:\s*"ready"') { $problem = '' }
     } catch { if ($_.Exception.ToString() -match '403') { $problem = 'This code has ended. Make a new one in bunix: bunix-share ssh' } }
     if ($problem) { $ws.Dispose(); Write-Host $problem; $global:LASTEXITCODE = 69; return }
 
@@ -145,32 +117,24 @@
         $listener.Start(1)
         $port = $listener.LocalEndpoint.Port
         $pump = [PowerShell]::Create()
-        $bridge = [hashtable]::Synchronized(@{ Failed = $false })
-        $null = $pump.AddScript($road.ToString()).AddArgument($ws).AddArgument($listener).AddArgument($bridge)
+        $null = $pump.AddScript($road.ToString()).AddArgument($ws).AddArgument($listener)
         $null = $pump.BeginInvoke()
         # The end of a link shows after 5 minutes; a silent one stays (the relay ends it after 3).
-        $options = @('-F', 'none', '-o', "Port=$port", '-i', "$dir\key", '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
+        $options = @('-F', 'none', '-p', $port, '-i', "$dir\key", '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
             '-o', "UserKnownHostsFile=`"$dir\known`"", '-o', 'GlobalKnownHostsFile=none', '-o', 'HostKeyAlias=bunix', '-o', 'StrictHostKeyChecking=yes',
             '-o', 'BatchMode=yes', '-o', 'PreferredAuthentications=publickey', '-o', 'ConnectTimeout=30', '-o', 'LogLevel=ERROR', '-o', 'ServerAliveInterval=150', '-o', 'ServerAliveCountMax=2', "$user@127.0.0.1")
-        if ($sftp) {
-            # Keep at most four 32 KiB file requests outstanding in this session.
-            $options = @('-R', '4', '-B', '32768') + $options
-            if ($env:BUNIX_SFTP_BATCH) { $options = @('-b', $env:BUNIX_SFTP_BATCH) + $options }
-        } elseif ($env:BUNIX_RUN) { $options += $env:BUNIX_RUN }
+        if ($env:BUNIX_RUN) { $options += $env:BUNIX_RUN }
         # As a process of its own it has the console and the raw bytes: PowerShell would read its output as text.
-        $start = New-Object Diagnostics.ProcessStartInfo $program, (($options | ForEach-Object { '"' + ("$_" -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }) -join ' ')
+        $start = New-Object Diagnostics.ProcessStartInfo $ssh, (($options | ForEach-Object { '"' + ("$_" -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }) -join ' ')
         $start.UseShellExecute = $false
         $start.EnvironmentVariables.Remove('BUNIX_CODE')
         $run = [Diagnostics.Process]::Start($start)
         $run.WaitForExit()
         $global:LASTEXITCODE = $run.ExitCode
-        if ($bridge.Failed -and $global:LASTEXITCODE -eq 0) { $global:LASTEXITCODE = 69 }
-        $run.Dispose()
     } finally {
         $ws.Abort()
         if ($listener) { $listener.Stop() }
         if ($pump) { $pump.Stop(); $pump.Dispose() }
-        $ws.Dispose()
         Remove-Item -Recurse -Force -LiteralPath $dir -WhatIf:$false -Confirm:$false
     }
 }

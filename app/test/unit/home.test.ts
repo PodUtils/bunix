@@ -28,7 +28,7 @@ const fixture = `
 	});
 	const machines = { list: async () => [first, second], unfinished: async () => [] };
 	const app = {
-		machines, session, offered: { copy: false, place: false }, page: location.href, base: location.href, note() {}, look: { machine() {} },
+		machines, session, page: location.href, base: location.href, note() {}, look: { machine() {} },
 		open(r) { opened.push(r.id); document.body.dataset.selection = "opened"; return new Promise(() => {}); },
 		fail(f) { throw new Error(f.detail); }
 	};

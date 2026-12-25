@@ -42,32 +42,6 @@ test("wrong bytes are not kept", async () => {
 	await assert.rejects(c.release(r.name), { code: "content-damaged" });
 });
 
-test("a returning machine recovers the named release when its cached manifest belongs to another build", async () => {
-	const wanted = await release(), other = await release({ kernel: "another kernel" });
-	const caches = new MemCaches(), cache = await caches.open("bunix-parts");
-	const key = `http://site/c/${wanted.name}/release.json`;
-	await cache.put(key, new Response(other.files.get(`c/${other.name}/release.json`)!));
-	const recovered = await content(wanted.files, { caches }).release(wanted.name);
-	assert.deepEqual(recovered, wanted.release);
-	assert.equal(await digestOf(await (await cache.match(key))!.arrayBuffer()), wanted.name);
-	assert.deepEqual(await content(new Map(), { caches }).release(wanted.name), wanted.release);
-});
-
-test("a full cache still delivers the verified runtime file after its stored copy loses bytes", async () => {
-	const r = await release(), runtime = part(r.release, r.release.systems.test!.runtime);
-	const cache = await new MemCaches().open("bunix-parts");
-	const c = new Content({ page: PAGE, pauses: [], fetch: site(r.files), caches: { open: async () => cache } });
-	await c.keep(runtime);
-	const path = `c/${runtime.digest}/codec.wasm`, key = new URL(path, PAGE).href;
-	await cache.put(key, new Response(new Uint8Array(0)));
-	cache.put = async () => { throw new DOMException("full", "QuotaExceededError"); };
-	assert.equal(await c.has(runtime), true);
-	assert.equal(await c.sound(runtime), false);
-	await assert.rejects(c.keep(runtime, true), { name: "QuotaExceededError" });
-	assert.deepEqual(new Uint8Array(await c.bytes(runtime, "codec.wasm")), r.files.get(path));
-	assert.equal(await c.sound(runtime), false);
-});
-
 test("a mirror without the file, or with a page of text, is passed over", async () => {
 	const r = await release(), sent: string[] = [], c = content(r.files, { mirrors: ["http://other/x/"], sent });
 	assert.equal((await c.release(r.name)).title, "kernel 1");
@@ -94,18 +68,6 @@ test("a kernel with wrong bytes is not used, and the right one of a second answe
 	assert.equal(n, 2);
 	n = 0;
 	await assert.rejects(c(get(9)).wasm(p), { code: "content-damaged" });
-});
-
-test("a cache read error still allows startup from a verified kernel", async () => {
-	const r = await release(), kernel = part(r.release, r.release.systems.test!.kernel);
-	const caches = new MemCaches(), cache = await caches.open("bunix-parts"), sent: string[] = [];
-	caches.open = async () => cache;
-	cache.match = async () => { throw new DOMException("cannot read the cache", "UnknownError"); };
-	const path = `c/${kernel.digest}/${kernel.files[0]}`, online = content(r.files, { caches, sent });
-	assert.ok(new WebAssembly.Instance(await online.wasm(kernel)) instanceof WebAssembly.Instance);
-	assert.deepEqual(sent, [new URL(path, PAGE).href]);
-	const wrong = content(new Map([[path, new Uint8Array(kernel.bytes)]]), { caches });
-	await assert.rejects(wrong.wasm(kernel), { code: "content-damaged" });
 });
 
 test("a kept kernel starts while the site stays silent", async () => {

@@ -394,6 +394,9 @@ code has a process ID and a virtual address. The report includes unknown
 samples and the number the kernel dropped. Sampling gives instruction
 shares. It does not measure seconds or the cost of a guest instruction.
 Use the ordinary site for the time and memory gates.
+To check the sampler on a diagnostic site, set `OUT` to that site and run
+`node aot/test/firefox-worker-test.mjs sample`. This starts a guest and
+checks a real interval with zero dropped samples.
 
 To select code for the drawn window, set `FIREFOX_SAMPLE_UNTIL=toolbar`
 and use a fresh `FIREFOX_SAMPLES` directory. The test stops the sampler
@@ -452,6 +455,10 @@ bundle command above. Keep the same site for both cases.
 node aot/test/firefox-start.mjs 1 network-control
 node aot/test/firefox-start.mjs 1 no-network
 ```
+
+To check the worker independently of a Firefox launch, run
+`node aot/test/firefox-worker-test.mjs network` on the network trial site.
+It tests both card settings, a repeated operation and reconnection.
 
 Both cases check that the virtual gateway replies, stops replying when the
 card drops frames, and replies again. At the first click the test starts

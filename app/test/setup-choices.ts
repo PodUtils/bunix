@@ -91,6 +91,29 @@ async function light(x: Bench): Promise<void> {
 	await works(x, t, []);
 }
 
+/**
+ * The time on the first page is that of the line, also when the page has much
+ * to do while the pieces come. Then it reads all bytes in one go at the end,
+ * and by its own clock the line looks many times too quick, or like none.
+ */
+async function busy(x: Bench): Promise<void> {
+	const said: string[] = [];
+	for (const ms of [0, 2500]) {
+		const t = await x.tab(`(() => { const real = fetch; let once = ${ms}; globalThis.fetch = (...a) => {
+			const r = real(...a);
+			if (once && /1024k-0001$/.test(String(a[0]?.url ?? a[0]))) { const n = once; once = 0; setTimeout(() => { for (const end = performance.now() + n; performance.now() < end;); }, 30); }
+			return r;
+		}; })()`);
+		await until(t, "the first page", "document.getElementById('setup').dataset.page === 'welcome'", 60_000);
+		await until(t, "the time on it", "/ Setup takes /.test(document.getElementById('setup-offer').textContent)", 30_000).catch(() => {});
+		said.push(await t.p.evaluate("/ Setup takes ([^.]*)/.exec(document.getElementById('setup-offer').textContent)?.[1] ?? 'no time'") as string);
+		await t.p.close();
+	}
+	x.note(`at rest: ${said[0]}; busy: ${said[1]}`);
+	x.match(said[0]!, /minutes/, "2 MB a second");
+	x.eq(said[1], said[0], "the time when the page is busy");
+}
+
 const LOOK = "/home/user/.config/bunix/look.conf";
 /** The desktop opens as the page has shown it: dark on a dark page, and with no word about it on a light one. */
 async function dark(x: Bench): Promise<void> {
@@ -116,4 +139,4 @@ async function dark(x: Bench): Promise<void> {
 	(x as { dir: string }).dir = dir;
 }
 
-export const choices: Record<string, Case> = { everything: { run: everything }, light: { options: { rate: LINE }, run: light }, dark: { run: dark } };
+export const choices: Record<string, Case> = { everything: { run: everything }, light: { options: { rate: LINE }, run: light }, busy: { options: { rate: 2e6 }, run: busy }, dark: { run: dark } };

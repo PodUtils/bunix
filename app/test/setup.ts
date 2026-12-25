@@ -12,6 +12,7 @@
 //   late      the line goes away while Linux starts, and while it installs a program
 //   early     a slow line: Linux is ready before all of it is here, and later it starts without internet
 //   away      the long download on a slow line: the progress goes on, and a closed or killed tab goes on where it was
+//   busy      the time on the first page is that of the line, also when the page has much to do
 //   light     "text only" on the first page: its size beside the button, and a Linux without a desktop
 //   hole      two pieces of the image do not come: setup waits for the one that it needs, and nobody is asked; without the other one
 //             Linux is ready, and the page does not promise a start without internet until it is there

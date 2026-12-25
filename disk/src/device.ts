@@ -5,7 +5,7 @@
 
 import type { MaybePromise, SegDisk } from "./disk.ts";
 import { retain, retire, sameContents } from "./points.ts";
-import { LayerDisk } from "./layer.ts";
+import type { RetainedMap } from "./retained.ts";
 import { Hold } from "./hold.ts";
 import { sizeOf } from "./views.ts";
 import { BLOCK } from "./format.ts";
@@ -20,7 +20,9 @@ const IDLE = 300;
 const BUSY = 1000;
 
 /** What the device needs of a disk: a SegDisk, or a layer over a file of the user (layer.ts). */
-export type GuestDisk = Pick<SegDisk, "name" | "size" | "point" | "read" | "write" | "discard" | "writeZeroes" | "flush" | "sealLater" | "maintain" | "retry" | "info" | "stop" | "close"> & (SegDisk | Source);
+export type GuestDisk = Pick<SegDisk, "name" | "size" | "point" | "read" | "write" | "discard" | "writeZeroes" | "flush" | "sealLater" | "maintain" | "retry" | "info" | "stop" | "close"> & (SegDisk | Source) & {
+	sameRetainedContents?(saved: RetainedMap): Promise<boolean>;
+};
 
 export interface DeviceState {
 	name: string;
@@ -142,7 +144,7 @@ export class SegDevice<D extends GuestDisk = SegDisk> {
 	async openSnapshotPoint(saved: Readonly<DeviceState>) {
 		const live = this.snapshotState();
 		if (!saved.point || saved.identity !== live.identity || saved.gen >= live.gen) return null;
-		if (!await sameContents(this.#top, saved.gen, saved.point, this.disk instanceof LayerDisk ? this.disk : undefined)) return null;
+		if (!await sameContents(this.#top, saved.gen, saved.point, this.disk.sameRetainedContents?.bind(this.disk))) return null;
 		// Only this handle reports the equivalent generation. A write changes it at once.
 		return {
 			activate: () => {

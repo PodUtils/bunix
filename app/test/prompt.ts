@@ -12,13 +12,19 @@ assert.ok(Number.isSafeInteger(count) && count > 0, "COUNT must be a positive in
 
 /** Resize reaches the guest asynchronously. A second fit can occur during stty. */
 async function checkTtySize(t: Tab): Promise<void> {
-	let guest = "", screen = "";
-	for (let attempt = 0; attempt < 3; attempt++) {
-		guest = await t.must("stty size </dev/hvc0");
+	const deadline = performance.now() + 30_000;
+	let guest: string, screen = "", sameSizeReads = 0;
+	do {
+		const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
+		guest = await t.must("stty size </dev/hvc0", undefined, remaining);
 		const { rows, cols } = await t.p.evaluate("bunix.screen.size") as { rows: number; cols: number };
-		screen = `${rows} ${cols}`;
+		const live = `${rows} ${cols}`;
+		sameSizeReads = live === screen ? sameSizeReads + 1 : 1;
+		screen = live;
 		if (guest === screen) return;
-	}
+		if (sameSizeReads === 3) break;
+		await sleep(100);
+	} while (performance.now() < deadline);
 	assert.equal(guest, screen, "the guest TTY follows the terminal size");
 }
 

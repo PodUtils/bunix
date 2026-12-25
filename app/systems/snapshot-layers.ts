@@ -2,6 +2,8 @@
 import { openAsBlob } from "node:fs";
 import { ImageReader } from "../../disk/src/pack.ts";
 import { GoldenReader } from "../src/golden.ts";
+import type { SnapMeta } from "../../mem/src/guard.ts";
+import type { System } from "../src/release.ts";
 import { sameList } from "./layers.ts";
 
 /** Read the two headers from the binary that will be served. */
@@ -14,6 +16,11 @@ export async function snapshotDisk(file: string) {
 	} finally {
 		reader.cancel();
 	}
+}
+
+/** A new machine must have the hardware that the saved kernel saw. */
+export function hardwareFits(meta: Pick<SnapMeta, "cpus" | "memoryBytes">, diskBytes: number, system: Pick<System, "cpus" | "memoryMiB" | "diskGiB">): boolean {
+	return meta.cpus === system.cpus && meta.memoryBytes === system.memoryMiB * 2 ** 20 && diskBytes === system.diskGiB * 2 ** 30;
 }
 
 export async function snapshotLayers(file: string, expected: string[], diskGiB: number): Promise<string[]> {

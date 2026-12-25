@@ -23,7 +23,7 @@ import { withEarly } from "./early.ts";
 import type { Published } from "./src/releases.ts";
 import type { Site } from "./src/site.ts";
 import { memoryFor } from "./src/setup/catalog.ts";
-import { snapshotDisk } from "./systems/snapshot-layers.ts";
+import { hardwareFits, snapshotDisk } from "./systems/snapshot-layers.ts";
 import { abiOf, sameList, withSelection } from "./systems/layers.ts";
 import { canBeGolden, featuresOf, packages, publishedSelections } from "./systems.ts";
 
@@ -174,10 +174,10 @@ for (const p of all) {
 		const g = JSON.parse(readFileSync(join(dir, "golden.json"), "utf8"));
 		const saved = await snapshotDisk(file), inside = saved.head;
 		if (trialSelection) g.layers = inside.layers;
-		if (saved.bytes !== diskGiB * 2 ** 30 || inside.image !== image || !sameList(inside.layers ?? [], layers)
-			|| inside.meta.kernelId !== kernel || inside.meta.abi !== g.abi || inside.meta.memoryBytes !== memory * 2 ** 20
+		if (!hardwareFits(inside.meta, saved.bytes, { cpus: p.system.cpus, memoryMiB: memory, diskGiB }) || inside.image !== image || !sameList(inside.layers ?? [], layers)
+			|| inside.meta.kernelId !== kernel || inside.meta.abi !== g.abi
 			|| g.kernel !== kernel || g.abi !== abiOf({ image, layers, restoreAbi }) || g.image !== image || g.memoryMiB !== memory || !Array.isArray(g.layers ?? []) || !sameList(g.layers ?? [], layers)) {
-			console.log(`pack: the golden machine of ${p.id} does not match its disks, kernel or memory.`);
+			console.log(`pack: the golden machine of ${p.id} does not match its disks, kernel, CPU count or memory.`);
 			return fallback;
 		}
 		return { golden: large("golden", "prompt", file, { first: g.disk, ...(layers.length ? { memoryMiB: memory } : {}) }), needs: g.needs ?? fallback.needs };

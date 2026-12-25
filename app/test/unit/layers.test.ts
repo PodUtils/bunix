@@ -278,3 +278,12 @@ test("a fresh setup takes only the golden for its selected disks and sizes", asy
 	assert.equal(setupGolden(site, "test", []), null);
 	assert.deepEqual(layeredCost(site, { ...recipe, features: [] }), costOf(site, { ...recipe, features: [] }));
 });
+
+test("a golden needs the CPU count, RAM and disk size of the machine", async () => {
+	const { hardwareFits } = await import("../../systems/snapshot-layers.ts");
+	const saved = { cpus: 1, memoryBytes: 768 * 2 ** 20 }, bytes = 32 * 2 ** 30;
+	const machine = { cpus: 1, memoryMiB: 768, diskGiB: 32 };
+	assert.ok(hardwareFits(saved, bytes, machine));
+	for (const change of [{ cpus: 2 }, { memoryMiB: 384 }, { diskGiB: 64 }])
+		assert.equal(hardwareFits(saved, bytes, { ...machine, ...change }), false);
+});

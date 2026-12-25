@@ -131,8 +131,8 @@ async function probe(tab) {
 async function cold(x, mode, choose = false) {
 	const a = await x.tab();
 	await a.waitView("setup");
-	const { id, volumes } = await imported(x, a), privateLayer = volumes[1];
-	x.ok(privateLayer?.tree && !x.s.release.parts[privateLayer.digest], "the site has no copy of this layer");
+	const { id, volumes } = await imported(x, a), privateVolume = volumes.at(-1);
+	x.ok(privateVolume?.tree && !x.s.release.parts[privateVolume.digest], "the site has no copy of this volume");
 	const check = "sha256sum ~/review-cold";
 	x.eq(await a.must("id -u", "user"), "1000", "ordinary guest user");
 	const sum = await a.must(`head -c 8192 /dev/urandom > ~/review-cold && sync && ${check}`, "user");
@@ -146,7 +146,7 @@ async function cold(x, mode, choose = false) {
 		return raw;
 	};
 	const raw = await inspect();
-	const size = await change(raw, privateLayer.tree, mode);
+	const size = await change(raw, privateVolume.tree, mode);
 	await raw.close();
 	const address = { url: `${x.s.url}?m=${id}` }, at = Date.now();
 	const b = await Tab.open(x.b, address);
@@ -178,23 +178,23 @@ async function cold(x, mode, choose = false) {
 		await x.b.gone();
 		await x.browser();
 		const restore = await inspect();
-		await change(restore, privateLayer.tree, "restore");
+		await change(restore, privateVolume.tree, "restore");
 		await restore.close();
 	}
 	const back = await Tab.open(x.b, address);
-	const seen = await back.waitRunning(180_000);
+	const seen = await back.mayStartAnew("the guest was powered off before the volume was changed", 180_000);
 	x.eq(seen.how, "booted", "restored machine cold-booted");
 	x.eq(await back.p.evaluate("bunix.record.id"), id, "original machine");
 	x.eq(await back.must(check, "user"), sum, "flushed user file after restoring the exact volume");
-	x.eq(await back.p.evaluate("[bunix.session.system.image, ...bunix.session.system.layers]"), volumes.map(v => v.digest), "original volume order");
-	x.note(`Restored ${privateLayer.digest}. The user's 8192 bytes matched.`);
+	x.eq(await back.p.evaluate("[bunix.session.system.image, ...(bunix.session.system.layers ?? [])]"), volumes.map(v => v.digest), "original volume order");
+	x.note(`Restored ${privateVolume.digest}. The user's 8192 bytes matched.`);
 	x.ok(outcome.state !== "running", "a guest needs every private system volume before automatic start");
 	x.ok(outcome.view === "problem" || outcome.dialog, "the page gave a refusal or an explicit choice within 120 seconds");
 	if (offered) x.ok(readHome, "the offered fallback opens the ordinary user's saved home");
 }
 
-/** Repair the private layer from a backup that predates the user's file. */
-async function repairFromBackup(x) {
+/** Repair a private volume from a backup that predates the user's file. */
+async function repairFromBackup(x, pageFault) {
 	const tab = await x.tab("delete globalThis.showDirectoryPicker");
 	await tab.waitView("setup");
 	const { id, volumes } = await imported(x, tab);
@@ -210,46 +210,69 @@ async function repairFromBackup(x) {
 		const { release, system } = bunix.session;
 		const named = d => ({ ...release.parts[d], digest: d });
 		const codec = await bunix.content.bytes(named(system.runtime), "codec.wasm");
-		return { worker: new URL("files-worker.js", bunix.base).href, base: [system.image, ...system.layers].map(named), codec: Array.from(new Uint8Array(codec)) };
+		return { worker: new URL("files-worker.js", bunix.base).href, base: [system.image, ...(system.layers ?? [])].map(named), codec: Array.from(new Uint8Array(codec)) };
 	});
 	await tab.p.evaluate("bunix.session.powerOff()");
 	await tab.waitFor("['off', 'gone'].includes(bunix.session?.state)");
 	await tab.p.close();
 	const raw = await x.b.ctx.newPage();
 	await raw.goto(new URL("config.json", x.s.url).href);
-	await change(raw, volumes[1].tree, "damaged");
-	await raw.evaluate(() => {
-		const input = document.createElement("input");
-		input.type = "file";
-		document.body.append(input);
-	});
-	await raw.setInputFiles("input[type=file]", backup);
-	const result = await raw.evaluate(async ({ worker, base, codec }) => {
-		const file = document.querySelector("input[type=file]").files[0];
-		const issue = t => new Promise((resolve, reject) => {
-			const w = new Worker(worker, { type: "module" });
-			w.onerror = e => { w.terminate(); reject(new Error(e.message)); };
-			w.onmessage = ({ data }) => {
-				if (data.t === "progress") return;
-				w.terminate();
-				if (data.t === "error") reject(new Error(data.error.detail));
-				else resolve(data.answer);
-			};
-			w.postMessage({ t, base, codec: Uint8Array.from(codec).buffer, file });
+	const damaged = volumes.length - 1;
+	x.ok(parts.base[damaged].own, "the damaged volume has no copy on the site");
+	await change(raw, volumes[damaged].tree, pageFault ?? "damaged");
+	const address = { url: `${x.s.url}?m=${id}` };
+	let back;
+	if (pageFault) {
+		await raw.close();
+		x.s.forget();
+		back = await Tab.open(x.b, address);
+		await back.waitFor("document.querySelector('dialog[open]') || document.body.dataset.view === 'problem' || globalThis.bunix?.session?.state === 'running'");
+		const state = await pageState(back);
+		x.ok(state.state !== "running", "repair must be available before the guest starts");
+		const reason = pageFault === "missing" ? /missing|can.t find|couldn.t find|not found/i : /damaged|corrupt|unreadable|couldn.t read/i;
+		x.match(state.words, reason, "explain the failed read");
+		x.match(state.words, damaged ? /layer|volume/i : /base|volume|system image/i, "identify the damaged system volume");
+		x.eq(x.s.asked.filter(path => path.startsWith(`/c/${volumes[damaged].digest}/`)), [], "no site request for private content");
+		const action = back.p.getByRole("button", { name: /repair|choose.*copy|open.*copy|restore.*copy/i });
+		const [picker] = await Promise.all([back.p.waitForEvent("filechooser"), action.click()]);
+		await picker.setFiles(backup);
+	} else {
+		await raw.evaluate(() => {
+			const input = document.createElement("input");
+			input.type = "file";
+			document.body.append(input);
 		});
-		return [await issue("check-own"), await issue("repair-own"), await issue("check-own")];
-	}, parts);
-	x.eq(result, [{ index: 1, digest: volumes[1].digest, reason: "damaged" }, true, null], "repaired the named volume");
-	await raw.close();
-	const back = await Tab.open(x.b, { url: `${x.s.url}?m=${id}` });
-	await back.waitRunning();
+		await raw.setInputFiles("input[type=file]", backup);
+		const result = await raw.evaluate(async ({ worker, base, codec }) => {
+			const file = document.querySelector("input[type=file]").files[0];
+			const issue = t => new Promise((resolve, reject) => {
+				const w = new Worker(worker, { type: "module" });
+				w.onerror = e => { w.terminate(); reject(new Error(e.message)); };
+				w.onmessage = ({ data }) => {
+					if (data.t === "progress") return;
+					w.terminate();
+					if (data.t === "error") reject(new Error(data.error.detail));
+					else resolve(data.answer);
+				};
+				w.postMessage({ t, base, codec: Uint8Array.from(codec).buffer, file });
+			});
+			return [await issue("check-own"), await issue("repair-own"), await issue("check-own")];
+		}, parts);
+		x.eq(result, [{ index: damaged, digest: volumes[damaged].digest, reason: "damaged" }, true, null], "repaired the named volume");
+		await raw.close();
+		back = await Tab.open(x.b, address);
+	}
+	const seen = await back.mayStartAnew("the guest was powered off before the repair");
+	x.eq(seen.how, "booted", "the repaired machine started from disk");
 	x.eq(await back.p.evaluate("bunix.record.id"), id, "original machine");
 	x.eq(await back.must("sha256sum ~/after-backup", "user"), sum, "the user file made after the backup survived");
 	x.note("The original guest read all 8192 bytes that were written after the whole backup.");
 }
 
 await main({
-	repair: { run: repairFromBackup },
+	repair: { run: x => repairFromBackup(x) },
+	"repair-page": { run: x => repairFromBackup(x, "damaged") },
+	"missing-page": { run: x => repairFromBackup(x, "missing") },
 	missing: { run: x => cold(x, "missing") },
 	damaged: { run: x => cold(x, "damaged") },
 	fallback: { run: x => cold(x, "missing", true) },

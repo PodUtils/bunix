@@ -111,7 +111,7 @@ const details = tab => tab.p.evaluate(() => {
 	const { system, record } = bunix.session;
 	return {
 		volumes: [system.image, ...system.layers ?? []],
-		own: record.own ?? null, family: system.family, title: system.title,
+		own: record.own ?? null, family: system.family, title: system.title, version: system.version,
 		ops: Object.keys(system.agent.limits).sort(),
 	};
 });
@@ -464,17 +464,17 @@ await main({
 		await a.waitView("setup");
 		const info = await start(x, a), before = await details(a);
 		x.eq(before.volumes, info.layers.map(v => v.sha256), "all native volumes before saving");
-		x.eq(before.own, "alpine", "source machine identity");
+		x.eq([before.own, before.family, before.title, before.version], [info.id, info.id, info.title, info.version], "source machine identity");
 		const sum = await a.must("head -c 8192 /dev/urandom >/home/user/review-file && sync && sha256sum /home/user/review-file", "user");
 		await a.waitFor("bunix.session.machine.stats?.offline");
 		await a.p.click("#m-save");
 		await a.p.click("#save-whole");
 		const download = a.p.waitForEvent("download", { timeout: 120_000 });
 		await a.p.click("#save-ok");
-		const file = join(x.dir, "alpine.bunix");
+		const file = join(x.dir, "whole.bunix");
 		await (await download).saveAs(file);
 		const head = await readEnvelope(await openAsBlob(file));
-		x.eq([head.about.image, ...head.about.layers], before.volumes, "volumes in the whole backup");
+		x.eq([head.about.image, ...(head.about.layers ?? [])], before.volumes, "volumes in the whole backup");
 		await a.p.evaluate("bunix.session.powerOff()");
 		await a.waitFor("['off', 'gone'].includes(bunix.session?.state)");
 
@@ -491,7 +491,7 @@ await main({
 			const after = await details(b);
 			x.eq(await b.must("sha256sum /home/user/review-file", "user"), sum, "user file on the destination");
 			x.eq(after.volumes, before.volumes, "volume order on the destination");
-			x.note("Cold boot on a fresh origin read the 8192-byte user file and matched all three volume identities.");
+			x.note("Cold boot on a fresh origin read the 8192-byte user file and matched all volume identities.");
 			x.eq(after, before, "distribution and available operations after opening the backup");
 		} finally {
 			await site.stop();

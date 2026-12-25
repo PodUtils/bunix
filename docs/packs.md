@@ -431,3 +431,7 @@ base case must request zero bytes and the extra case must receive the
 whole pack. The last column gives the median of the per-pair time
 differences in milliseconds. Keep an incomplete run's raw rows. Only
 complete pairs can supply a comparison.
+
+For the Windows series, set `FIREFOX_REQUIRE_EDGE=1`. The test checks
+Windows and the Edge browser identifier before it starts setup. Each
+round records the user agent, page build, release and selected packs.

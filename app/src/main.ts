@@ -380,6 +380,7 @@ export class App {
 			this.#notices.report(r, s.typed);
 		});
 		on<string>("state", (x) => this.#state(s, x));
+		on("boot-checked", () => this.typed.bootChecked());
 		on<MachineRecord>("proven", (r) => { if (!this.setup.busy) void this.#settle(r); });
 		on<Code>("off", (code) => {
 			this.screen?.clear();
@@ -440,12 +441,11 @@ export class App {
 		if (!filled) this.#fill(s);
 		s.machine?.resize(t.size.cols, t.size.rows);
 		t.focus();
-		this.typed.runs(s.how === "resumed");
+		if (s.how === "resumed") this.typed.open();
 		this.menu.watch(s);
 		const { visits: v } = s.record;
 		this.note(`${v.resumed} of ${v.resumed + v.started} visits before went on from the saved memory`);
 		showWithout(s.without, () => void s.restart());
-		// The saved machine did not match: say why its programs are gone.
 		if (!s.without.length && s.how === "booted" && s.why && !["snapshot-none", "snapshot-unwanted", "snapshot-other-disk"].includes(s.why.code)) notice("cold", ["snapshot-other-kernel", "snapshot-other-abi"].includes(s.why.code) ? words.newVersion : words.cold);
 	}
 

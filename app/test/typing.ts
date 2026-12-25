@@ -2,7 +2,7 @@
 // What a person does in the first seconds of a page, and what a test easily
 // forgets: typing at once, a click, a look at the status line.
 //
-//   node test/typing.ts [early] [before] [boot] [clipboard] [marked] [rest]
+//   node test/typing.ts [early] [before] [cold] [boot] [clipboard] [marked] [rest]
 
 import { readFileSync } from "node:fs";
 import { words } from "../src/words.ts";
@@ -96,6 +96,21 @@ await main({
 			return e.defaultPrevented;
 		})()`);
 		x.eq([await drop('d.items.add(new File(["x"], "a.txt"))'), await drop('d.setData("text/plain", "x")')], [true, false], "a dropped file does not replace the page, and a text is no file");
+	} },
+
+	/** The first command waits for login on a slow disk boot. Run with a whole-browser CPU quota. */
+	cold: { async run(x) {
+		const t = await x.tab();
+		await t.waitView("setup");
+		await t.p.evaluate("bunix.hooks.session = { cold: true }; void bunix.first()");
+		await t.waitFor('["steps", "machine"].includes(document.body.dataset.view)');
+		x.ok(!PROMPT.test(await t.text()), "the keys must arrive before the first prompt");
+		await press(t, "echo EARLY-$TERM");
+		x.eq((await t.waitRunning()).how, "booted", "the machine starts from disk");
+		const prompt = /user@[\w-]+:~\$/;
+		const screen = await t.waitText(prompt, 240_000);
+		x.ok(!screen.slice(0, screen.search(prompt)).includes("EARLY-"), "the guest echoes the command after login");
+		await t.waitText(/\nEARLY-xterm-256color\n/, 240_000);
 	} },
 
 	/** The same with a Linux that starts from its disk: the login throws nothing away. */

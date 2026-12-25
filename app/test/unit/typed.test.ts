@@ -24,7 +24,7 @@ test("keys and a paste from before the page wait for the shell, and come in thei
 	t.input("c");
 	assert.deepEqual(got, []);
 	assert.equal(shown.at(-1), words.typed("abx ⏎ yc"));
-	t.runs(true);
+	t.open();
 	assert.deepEqual([got, shown.at(-1), focus()], [["a", "b", "[x\ny]", "c"], "", 1]);
 	t.input("d");
 	key("e");
@@ -39,21 +39,22 @@ test("the terminal answers a program at once, also while the keys wait", () => {
 	assert.deepEqual(got, replies, "keys wait");
 });
 
-test("a Linux that starts from its disk gets the keys at its first prompt, or after some time", () => {
+test("a Linux that starts from its disk gets the keys at its first prompt, or after the guest boot check", () => {
 	const enc = (x: string) => new TextEncoder().encode(x), a = typed();
 	a.t.hold();
-	a.t.runs(false);
 	a.t.output(enc("[  OK  ] Reached target $ x\r\n"));
 	assert.deepEqual(a.got, []);
 	a.t.output(enc("user@debian:~\x1b[0m$ \x1b[K"));
 	assert.deepEqual(a.got, ["a"]);
+	a.t.bootChecked();
+	assert.equal(a.later.length, 0, "a recognized prompt needs no timer");
 	const b = typed();
 	b.t.hold();
-	b.t.runs(false);
+	b.t.bootChecked();
 	const old = b.later.shift()!;
 	// It starts again, and the time of the first start is over.
 	b.t.hold();
-	b.t.runs(false);
+	b.t.bootChecked();
 	old();
 	assert.deepEqual(b.got, []);
 	b.later.shift()!();
@@ -63,7 +64,7 @@ test("a Linux that starts from its disk gets the keys at its first prompt, or af
 test("a page without a Linux forgets the keys, and a password is not shown", () => {
 	const a = typed(), b = typed(true);
 	a.t.view("setup");
-	a.t.runs(true);
+	a.t.open();
 	assert.deepEqual([a.got, a.shown.at(-1)], [[], ""]);
 	b.key("b\x7fc");
 	assert.equal(b.shown.at(-1), words.typed("••"));

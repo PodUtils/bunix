@@ -7,7 +7,7 @@ import type { EarlyKeys, Taken } from "./keys-early.ts";
 import type { View } from "./ui.ts";
 import { words } from "./words.ts";
 
-/** A Linux that starts from its disk throws keys away until its login is there. This long at most (ms). */
+/** Time for an unfamiliar prompt after the guest boot check ends (ms). */
 const LONGEST = 15_000;
 /** The prompt of a shell, at the end of all output so far. */
 const PROMPT = /[$#%>] $/;
@@ -73,9 +73,9 @@ export class Typed {
 		this.#tail = "";
 	}
 
-	/** The machine runs. `resumed`: its shell goes on where it was. Else the keys wait for the first prompt. */
-	runs(resumed: boolean): void {
-		if (resumed) return this.open();
+	/** A prompt can have any form. Keep the console usable even if the guest boot check failed. */
+	bootChecked(): void {
+		if (this.#open) return;
 		const mine = this.#start;
 		(this.#o.later ?? ((fn, ms) => void setTimeout(fn, ms)))(() => { if (mine === this.#start) this.open(); }, LONGEST);
 	}

@@ -25,10 +25,8 @@ export type { SessionOptions, SessionState, Step } from "./session-options.ts";
 /** Faults in a row, each soon after a start, before the user must decide. */
 const FAULTS = 3, SOON_MS = 60_000;
 
-/**
- * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
- * proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), storage (StorageNote), fail (Fault).
- */
+/** Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
+ * boot-checked, proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), storage (StorageNote), fail (Fault). */
 export class Session extends EventTarget {
 	readonly o: SessionOptions;
 	readonly #record: RecordKeeper;
@@ -244,6 +242,8 @@ export class Session extends EventTarget {
 			if (!trial || (m.stats?.image?.stuckMs ?? 0) > 0) return this.#rest();
 			this.#close();
 			return this.#failed(faultOf(e));
+		} finally {
+			if (here()) this.#emit("boot-checked");
 		}
 		if (!here()) return;
 		// A service that failed is no fault of the release: the machine runs.

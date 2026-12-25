@@ -410,3 +410,24 @@ Firefox's normal first-start registration. Run both on fresh machines.
 The trial measures registration alone. It creates the files in writable
 storage. A profile in a shipped layer requires a separate installation
 test and a measurement of the compressed layer size.
+
+### Compare the base pack with an extra Firefox pack
+
+Build the ordinary page once. Package it in two separate site
+directories. Use the same inputs for each. In the second pack
+directory, keep every base pack with its original file name. Add the
+candidate as `zz-firefox.wasm` so it comes last. Do not bundle a
+diagnostic worker for this comparison.
+
+```sh
+python3 aot/test/firefox-compare.py "$BASE_SITE" "$EXTRA_SITE" --pairs 9
+```
+
+The command verifies both release manifests, the page files and the
+candidate digest. Each pair uses two new installations. It reverses
+the order on alternate pairs. Each installation runs all three
+launches. The test counts requests and bytes for the candidate. The
+base case must request zero bytes and the extra case must receive the
+whole pack. The last column gives the median of the per-pair time
+differences in milliseconds. Keep an incomplete run's raw rows. Only
+complete pairs can supply a comparison.

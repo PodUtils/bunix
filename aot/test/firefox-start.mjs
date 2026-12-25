@@ -295,6 +295,20 @@ for (let round = 1; round <= rounds; round++) {
     await desktop(t);
     samples.return.push(await showFirefox(x, t, 'return', round));
     await closeFirefox(t);
+    const digest = process.env.FIREFOX_COMPARE_PACK;
+    if (digest) {
+      assert.match(digest, /^[a-f0-9]{64}$/);
+      const selected = x.s.main.packs.includes(digest);
+      const requests = x.s.asked.filter(path => path.startsWith(`/c/${digest}/`)).length;
+      const bytes = x.s.sentOf(digest);
+      if (selected) {
+        assert.ok(requests > 0 && bytes >= x.s.release.parts[digest].bytes, 'candidate pack was not delivered');
+      } else {
+        assert.equal(requests, 0, 'unselected pack requested');
+        assert.equal(bytes, 0, 'unselected pack delivered');
+      }
+      console.log(JSON.stringify({trial, round, pack: digest, selected, requests, bytes}));
+    }
   } catch (error) {
     const p = x.b?.ctx.pages().at(-1);
     if (p && process.env.PICTURES) await p.screenshot({path: join(process.env.PICTURES, 'firefox-start-failure.png')}).catch(() => {});

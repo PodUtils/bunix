@@ -41,10 +41,11 @@ async function visit(dir) {
 		const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: "light" });
 		const requests = [];
 		let phase = "address";
-		if (mode === "trace") page.context().on("request", request => {
+		const trace = request => {
 			const { pathname } = new URL(request.url());
 			if (pathname.includes("/scene/") || /\d+k-\d+$/.test(pathname)) requests.push([phase, pathname]);
-		});
+		};
+		if (mode === "trace") page.context().on("request", trace);
 		await page.goto(server.url);
 		await until(page, FIRST, 120000);
 		await sleep(500);
@@ -70,6 +71,7 @@ async function visit(dir) {
 		mark("prompt");
 		await type(page, "uname -m; echo Z$((7*6))Z", "/aarch64\\s+Z42Z/");
 		mark("answer");
+		page.context().off("request", trace);
 		const recipe = await page.evaluate(() => {
 			const r = window.bunix?.record;
 			return r?.recipe?.features ?? r?.features ?? null;

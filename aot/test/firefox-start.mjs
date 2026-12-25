@@ -83,7 +83,12 @@ async function vmStats(t) {
   if (s.firefox) {
     for (const value of Object.values(s.firefox)) assert.ok(Number.isFinite(value) && value >= 0, 'invalid worker counter');
   }
-  return {diagnostic: s.firefox ?? null, jitBytes: s.jitBytes, imageDiskBytes: s.image.diskBytes,
+  if (s.firefoxImages) {
+    for (const key of ['netBytes', 'diskBytes']) {
+      assert.equal(s.firefoxImages.reduce((sum, im) => sum + im[key], 0), s.image[key], key);
+    }
+  }
+  return {diagnostic: s.firefox ?? null, images: s.firefoxImages ?? null, jitBytes: s.jitBytes, imageDiskBytes: s.image.diskBytes,
     imageNetBytes: s.image.netBytes, dataBytes: s.dataBytes, wasmBytes: s.wasmBytes};
 }
 

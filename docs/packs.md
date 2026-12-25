@@ -290,3 +290,11 @@ an image outstanding. This can overlap CPU work. `packInsns` counts guest
 instructions in all active packs. These counters do not partition the
 elapsed time. Profile creation and other guest work still need controlled
 trials. Do not publish this worker or use its times for the speed gate.
+
+The diagnostic worker also returns one row per mounted image under
+`images`, in disk order. Match each digest to the release manifest.
+Subtract the samples to obtain read calls, bytes read from RAM and disk,
+bytes fetched, and time inside the synchronous part of the read call
+(`syncMs`). This time includes copying and cache work before the read
+returns. A pending read can overlap another read. Do not add these times
+to the pending-read interval or to JIT time to estimate total CPU time.

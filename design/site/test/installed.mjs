@@ -39,17 +39,14 @@ async function resourceBytes(dir) {
 }
 
 let context, session, installed = false;
-async function opened(query) {
+async function opened(url, except) {
 	const end = Date.now() + 30000;
 	do {
-		const page = context.pages().find(p => {
-			const url = new URL(p.url());
-			return url.origin === origin && url.searchParams.has(query);
-		});
+		const page = context.pages().find(p => p !== except && p.url() === url);
 		if (page) return page;
 		await delay(100);
 	} while (Date.now() < end);
-	throw Error(`The app did not open ${query}.`);
+	throw Error(`The app did not open ${new URL(url).pathname}.`);
 }
 
 async function unavailable() {
@@ -63,7 +60,7 @@ async function unavailable() {
 
 try {
 	context = await chromium.launchPersistentContext(join(root, "profile"), {
-		executablePath: process.env.CHROME, env, headless: process.env.HEADED !== "1",
+		executablePath: process.env.CHROME, env, headless: process.env.HEADED !== "1" && process.platform !== "win32",
 		args: ["--no-sandbox", "--disable-background-networking"],
 	});
 	const reader = await context.newPage();
@@ -89,13 +86,18 @@ try {
 	const installMs = Math.round(performance.now() - began), installBodyBytes = transferred;
 	const storedBytes = (await resourceBytes(resources)) - beforeBytes;
 	const { fileHandlers } = await session.send("PWA.getOsAppState", { manifestId });
-	assert.ok(fileHandlers.some(h => h.action === origin + "/?home&open-file" &&
+	const fileAction = origin + "/?home&open-file";
+	assert.ok(fileHandlers.some(h => h.action === fileAction &&
 		h.accepts.some(a => a.fileExtensions.includes(".bunix"))));
 
 	await session.send("PWA.changeAppUserSettings", { manifestId, displayMode: "standalone" });
 	const started = performance.now();
-	await session.send("PWA.launch", { manifestId, url: origin + "/help/?window-check" });
-	const guide = await opened("window-check");
+	const manifest = JSON.parse(await readFile(join(out, "manifest.webmanifest"), "utf8"));
+	const shortcut = manifest.shortcuts.find(s => s.name === "Help");
+	assert.ok(shortcut, "the installed app offers Help");
+	const help = new URL(shortcut.url, manifestId).href;
+	await session.send("PWA.launch", { manifestId, url: help });
+	const guide = await opened(help, reader);
 	await guide.getByRole("heading", { name: "Help", exact: true }).waitFor();
 	await guide.waitForFunction(() => matchMedia("(display-mode: standalone)").matches);
 	await guide.evaluate(() => document.fonts.ready);
@@ -108,7 +110,7 @@ try {
 	await writeFile(path, bytes);
 	const launch = await session.send("PWA.launchFilesInApp", { manifestId, files: [path] });
 	assert.equal(launch.targetIds.length, 1);
-	const file = await opened("open-file");
+	const file = await opened(fileAction);
 	await file.locator("#d-open[open]").waitFor({ timeout: 60000 });
 	assert.ok(await file.locator("#open-copy").isChecked());
 	assert.ok((await file.locator("#d-open").innerText()).includes("work.bunix"), "the reader can identify the file before consenting");
@@ -131,6 +133,15 @@ try {
 	});
 	console.log("Browser storage marker after uninstall", stored === "kept in this browser" ? "present" : "absent");
 	console.log("Standalone Help opened. A .bunix file reached confirmation. Cancel and uninstall preserved the saved file.");
+} catch (error) {
+	for (const page of context?.pages() ?? []) {
+		const state = await page.evaluate(() => ({
+			path: location.pathname, standalone: matchMedia("(display-mode: standalone)").matches,
+			title: document.title,
+		})).catch(() => null);
+		if (state) console.log("Window at failure", state);
+	}
+	throw error;
 } finally {
 	try { if (installed) await session.send("PWA.uninstall", { manifestId }); }
 	finally {

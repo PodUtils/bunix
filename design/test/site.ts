@@ -403,6 +403,7 @@ try {
 		document.getElementById("s-net")!.dataset.state = "on";
 	});
 	const barHelp = launched.locator("#help-machine");
+	await launched.bringToFront();
 	await launched.evaluate(async () => {
 		const machine = document.getElementById("machine")!;
 		await document.fonts.ready;
@@ -428,10 +429,18 @@ try {
 	assert.ok(bounds.bar!.bottom <= bounds["page-help"]!.top + 1);
 	await launched.evaluate(() => { document.getElementById("s-net")!.dataset.state = "down"; });
 	await launched.waitForFunction(() => document.querySelector("#page-help [data-guide]")?.getAttribute("href") === "help/internet/");
+	// The observer can receive opening and closing in one frame on a fast PC.
+	// Keep Help open until it has measured the space Linux actually uses.
+	const waitForHeight = (count: number) => launched.waitForFunction(min => {
+		const machine = document.getElementById("machine")!;
+		const heights: number[] = JSON.parse(machine.dataset.helpHeights ?? "[]");
+		return heights.length >= min && heights.at(-1) === machine.getBoundingClientRect().height;
+	}, count, { timeout: 5000 });
+	await waitForHeight(2);
 	await launched.keyboard.press("Escape");
 	assert.ok(await panel.isHidden());
 	assert.ok(await barHelp.evaluate(link => link === document.activeElement));
-	await launched.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+	await waitForHeight(3);
 	const heights: number[] = JSON.parse(await launched.locator("#machine").getAttribute("data-help-heights") ?? "[]");
 	assert.equal(heights.length, 3, `opening and closing Help resized Linux ${heights.length - 1} times`);
 	assert.equal(heights[0], heights[2], "closing Help restores the original height");

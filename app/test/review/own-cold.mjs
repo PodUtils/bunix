@@ -131,7 +131,7 @@ async function probe(tab) {
 async function cold(x, mode, choose = false) {
 	const a = await x.tab();
 	await a.waitView("setup");
-	const { id, volumes } = await imported(x, a), privateVolume = volumes.at(-1);
+	const { id, volumes } = await imported(x, a), privateVolume = volumes[1] ?? volumes[0];
 	x.ok(privateVolume?.tree && !x.s.release.parts[privateVolume.digest], "the site has no copy of this volume");
 	const check = "sha256sum ~/review-cold";
 	x.eq(await a.must("id -u", "user"), "1000", "ordinary guest user");
@@ -217,7 +217,7 @@ async function repairFromBackup(x, pageFault) {
 	await tab.p.close();
 	const raw = await x.b.ctx.newPage();
 	await raw.goto(new URL("config.json", x.s.url).href);
-	const damaged = volumes.length - 1;
+	const damaged = volumes.length > 1 ? 1 : 0;
 	x.ok(parts.base[damaged].own, "the damaged volume has no copy on the site");
 	await change(raw, volumes[damaged].tree, pageFault ?? "damaged");
 	const address = { url: `${x.s.url}?m=${id}` };

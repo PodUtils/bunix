@@ -336,7 +336,8 @@ for (let round = 1; round <= rounds; round++) {
       ({t, desktopMs} = await resumeDesktop(x, round, 'prepared'));
       console.log(JSON.stringify({trial, round, prepareMs, prepareDesktopMs, snapshotBytes: snapshot.size, saved}));
     }
-    console.log(JSON.stringify({trial, round, setupMs, desktopMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: rendererMemory(x)}));
+    const readyToClickMs = Math.round(performance.now() - setupStart);
+    console.log(JSON.stringify({trial, round, setupMs, desktopMs, readyToClickMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: rendererMemory(x)}));
     for (const phase of ['first', 'second']) {
       const result = trial === 'no-network' && phase === 'first' ? await offlineFirst(x, t, round) :
         await showFirefox(x, t, phase, round, phase === 'first' ? saved : undefined);

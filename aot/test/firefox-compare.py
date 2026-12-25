@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""Compare the base pack with the same site plus one Firefox pack."""
+"""Compare Firefox startup choices in alternating pairs on new installations."""
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -62,57 +64,165 @@ def check_sites(base, extra):
     return digest
 
 
-def triplet(site, digest, selected, pair):
-    label = "with" if selected else "without"
-    print(f"Pair {pair}, {label} the Firefox pack.", flush=True)
-    env = dict(os.environ, OUT=str(site), FIREFOX_COMPARE_PACK=digest)
-    cmd = ["node", str(Path(__file__).with_name("firefox-start.mjs")), "1"]
+@dataclass
+class LaunchSeries:
+    identity: tuple
+    times: dict
+    costs: dict
+
+
+def positive(row, key, integer=False):
+    value = row[key]
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f"invalid {key}")
+    if integer and type(value) is not int:
+        raise ValueError(f"{key} must be an integer")
+    return value
+
+
+def only(rows, key, value):
+    found = [row for row in rows if row.get(key) == value]
+    if len(found) != 1:
+        raise ValueError(f"expected one row with {key}={value}")
+    return found[0]
+
+
+def measurements(rows, trial, digest=None, selected=False):
+    if any(r.get("trial") != trial or r.get("round", 1) != 1 for r in rows):
+        raise ValueError("unexpected trial or round")
+    setup = [r for r in rows if "setupMs" in r]
+    if len(setup) != 1:
+        raise ValueError("expected one setup")
+    site = setup[0]
+    if not isinstance(site.get("browser"), str) or not site["browser"]:
+        raise ValueError("missing host browser version")
+    identity = (site["build"], site["release"], site["browser"], positive(site, "guestMiB", True))
+    costs = {"Setup (ms)": positive(site, "setupMs", True),
+             "Initial desktop open (ms)": positive(site, "desktopMs", True),
+             "Renderer before first click (MiB)": positive(site, "rendererMiB")}
+    if "readyToClickMs" in site:
+        costs["Setup start to first click readiness (ms)"] = positive(site, "readyToClickMs", True)
+    if trial == "prepared-profile":
+        registrations = [r for r in rows if "profileBytes" in r]
+        if len(registrations) != 1:
+            raise ValueError("expected one registered profile")
+        costs["Register profile (ms)"] = positive(registrations[0], "prepareMs", True)
+        costs["Profile registration (bytes)"] = positive(registrations[0], "profileBytes", True)
+    if trial in ("saved-window", "saved-desktop"):
+        preparation = [r for r in rows if "snapshotBytes" in r]
+        if len(preparation) != 1:
+            raise ValueError("expected one prepared snapshot")
+        saved = preparation[0]
+        if bool(saved.get("saved")) != (trial == "saved-window"):
+            raise ValueError("unexpected saved Firefox state")
+        costs["Initial desktop open (ms)"] = positive(saved, "prepareDesktopMs", True)
+        costs["Prepare snapshot (ms)"] = positive(saved, "prepareMs", True)
+        costs["Local snapshot (bytes)"] = positive(saved, "snapshotBytes", True)
+        costs["Prepared tab to desktop (ms)"] = positive(only(rows, "resume", "prepared"), "tabToDesktopMs", True)
+
+    phases = [r for r in rows if "phase" in r]
+    expected = (["prepare"] if trial == "saved-window" else []) + ["first", "second", "return"]
+    if [r["phase"] for r in phases] != expected:
+        raise ValueError("incomplete or repeated launch")
     times = {}
-    delivery = None
+    for r in phases:
+        if r["before"]["diagnostic"] is not None or r["after"]["diagnostic"] is not None:
+            raise ValueError("use the ordinary worker or the network control for timed pairs")
+        if r["phase"] == "prepare":
+            continue
+        page = positive(r, "ms", True)
+        window = positive(r, "windowMs", True)
+        if window > page:
+            raise ValueError("Firefox toolbar time exceeds the page time")
+        phase = r["phase"]
+        times[phase] = {"page": page, "toolbar": window}
+        costs[f"Renderer after {phase} paint (MiB)"] = positive(r, "rendererMiB")
+    costs["Return tab to desktop (ms)"] = positive(only(rows, "resume", "return"), "tabToDesktopMs", True)
+    if digest:
+        delivery = only(rows, "pack", digest)
+        if delivery["selected"] is not selected:
+            raise ValueError("unexpected pack delivery result")
+    return LaunchSeries(identity, times, costs)
+
+
+def triplet(site, trial, digest, selected, pair):
+    print(f"Pair {pair}, {trial} on {site.name}.", flush=True)
+    env = dict(os.environ, OUT=str(site))
+    env.pop("FIREFOX_COMPARE_PACK", None)
+    if digest:
+        env["FIREFOX_COMPARE_PACK"] = digest
+    cmd = ["node", str(Path(__file__).with_name("firefox-start.mjs")), "1", trial]
+    records = []
     with subprocess.Popen(cmd, env=env, text=True, stdout=subprocess.PIPE) as run:
         for line in run.stdout:
             print(line, end="", flush=True)
-            if not line.startswith('{"trial":'):
-                continue
-            row = json.loads(line)
-            if "phase" in row:
-                phase = row["phase"]
-                if phase in times or type(row["ms"]) is not int or row["ms"] <= 0:
-                    raise ValueError("invalid or repeated launch time")
-                window = row["windowMs"]
-                if type(window) is not int or not 0 < window <= row["ms"]:
-                    raise ValueError("missing or invalid Firefox toolbar time")
-                times[phase] = {"page": row["ms"], "toolbar": window}
-            if "selected" in row:
-                delivery = row
+            if line.startswith('{"trial":'):
+                records.append(line)
         if run.wait():
             raise ValueError("Firefox launch series failed")
-    if list(times) != ["first", "second", "return"] or not delivery or delivery["selected"] != selected or delivery["pack"] != digest:
-        raise ValueError("incomplete launch or pack delivery result")
-    return times
+    return measurements([json.loads(line) for line in records], trial, digest, selected)
+
+
+def summary(pairs):
+    for metric in ("toolbar", "page"):
+        print(f"| Firefox {metric} | Pairs | Base median ms | Extra median ms | Paired difference median ms |")
+        print("| --- | ---: | ---: | ---: | ---: |")
+        for phase in ("first", "second", "return"):
+            base = [row[False].times[phase][metric] for row in pairs]
+            extra = [row[True].times[phase][metric] for row in pairs]
+            print(f"| {phase} | {len(pairs)} | {median(base)} | {median(extra)} | "
+                  f"{median(b - a for a, b in zip(base, extra))} |")
+    print("| Cost | Control median | Trial median | Median paired change | Maximum paired change |")
+    print("| --- | ---: | ---: | ---: | ---: |")
+    names = dict.fromkeys(name for pair in pairs for result in pair.values() for name in result.costs)
+    for name in names:
+        base = [row[False].costs[name] for row in pairs if name in row[False].costs]
+        extra = [row[True].costs[name] for row in pairs if name in row[True].costs]
+        if len(base) not in (0, len(pairs)) or len(extra) not in (0, len(pairs)):
+            raise ValueError(f"missing {name} in part of the series")
+        base_value = f"{median(base):.2f}" if base else "n/a"
+        extra_value = f"{median(extra):.2f}" if extra else "n/a"
+        changes = [100 * (b - a) / a for a, b in zip(base, extra)]
+        change = f"{median(changes):+.2f}% | {max(changes):+.2f}%" if changes else "n/a | n/a"
+        print(f"| {name} | {base_value} | {extra_value} | {change} |")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("base", type=Path)
-    p.add_argument("extra", type=Path)
+    p.add_argument("extra", type=Path, nargs="?")
+    p.add_argument("--trial", choices=("pack", "prepared-profile", "no-network", "saved-window"), default="pack")
+    p.add_argument("--control", choices=("stock", "saved-desktop"), help="control for the saved-window trial")
     p.add_argument("--pairs", type=int, default=9)
     args = p.parse_args()
     if args.pairs < 1:
         p.error("give a positive pair count")
-    digest = check_sites(args.base, args.extra)
+    if (args.trial == "pack") != (args.extra is not None):
+        p.error("supply two sites for a pack comparison and one site for other trials")
+    if os.environ.get("FIREFOX_SAMPLES") or os.environ.get("FIREFOX_DIAG") == "1":
+        p.error("turn off sampling and window inspection during paired timing")
+    if args.control and args.trial != "saved-window":
+        p.error("--control applies only to the saved-window trial")
+    digest = check_sites(args.base, args.extra) if args.extra else None
+    control = args.control or ("saved-desktop" if args.trial == "saved-window" else "stock")
+    candidate = "stock" if digest else args.trial
     rows = []
+    identities = {}
     for pair in range(1, args.pairs + 1):
-        order = [False, True] if pair % 2 else [True, False]
-        rows.append({on: triplet(args.extra if on else args.base, digest, on, pair) for on in order})
-    for metric in ("toolbar", "page"):
-        print(f"| Firefox {metric} | Pairs | Base median ms | Extra median ms | Paired difference median ms |")
-        print("| --- | ---: | ---: | ---: | ---: |")
-        for phase in ("first", "second", "return"):
-            base = [row[False][phase][metric] for row in rows]
-            extra = [row[True][phase][metric] for row in rows]
-            print(f"| {phase} | {len(rows)} | {median(base)} | {median(extra)} | "
-                  f"{median(b - a for a, b in zip(base, extra))} |")
+        results = {}
+        for on in ([False, True] if pair % 2 else [True, False]):
+            trial = candidate if on else control
+            site = args.extra if on and args.extra else args.base
+            result = triplet(site, trial, digest, on, pair)
+            identity = result.identity
+            if identities.setdefault(on, identity) != identity:
+                raise ValueError("site, browser or guest RAM changed between pairs")
+            results[on] = result
+        a, b = results[False].identity, results[True].identity
+        if a[2:] != b[2:] or (not digest and a != b):
+            raise ValueError("mismatched site, browser or guest RAM in pair")
+        rows.append(results)
+    summary(rows)
 
 
 if __name__ == "__main__":

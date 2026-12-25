@@ -466,27 +466,33 @@ The trial measures registration alone. It creates the files in writable
 storage. A profile in a shipped layer requires a separate installation
 test and a measurement of the compressed layer size.
 
-### Compare the base pack with an extra Firefox pack
+### Compare startup choices in pairs
 
-Build the ordinary page once. Package it in two separate site
-directories. Use the same inputs for each. In the second pack
-directory, keep every base pack with its original file name. Add the
-candidate as `zz-firefox.wasm` so it comes last. Do not bundle a
-diagnostic worker for this comparison.
+For a pack, package the same ordinary page twice. Keep each base pack with
+its original name. Put `zz-firefox.wasm` last in the extra pack directory.
+For a trial on one site, give the control and the candidate the same worker.
+Use the network control worker for `no-network`.
 
 ```sh
 python3 aot/test/firefox-compare.py "$BASE_SITE" "$EXTRA_SITE" --pairs 9
+python3 aot/test/firefox-compare.py "$PUBLIC_SITE" --trial saved-window --pairs 9
+python3 aot/test/firefox-compare.py "$PUBLIC_SITE" --trial saved-window --control stock --pairs 9
+python3 aot/test/firefox-compare.py "$PUBLIC_SITE" --trial prepared-profile --pairs 9
+python3 aot/test/firefox-compare.py "$NET_SITE" --trial no-network --pairs 9
 ```
 
-The command verifies both release manifests, the page files and the
-candidate digest. Each pair uses two new installations. It reverses
-the order on alternate pairs. Each installation runs all three
-launches. The test counts requests and bytes for the candidate. The
-base case must request zero bytes and the extra case must receive the
-whole pack. The last column gives the median of the per-pair time
-differences in milliseconds. Keep an incomplete run's raw rows. Only
-complete pairs with both toolbar and page times can supply a comparison.
+Each pair uses two fresh installations and alternates their order on the next pair.
+The saved-window trial uses an empty saved desktop as its default control.
+Use the stock control to measure the cost against ordinary setup.
+For a pack, the test checks both manifests, the page files and the pack digest.
+The base case must request zero candidate bytes. The extra case must receive the whole pack.
 
-For the Windows series, set `FIREFOX_REQUIRE_EDGE=1`. The test checks
-Windows and the Edge browser identifier before it starts setup. Each
-round records the user agent, page build, release and selected packs.
+Read the launch medians and paired differences for all three launches. The cost
+table includes setup, the first desktop, memory of the largest renderer, and
+tab open through to the restored taskbar. The setup-to-click readiness clock also
+includes preparation and restore for a saved window. Compare desktop and renderer
+costs against the 10% limit. The table gives the median and maximum percentage change
+across complete pairs. A cost on only one side has no percentage change.
+
+For Windows timing, set `FIREFOX_REQUIRE_EDGE=1`. The test checks Windows and the
+Edge browser identifier before setup. Keep the raw rows with the site and CPU allocation.

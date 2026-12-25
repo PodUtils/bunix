@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { SegDevice } from "../src/device.ts";
 import { SegDisk } from "../src/disk.ts";
 import { exportDisk, importDisk } from "../src/image.ts";
+import { plantCopy } from "./checkpoint-copy.ts";
 import { BLOCK } from "./history.ts";
 import { ModelDir } from "./model.ts";
 
@@ -39,39 +40,11 @@ test("a read error after the checkpoint body permits foreground writes", async t
 	assert.ok(got.every(x => x === 4));
 });
 
-for (const fault of ["healthy", "older", "short", "older body"]) test("the export checks its private copy: " + fault, async t => {
+for (const fault of ["healthy", "older", "short", "older body"] as const) test("the export checks its private copy: " + fault, async t => {
 	const d = await SegDisk.open(new ModelDir().mount(), { create: true });
 	t.after(() => d.close());
 	await d.format({ size: 32 * BLOCK });
-	await d.write(0, [new Uint8Array(BLOCK).fill(1)]);
-	await d.flush();
-	await d.write(0, [new Uint8Array(BLOCK).fill(2)]);
-	await d.flush();
-	await d.keeper.checkpoint();
-	const f = d.keeper.files.ckpts[d.keeper.ckpt.slot]!;
-	const older = new Uint8Array(d.keeper.ckpt.size);
-	assert.equal(f.read(older, { at: 0 }), older.length);
-	await d.keeper.checkpoint();
-	await d.write(0, [new Uint8Array(BLOCK).fill(3)]);
-	await d.flush();
-	await d.write(0, [new Uint8Array(BLOCK).fill(4)]);
-	await d.flush();
-	const read = f.read.bind(f);
-	let injected = false;
-	f.read = (buf, p) => {
-		if (p.at === 0 && buf.length > BLOCK) {
-			assert.equal(buf.length, older.length);
-			injected = true;
-			if (fault === "older") { buf.set(older); return buf.length; }
-			if (fault === "short") return 0;
-			if (fault === "older body") {
-				const n = read(buf, p);
-				buf.set(older.subarray(BLOCK), BLOCK);
-				return n;
-			}
-		}
-		return read(buf, p);
-	};
+	const injected = await plantCopy(d, fault);
 	const copy = await SegDisk.open(new ModelDir().mount(), { create: true });
 	t.after(() => copy.close());
 	const backup = exportDisk(d);
@@ -84,7 +57,7 @@ for (const fault of ["healthy", "older", "short", "older body"]) test("the expor
 		const reader = backup.getReader();
 		await assert.rejects(reader.read(), { name: "CorruptDiskError" });
 	}
-	assert.ok(injected);
+	assert.ok(injected());
 	assert.equal(d.keeper.holds, 0);
 	const source = new Uint8Array(BLOCK);
 	await d.read(0, [source]);

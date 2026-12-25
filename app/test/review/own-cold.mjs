@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: 0BSD
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ownRelease } from "../../src/setup/own.ts";
+import { PLAIN } from "../../src/setup/recipe.ts";
+import { newSetup } from "../../src/setup/state.ts";
+import { main } from "../case.ts";
+import { Tab } from "../site.ts";
+
+// Start at the maker's checked output. The normal storage worker writes the volumes.
+async function imported(x, tab) {
+	const dir = process.env.REVIEW_VOLUMES;
+	const info = JSON.parse(readFileSync(join(dir, "result.json"), "utf8"));
+	await tab.p.evaluate(() => {
+		const input = document.createElement("input");
+		input.type = "file";
+		input.multiple = true;
+		input.id = "review-files";
+		document.body.append(input);
+	});
+	await tab.p.setInputFiles("#review-files", info.layers.map((_, i) => join(dir, String(i))));
+	const volumes = await tab.p.evaluate(async () => {
+		const root = await (await navigator.storageBuckets.open("web-disk")).getDirectory();
+		const imports = await root.getDirectoryHandle("imports", { create: true });
+		const place = crypto.randomUUID();
+		const staging = await imports.getDirectoryHandle(place, { create: true });
+		const files = [...document.getElementById("review-files").files];
+		const worker = new Worker(new URL("files-worker.js", bunix.base), { type: "module" });
+		try {
+			for (const [i, file] of files.entries()) {
+				const dest = await staging.getFileHandle(String(i), { create: true });
+				await file.stream().pipeTo(await dest.createWritable());
+			}
+			const r = bunix.newest, digest = r.systems[r.system].runtime;
+			const codec = await bunix.content.bytes({ ...r.parts[digest], digest }, "codec.wasm");
+			return await new Promise((resolve, reject) => {
+				worker.onerror = e => reject(new Error(e.message));
+				worker.onmessage = ({ data }) => {
+					if (data.t === "done") resolve(data.answer);
+					if (data.t === "error") reject(new Error(JSON.stringify(data.error)));
+				};
+				worker.postMessage({ t: "volumes", place, count: files.length, codec });
+			});
+		} finally {
+			worker.terminate();
+			await imports.removeEntry(place, { recursive: true });
+		}
+	});
+	x.eq(volumes.map(v => v.digest), info.layers.map(v => v.sha256), "stored maker output");
+	const site = x.s.release, system = site.system;
+	const release = ownRelease(volumes, info, system, site);
+	const setup = newSetup({ format: 1, system, features: [], settings: PLAIN }, true);
+	const id = await tab.p.evaluate(async o => {
+		const record = await bunix.machines.create(o);
+		void bunix.open(record).catch(e => { globalThis.reviewError = String(e); });
+		return record.id;
+	}, { system, release, setup, own: info.id, title: info.title });
+	await tab.waitFor("globalThis.reviewError || document.body.dataset.view === 'problem' || document.getElementById('setup').dataset.page === 'ready'", 180_000);
+	x.eq(await tab.p.evaluate("globalThis.reviewError ?? document.getElementById('setup').dataset.page"), "ready", "imported Linux finished setup");
+	await tab.p.click("#setup button.main");
+	await tab.waitRunning();
+	return { id, volumes };
+}
+
+// Save closed files in a separate test directory so recovery can use a new browser process.
+async function change(raw, tree, mode) {
+	return raw.evaluate(async ({ tree, mode }) => {
+		const root = await (await navigator.storageBuckets.open("web-disk")).getDirectory();
+		const images = await root.getDirectoryHandle("images");
+		const copy = await root.getDirectoryHandle("review-cold-copy", { create: true });
+		const dir = await images.getDirectoryHandle(tree, { create: mode === "restore" });
+		const [from, to] = mode === "restore" ? [copy, dir] : [dir, copy];
+		for await (const [name, file] of from.entries()) {
+			const dest = await to.getFileHandle(name, { create: true });
+			const source = await file.getFile();
+			await source.stream().pipeTo(await dest.createWritable());
+			const hash = async f => new Uint8Array(await crypto.subtle.digest("SHA-256", await f.arrayBuffer()));
+			const want = await hash(source), got = await hash(await dest.getFile());
+			if (!got.every((v, i) => v === want[i])) throw new Error(`copy differs for ${name}`);
+		}
+		if (mode === "restore") {
+			await root.removeEntry("review-cold-copy", { recursive: true });
+			return;
+		}
+		const data = await dir.getFileHandle("chunks"), file = await data.getFile(), size = file.size;
+		if (!size || !(await (await dir.getFileHandle("index")).getFile()).size) throw new Error("empty control store");
+		if (mode === "missing") {
+			await images.removeEntry(tree, { recursive: true });
+			if (await Array.fromAsync(images.keys()).then(names => names.includes(tree))) throw new Error("store stayed");
+		} else {
+			const first = new Uint8Array(await file.slice(0, 1).arrayBuffer())[0];
+			const out = await data.createWritable({ keepExistingData: true });
+			await out.write(Uint8Array.of(first ^ 1));
+			await out.close();
+			const read = await data.getFile();
+			if (read.size !== size || new Uint8Array(await read.slice(0, 1).arrayBuffer())[0] !== (first ^ 1)) throw new Error("damage did not persist");
+		}
+		return size;
+	}, { tree, mode });
+}
+
+const pageState = tab => tab.p.evaluate(() => ({
+	state: globalThis.bunix?.session?.state ?? null,
+	view: document.body.dataset.view,
+	dialog: document.querySelector("dialog[open]")?.id ?? null,
+	words: (document.querySelector("dialog[open]") ?? document.body).innerText.slice(0, 1800),
+	log: globalThis.bunix?.log?.slice(-8),
+}));
+
+async function probe(tab) {
+	return tab.p.evaluate(async () => {
+		const m = bunix.session?.machine;
+		if (!m) return { error: "no machine" };
+		let timer;
+		try {
+			const answer = m.ready.then(() => m.exec({
+				file: "/bin/sh", args: ["-c", "id -u && cat /etc/os-release && sha256sum ~/review-cold"],
+				user: "user", timeout: 10_000,
+			}));
+			return await Promise.race([answer, new Promise(resolve => {
+				timer = setTimeout(() => resolve({ error: "no guest answer within 30 seconds" }), 30_000);
+			})]);
+		} catch (e) {
+			return { error: String(e) };
+		} finally {
+			clearTimeout(timer);
+		}
+	});
+}
+
+async function cold(x, mode, choose = false) {
+	const a = await x.tab();
+	await a.waitView("setup");
+	const { id, volumes } = await imported(x, a), privateLayer = volumes[1];
+	x.ok(privateLayer?.tree && !x.s.release.parts[privateLayer.digest], "the site has no copy of this layer");
+	const check = "sha256sum ~/review-cold";
+	x.eq(await a.must("id -u", "user"), "1000", "ordinary guest user");
+	const sum = await a.must(`head -c 8192 /dev/urandom > ~/review-cold && sync && ${check}`, "user");
+	x.match(sum, /^[a-f0-9]{64}\s/);
+	await a.p.evaluate("bunix.session.powerOff()");
+	await a.waitFor("['off', 'gone'].includes(bunix.session?.state)");
+	await a.p.close();
+	const inspect = async () => {
+		const raw = await x.b.ctx.newPage();
+		await raw.goto(new URL("config.json", x.s.url).href);
+		return raw;
+	};
+	const raw = await inspect();
+	const size = await change(raw, privateLayer.tree, mode);
+	await raw.close();
+	const address = { url: `${x.s.url}?m=${id}` }, at = Date.now();
+	const b = await Tab.open(x.b, address);
+	let outcome, offered = false, readHome = false;
+	try {
+		const end = "document.querySelector('dialog[open]') || document.body.dataset.view === 'problem' || globalThis.bunix?.session?.state === 'running'";
+		await b.waitFor(end, 120_000).catch(() => {});
+		outcome = await pageState(b);
+		x.note(`${mode}, ${size} stored bytes, ${Date.now() - at} ms before any click: ${JSON.stringify(outcome)}`);
+		if (choose && outcome.dialog === "d-without") {
+			offered = true;
+			await b.p.click("#without-start");
+			await b.waitFor("document.body.dataset.view === 'problem' || globalThis.bunix?.session?.state === 'running' || document.querySelector('#d-without[open]')", 90_000).catch(() => {});
+			const next = await pageState(b);
+			x.note(`After selecting Start without saving: ${JSON.stringify(next)}`);
+			if (next.state === "running") {
+				const result = await probe(b);
+				readHome = result.exitCode === 0 && result.stdout.startsWith("1000\n") && result.stdout.includes(sum);
+				x.note(`Fallback guest probe: ${JSON.stringify(result)}. User marker matches: ${readHome}.`);
+			}
+		}
+		if (outcome.state === "running") {
+			const result = await probe(b);
+			x.note(`Guest probe: ${JSON.stringify(result)}. Marker matches: ${result.stdout?.includes(sum) ?? false}.`);
+			x.note(`After the probe: ${JSON.stringify(await pageState(b))}`);
+		}
+	} finally {
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.browser();
+		const restore = await inspect();
+		await change(restore, privateLayer.tree, "restore");
+		await restore.close();
+	}
+	const back = await Tab.open(x.b, address);
+	const seen = await back.waitRunning(180_000);
+	x.eq(seen.how, "booted", "restored machine cold-booted");
+	x.eq(await back.p.evaluate("bunix.record.id"), id, "original machine");
+	x.eq(await back.must(check, "user"), sum, "flushed user file after restoring the exact volume");
+	x.eq(await back.p.evaluate("[bunix.session.system.image, ...bunix.session.system.layers]"), volumes.map(v => v.digest), "original volume order");
+	x.note(`Restored ${privateLayer.digest}. The user's 8192 bytes matched.`);
+	x.ok(outcome.state !== "running", "a guest needs every private system volume before automatic start");
+	x.ok(outcome.view === "problem" || outcome.dialog, "the page gave a refusal or an explicit choice within 120 seconds");
+	if (offered) x.ok(readHome, "the offered fallback opens the ordinary user's saved home");
+}
+
+await main({
+	missing: { run: x => cold(x, "missing") },
+	damaged: { run: x => cold(x, "damaged") },
+	fallback: { run: x => cold(x, "missing", true) },
+});

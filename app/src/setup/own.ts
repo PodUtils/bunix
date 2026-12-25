@@ -6,7 +6,7 @@
 // in a saved file is, and setup goes on with it as with any other one.
 
 import { newId } from "../../../disk/src/machine.ts";
-import { CodedError } from "../../../mem/src/codes.ts";
+import { CodedError, codeOf } from "../../../mem/src/codes.ts";
 import { dropImport, holdImport } from "../import-files.ts";
 import { farOf, type ImportEnd, type ImportInfo, type ImportOrder } from "../import-run.ts";
 import { lockName, type MachineRecord } from "../machines.ts";
@@ -14,6 +14,7 @@ import type { App } from "../main.ts";
 import { part, type Release } from "../release.ts";
 import { releaseWith } from "../releases.ts";
 import { onFiles } from "../store.ts";
+import { text } from "./words.ts";
 import type { Settings } from "./recipe.ts";
 import { newSetup } from "./state.ts";
 import type { SetupWork } from "./work.ts";
@@ -41,15 +42,16 @@ export class NoLinux extends Error {
 	}
 }
 
-/** The system that makes a Linux of somebody else: the first one of the release, where it was tested. Null: it cannot. */
-export const helperOf = (r: Release): string | null => (Object.hasOwn(r.systems[r.system]!.agent.limits, "import") ? r.system : null);
+/** Prefer the release default. Debian and Ubuntu can also supply the maker. */
+export const helperOf = (r: Release): string | null =>
+	[r.system, "debian", "ubuntu"].find((id) => r.systems[id] && Object.hasOwn(r.systems[id].agent.limits, "import")) ?? null;
 
 /** A name as `docker pull` takes it, with all that it leaves out. Null: it is none. */
 export function imageName(s: string): string | null {
-	const m = /^(?:((?:[a-z0-9-]+\.)+[a-z0-9-]+(?::\d{1,5})?|localhost(?::\d{1,5})?)\/)?([a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*)(?::([A-Za-z0-9_][A-Za-z0-9._-]{0,127}))?(@sha256:[0-9a-f]{64})?$/.exec(s.trim());
+	const m = /^(?:((?:[a-z0-9-]+\.)+[a-z0-9-]+(?::\d{1,5})?|localhost|[a-z0-9]+(?:-[a-z0-9]+)*:\d{1,5})\/)?([a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*)(?::([A-Za-z0-9_][A-Za-z0-9._-]{0,127}))?(@sha256:[0-9a-f]{64})?$/.exec(s.trim());
 	if (!m) return null;
 	const [, host = "docker.io", path, tag, digest = ""] = m;
-	return `${host}/${host === "docker.io" && !path!.includes("/") ? `library/${path}` : path}${tag ? `:${tag}` : digest ? "" : ":latest"}${digest}`;
+	return `${host}/${host === "docker.io" && !path!.includes("/") ? `library/${path}` : path}${digest || `:${tag ?? "latest"}`}`;
 }
 
 /** The plan of the new machine: its own base with the kernel of the site. It has no programs to choose, and none of the operations that need the package manager of the site's system. */
@@ -88,10 +90,14 @@ export async function makeOwn({ app, release, source, settings, view, stop, work
 			return await app.content.hold(async () => {
 				const kept = await onFiles(app.base, { t: "volumes", place, count: end.volumes, codec }, undefined, stop);
 				const plan = ownRelease(kept, end, system, release), recipe = { format: 1 as const, system, features: [], settings };
-				return app.machines.create({
-					release: plan, system, own: end.id, setup: newSetup(recipe, true), name: `bunix-${end.id}-${end.version}-own`.toLowerCase(),
+				const id = newId();
+				return navigator.locks.request(lockName(id), () => app.machines.create({
+					id, release: plan, system, own: end.id, setup: newSetup(recipe, true), name: `bunix-${end.id}-${end.version}-own`.toLowerCase(),
 					title: settings.title.trim() || end.title, memoryMiB: settings.memoryMiB, diskGiB: settings.diskGiB,
-				});
+				})) as Promise<MachineRecord>;
+			}).catch(async (error: unknown) => {
+				await app.clean().catch((e: Error) => app.note(`import cleanup: ${e.message}`));
+				throw error;
 			});
 		} finally {
 			await dropImport(place).catch((e: Error) => app.note(`import: ${e.message}`));
@@ -111,7 +117,15 @@ export async function makeOwn({ app, release, source, settings, view, stop, work
 				await prepare?.(w);
 				view.step("tools");
 				const m = w.session!.machine!;
-				if ((await m.exec({ file: "/bin/sh", args: ["-c", "for t in python3 mkfs.erofs xz zstd bzip2; do command -v $t >/dev/null || exit 1; done"] })).exitCode !== 0) await w.installPackage(...TOOLS);
+				if ((await m.exec({ file: "/bin/sh", args: ["-c", "for t in python3 mkfs.erofs xz zstd bzip2; do command -v $t >/dev/null || exit 1; done"] })).exitCode !== 0) {
+					try {
+						await w.installPackage(...TOOLS);
+					} catch (e) {
+						if (codeOf(e) !== "content-offline") throw e;
+						app.note(`install: ${(e as Error).message}`);
+						throw new NoLinux("tools", text.own.steps.tools);
+					}
+				}
 				view.step("read");
 				const listen = (e: Event) => {
 					const n = (e as CustomEvent<{ t: string; bytes?: number; line?: string }>).detail;

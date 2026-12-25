@@ -98,7 +98,7 @@ def measurements(rows, trial, digest=None, selected=False):
         raise ValueError("missing host browser version")
     identity = (site["build"], site["release"], site["browser"], positive(site, "guestMiB", True))
     costs = {"Setup (ms)": positive(site, "setupMs", True),
-             "Initial desktop open (ms)": positive(site, "desktopMs", True),
+             "Initial desktop open (ms)": positive(site, "initialDesktopMs" if "initialDesktopMs" in site else "desktopMs", True),
              "Renderer before first click (MiB)": positive(site, "rendererMiB")}
     if "readyToClickMs" in site:
         costs["Setup start to first click readiness (ms)"] = positive(site, "readyToClickMs", True)
@@ -114,7 +114,14 @@ def measurements(rows, trial, digest=None, selected=False):
             count = response["frames"][key]
             if type(count) is not int or count < 0:
                 raise ValueError("invalid launch frame count")
-    if trial == "prepared-profile":
+    cold_profile = trial in ("initialized-profile", "empty-profile-control")
+    if cold_profile:
+        boot = only(rows, "boot", "booted")
+        if boot["initialized"] is not (trial == "initialized-profile"):
+            raise ValueError("unexpected profile state after cold boot")
+        costs["Cold desktop open (ms)"] = positive(boot, "coldDesktopMs", True)
+        costs["Initialize profile and reboot (ms)"] = positive(boot, "profileTrialMs", True)
+    if cold_profile or trial == "prepared-profile":
         registrations = [r for r in rows if "profileBytes" in r]
         if len(registrations) != 1:
             raise ValueError("expected one registered profile")
@@ -133,7 +140,7 @@ def measurements(rows, trial, digest=None, selected=False):
         costs["Prepared tab to desktop (ms)"] = positive(only(rows, "resume", "prepared"), "tabToDesktopMs", True)
 
     phases = [r for r in rows if "phase" in r]
-    expected = (["prepare"] if trial == "saved-window" else []) + ["first", "second", "return"]
+    expected = (["prepare"] if trial == "saved-window" or cold_profile else []) + ["first", "second", "return"]
     if [r["phase"] for r in phases] != expected:
         raise ValueError("incomplete or repeated launch")
     times = {}
@@ -203,7 +210,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("base", type=Path)
     p.add_argument("extra", type=Path, nargs="?")
-    p.add_argument("--trial", choices=("pack", "prepared-profile", "no-network", "saved-window"), default="pack")
+    p.add_argument("--trial", choices=("pack", "prepared-profile", "initialized-profile", "no-network", "saved-window"), default="pack")
     p.add_argument("--control", choices=("stock", "saved-desktop"), help="control for the saved-window trial")
     p.add_argument("--pairs", type=int, default=9)
     args = p.parse_args()
@@ -216,7 +223,8 @@ def main():
     if args.control and args.trial != "saved-window":
         p.error("--control applies only to the saved-window trial")
     digest = check_sites(args.base, args.extra) if args.extra else None
-    controls = {"saved-window": "saved-desktop", "no-network": "network-control"}
+    controls = {"saved-window": "saved-desktop", "no-network": "network-control",
+                "initialized-profile": "empty-profile-control"}
     control = args.control or controls.get(args.trial, "stock")
     candidate = "stock" if digest else args.trial
     rows = []

@@ -60,3 +60,39 @@ export async function checkPreparedProfile(t, pid) {
     echo 'The window process has no open Places database in the prepared profile.' >&2
     exit 1`, 'user');
 }
+
+// Both arms first launch normally with this registration and then exit.
+// Move only directories from this disposable installation. Keep the registration.
+export async function emptyInitializedProfile(t) {
+  await t.must(`set -eu
+    ${home}
+    ${directory}
+    umask 077
+    cd "$dir"
+    test -d ${relative}
+    test ! -L ${relative}
+    test -s ${relative}/places.sqlite
+    test ! -e ${relative}.first
+    test ! -L ${relative}.first
+    cache="\${XDG_CACHE_HOME:-$guest_home/.cache}/mozilla/firefox/${relative}"
+    test ! -L "$cache"
+    if test -e "$cache"; then
+      test -d "$cache"
+      test ! -e "$cache.first"
+      test ! -L "$cache.first"
+    fi
+    mv -T ${relative} ${relative}.first
+    mkdir ${relative}
+    if test -d "$cache"; then
+      mv -T "$cache" "$cache.first"
+    fi`, 'user');
+}
+
+export async function checkProfileBeforeClick(t, initialized) {
+  await t.must(`set -eu
+    ${home}
+    ${directory}
+    cd "$dir"
+    test -d ${relative}
+    test ${initialized ? '-s' : '! -e'} ${relative}/places.sqlite`, 'user');
+}

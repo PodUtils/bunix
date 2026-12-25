@@ -448,23 +448,19 @@ the gateway again after paint. The image server and guest agent stay
 available. The log gives probe and launch frames separately, with the
 toolbar and restore clocks. The counts cover all guest processes.
 
-### Compare a registered Firefox profile
+### Compare a prepared Firefox profile
 
-```sh
-node aot/test/firefox-start.mjs 1 prepared-profile
-```
+`prepared-profile` registers an empty profile on a fresh installation.
+Firefox keeps all release preferences. After each paint the test checks
+that the foreground process holds its Places database open.
 
-This test writes the standard registration files for the locked Linux
-installation before the click. It gives the user an empty profile
-directory. It refuses an existing registration and keeps every Firefox
-preference at its release value. It reports the file bytes and the time
-to prepare them. After each paint, the foreground window's process must
-hold the Places database open in that directory. The stock control uses
-Firefox's normal first-start registration. Run both on fresh machines.
-
-The trial measures registration alone. It creates the files in writable
-storage. A profile in a shipped layer requires a separate installation
-test and a measurement of the compressed layer size.
+`initialized-profile` opens that profile normally and closes Firefox.
+Its control does the same, then moves the filled profile and its local
+cache aside. Both power off the disposable guest and verify a cold boot.
+The test checks the database before the click and its open file after paint.
+The comparison measures the effect of profile contents with a warmed host
+cache. Setup time includes preparation in the readiness clock. A shared
+layer still needs a separate installation test and a compressed size.
 
 ### Compare startup choices in pairs
 
@@ -478,6 +474,7 @@ python3 aot/test/firefox-compare.py "$BASE_SITE" "$EXTRA_SITE" --pairs 9
 python3 aot/test/firefox-compare.py "$PUBLIC_SITE" --trial saved-window --pairs 9
 python3 aot/test/firefox-compare.py "$PUBLIC_SITE" --trial saved-window --control stock --pairs 9
 python3 aot/test/firefox-compare.py "$PUBLIC_SITE" --trial prepared-profile --pairs 9
+python3 aot/test/firefox-compare.py "$PUBLIC_SITE" --trial initialized-profile --pairs 9
 python3 aot/test/firefox-compare.py "$NET_SITE" --trial no-network --pairs 9
 ```
 

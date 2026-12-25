@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { prepareProfile, checkPreparedProfile } from './firefox-profile.mjs';
+import { prepareProfile, checkPreparedProfile, emptyInitializedProfile, checkProfileBeforeClick } from './firefox-profile.mjs';
 import { toolbarVisible } from './firefox-toolbar.mjs';
 import { Bench } from '../../app/test/case.ts';
 import { open, own, page, ready } from '../../app/test/setup-steps.ts';
@@ -13,7 +13,9 @@ import { drop } from '../../mem/test/leftovers.ts';
 const rounds = Number(process.argv[2] ?? 9);
 assert.ok(Number.isSafeInteger(rounds) && rounds > 0, 'give a positive round count');
 const trial = process.argv[3] ?? 'stock';
-assert.ok(['stock', 'saved-desktop', 'saved-window', 'network-control', 'no-network', 'prepared-profile'].includes(trial), 'choose stock, saved-desktop, saved-window, network-control, no-network or prepared-profile');
+const coldProfile = ['initialized-profile', 'empty-profile-control'].includes(trial);
+const registered = coldProfile || trial === 'prepared-profile';
+assert.ok(coldProfile || ['stock', 'saved-desktop', 'saved-window', 'network-control', 'no-network', 'prepared-profile'].includes(trial), 'unknown Firefox startup trial');
 assert.ok(process.argv.length <= 4, 'too many arguments');
 const sampleDir = process.env.FIREFOX_SAMPLES;
 const sampleUntil = process.env.FIREFOX_SAMPLE_UNTIL ?? 'page';
@@ -222,7 +224,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
   const rendererMiB = rendererMemory(x);
   const focused = await focusedFirefox(t);
   if (saved) assert.deepEqual(focused, saved, 'the click must show the saved Firefox window');
-  if (trial === 'prepared-profile') await checkPreparedProfile(t, focused.pid);
+  if (registered) await checkPreparedProfile(t, focused.pid);
   if (profile) {
     const site = x.s.site;
     mkdirSync(sampleDir, {recursive: true});
@@ -330,13 +332,32 @@ for (let round = 1; round <= rounds; round++) {
     const setupStart = performance.now();
     let t = await setup(x);
     const setupMs = Math.round(performance.now() - setupStart);
-    let desktopMs = await desktop(t);
+    const initialDesktopMs = await desktop(t);
+    let desktopMs = initialDesktopMs;
     if (process.env.FIREFOX_DIAG === '1') console.log(await t.must('cat /proc/meminfo | head -3; command -v firefox-esr; dpkg-query -W firefox-esr'));
     await dismissWelcome(t);
-    if (trial === 'prepared-profile') {
+    if (registered) {
       const start = performance.now();
       const profileBytes = await prepareProfile(t);
       console.log(JSON.stringify({trial, round, profileBytes, prepareMs: Math.round(performance.now() - start)}));
+    }
+    if (coldProfile) {
+      const start = performance.now();
+      await showFirefox(x, t, 'prepare', round);
+      await closeFirefox(t);
+      const initialized = trial === 'initialized-profile';
+      if (!initialized) await emptyInitializedProfile(t);
+      await t.p.click('#m-off');
+      await t.p.click('#ask-yes');
+      await t.waitView('off', 60000);
+      await t.p.click('#on');
+      const boot = await t.mayStartAnew('the profile trial turned Linux off');
+      assert.equal(boot.how, 'booted');
+      assert.equal(boot.why?.code, 'snapshot-none');
+      desktopMs = await desktop(t);
+      await checkProfileBeforeClick(t, initialized);
+      console.log(JSON.stringify({trial, round, initialized, boot: boot.how, coldDesktopMs: desktopMs,
+        profileTrialMs: Math.round(performance.now() - start)}));
     }
     let saved;
     if (trial === 'saved-window' || trial === 'saved-desktop') {
@@ -358,7 +379,7 @@ for (let round = 1; round <= rounds; round++) {
       console.log(JSON.stringify({trial, round, prepareMs, prepareDesktopMs, snapshotBytes: snapshot.size, saved}));
     }
     const readyToClickMs = Math.round(performance.now() - setupStart);
-    console.log(JSON.stringify({trial, round, setupMs, desktopMs, readyToClickMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: rendererMemory(x)}));
+    console.log(JSON.stringify({trial, round, setupMs, desktopMs, initialDesktopMs, readyToClickMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: rendererMemory(x)}));
     for (const phase of ['first', 'second']) {
       const result = ['no-network', 'network-control'].includes(trial) && phase === 'first' ? await networkFirst(x, t, round) :
         await showFirefox(x, t, phase, round, {saved: phase === 'first' ? saved : undefined});

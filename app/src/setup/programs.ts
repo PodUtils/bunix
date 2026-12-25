@@ -166,6 +166,7 @@ export class Programs {
 			stop.signal.throwIfAborted();
 			app.record = session.record;
 			app.look.machine(session.record);
+			if (change.remove.includes("desktop") && !session.record.features?.includes("desktop")) app.desktop.reset();
 			const names = (ids: string[]) => list(ids.map((id) => featureWords(id).title));
 			const notes = [
 				...(kept?.length ? [`Still installed: ${names(kept)}.`] : []),

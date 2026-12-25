@@ -64,7 +64,9 @@ export class DesktopSlot {
 		if (this.#running) this.#part?.stop();
 		this.#running = false;
 		this.#show(false);
-		el("m-desktop").hidden = !s?.system.desktop || s.without.length > 0;
+		// A user can take the desktop out again: then the record does not have it any more.
+		const gone = !!s?.system.features?.desktop && !!s.record.features && !s.record.features.includes("desktop");
+		el("m-desktop").hidden = !s?.system.desktop || gone || s.without.length > 0;
 		if (!s) return;
 		if (this.#heard !== s) (this.#heard = s).addEventListener("off", (e) => this.#off(s, (e as CustomEvent<string>).detail));
 		if (el("m-desktop").hidden) return;

@@ -22,15 +22,20 @@ const WHOLE = `cd ${DIR} && echo "$1  package.new" | sha256sum -c --quiet && syn
 need=$(dpkg-deb -f package.deb Installed-Size) free=$(df -Pk / | awk 'NR == 2 { print $4 }')
 [ $((need + 4096)) -lt "$free" ] || { echo "No space left: the package needs $need KiB, and $free KiB are free." >&2; exit 28; }`;
 /**
- * A cut while dpkg unpacks our file leaves a torn package. apt cannot get it
- * again, because it comes from no server, and refuses everything until it is
- * whole. The file is still here. The repair of the system itself goes first
- * (guest-repair.service).
+ * A cut in an installation leaves packages that are not finished, and apt
+ * refuses everything until they are. dpkg finishes them. A torn package of
+ * ours needs its file again, which comes from no server: it is still here.
+ * The repair of the system itself goes first (guest-repair.service).
  */
-const HEAL = `cd ${DIR} 2>/dev/null && [ -s package.deb ] || exit 0
+const HEAL = `command -v dpkg >/dev/null || exit 0
 n=0; while pgrep -x 'dpkg|apt|apt-get' >/dev/null && [ $n -lt 120 ]; do sleep 1; n=$((n + 1)); done
-case $(dpkg-query -W -f '\${db:Status-Abbrev}' "$(dpkg-deb -f package.deb Package)" 2>/dev/null) in '' | un* | ii* | rc*) exit 0 ;; esac
-dpkg --force-depends --force-confold --force-confdef -i package.deb && dpkg --configure -a`;
+if [ -s ${DIR}/package.deb ]; then
+	case $(dpkg-query -W -f '\${db:Status-Abbrev}' "$(dpkg-deb -f ${DIR}/package.deb Package)" 2>/dev/null) in
+	'' | un* | ii* | rc*) ;;
+	*) dpkg --force-depends --force-confold --force-confdef -i ${DIR}/package.deb ;;
+	esac
+fi
+[ -z "$(ls /var/lib/dpkg/updates)$(dpkg --audit)" ] || dpkg --force-confold --force-confdef --configure -a`;
 /** What came only for our package is not a choice of the user, so it goes with it. */
 export const INSTALL = `set -e
 cd ${DIR}

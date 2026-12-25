@@ -97,7 +97,6 @@ export class Programs {
 			const c = planned(), desktop = c.add.includes("desktop") ? all.desktop : null;
 			const words = [
 				...(c.add.length ? [t.adds(list(c.add.map((id) => featureWords(id).title)), size(c.add.reduce((n, id) => n + all[id]!.bytes, 0)), size(c.add.reduce((n, id) => n + all[id]!.space, 0)))] : []),
-				...(c.update ? [t.updates(size(offer!.size), size(offer!.space))] : []),
 				...(desktop ? [t.memory(this.#screen(session)?.memoryMiB, (navigator as { deviceMemory?: number }).deviceMemory ?? 8), t.desktopTime(desktop.seconds), t.updatesLater] : []),
 				...(c.remove.length ? [t.removes(list(c.remove.map((id) => featureWords(id).title)))] : []),
 			];
@@ -107,7 +106,7 @@ export class Programs {
 		const draw = () => drawFrame(root, PAGES, "features", {
 			title: t.title, lead: t.lead,
 			body: [
-				...(offer ? [h("label", { className: "test" }, h("input", { type: "checkbox", id: "desktop-update", checked: update, onchange: (e: Event) => ((update = (e.target as HTMLInputElement).checked), tell()) }), ` ${t.update(size(offer.size))}`)] : []),
+				...(offer ? [h("label", { className: "test" }, h("input", { type: "checkbox", id: "desktop-update", checked: update, onchange: (e: Event) => ((update = (e.target as HTMLInputElement).checked), tell()) }), ` ${t.update(size(offer.size))}`), h("p", { className: "quiet" }, t.updates(size(offer.size), size(offer.space)))] : []),
 				...(here.never.length ? this.#never(session, here) : []),
 				...chooser({
 					all, chosen: () => wants, pick: (id, on) => (wants = choose(all, wants, id, on)), bytes: (id) => all[id]!.bytes, look: seen, again: draw, why: text.features.notWith(name), system: name,

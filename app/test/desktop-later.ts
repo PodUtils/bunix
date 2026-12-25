@@ -46,6 +46,11 @@ async function begin(x: Bench, t: Tab, ids: string[]): Promise<void> {
 	await t.p.click("#features-all");
 	for (const id of ids) if (!await t.p.evaluate(`document.getElementById("feature-${id}").checked`)) await t.p.click(`#feature-${id}`);
 	x.match(await text(t), /Adds Desktop.* That downloads about \d+ MB and needs about [\d.]+ [MG]B on the drive\. The desktop needs 768 MB of memory, and Linux restarts once to open it\./);
+	// A PC with 4 GB or less hears one more sentence, and can go on.
+	const small = () => t.p.evaluate("Object.defineProperty(navigator, 'deviceMemory', { value: 4, configurable: true }); document.getElementById('feature-desktop').click(); document.getElementById('feature-desktop').click(); document.querySelector('#setup [role=status]').scrollIntoView({ block: 'center' })");
+	await small();
+	x.match(await text(t), /This PC has little memory\. Close other tabs and programs while you use the desktop\./);
+	await (t.p as unknown as { screenshot(o: object): Promise<unknown> }).screenshot({ path: `${process.env.PICTURES ?? x.dir}/add-desktop-small-pc.png` });
 	await t.p.click("#setup button.main");
 }
 
@@ -242,6 +247,15 @@ async function updated(x: Bench, cut: boolean): Promise<void> {
 		}
 		const begun = async () => {
 			await programs(t);
+			type Page = { emulateMedia(o: object): Promise<void>; setViewportSize(s: object): Promise<void>; viewportSize(): { width: number; height: number } | null };
+			const p = t.p as unknown as Page, size = p.viewportSize();
+			for (const [theme, width, height, name] of [["dark", 1280, 720, "laptop-dark"], ["light", 390, 740, "phone-light"], ["dark", 390, 740, "phone-dark"], ["light", 1280, 720, "laptop-light"]] as const) {
+				await p.emulateMedia({ colorScheme: theme });
+				await p.setViewportSize({ width, height });
+				await sleep(500);
+				await picture(t, `update-offer-${name}`);
+			}
+			if (size) await p.setViewportSize(size);
 			await t.p.click("#desktop-update");
 			x.match(await text(t), /Updates the desktop\. That downloads about [\d.]+ [MK]B and needs about \d+ MB on the drive\. Linux restarts once to use it\./);
 			await picture(t, "update-before-the-click");

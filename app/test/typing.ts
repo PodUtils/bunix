@@ -2,7 +2,7 @@
 // What a person does in the first seconds of a page, and what a test easily
 // forgets: typing at once, a click, a look at the status line.
 //
-//   node test/typing.ts [early] [before] [cold] [coldpaste] [boot] [clipboard] [marked] [rest]
+//   node test/typing.ts [early] [before] [cold] [coldpaste] [resumepaste] [boot] [clipboard] [marked] [rest]
 
 import { readFileSync } from "node:fs";
 import { words } from "../src/words.ts";
@@ -128,6 +128,31 @@ await main({
 		x.ok(!/^ONE-xterm-256color$/m.test(line), "the pasted commands wait for Enter");
 		await t.p.keyboard.press("Enter");
 		x.match(await t.waitText(/\nTWO-xterm-256color\n/), /^ONE-xterm-256color$/m);
+	} },
+
+	/** Paste as soon as the restored terminal takes focus, while its saved screen can still be in the parser. */
+	resumepaste: { async run(x) {
+		const t = await x.first();
+		await t.waitRunning();
+		await t.waitText(PROMPT);
+		await t.type("W=kept; echo ready");
+		await t.waitText(/\nready\n/);
+		await quiet(t);
+		await t.p.addInitScript(`addEventListener("focusin", function paste(event) {
+			if (!event.target.matches("#term textarea") || document.body.dataset.view !== "machine") return;
+			removeEventListener("focusin", paste);
+			queueMicrotask(() => {
+				const data = new DataTransfer();
+				data.setData("text/plain", "echo ONE-$W\\necho TWO-$W");
+				event.target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+			});
+		})`);
+		await t.p.reload();
+		x.eq((await t.waitRunning()).how, "resumed", "the saved shell resumes");
+		const screen = await t.waitText(/echo TWO-\$W/);
+		x.ok(!/^ONE-kept$/m.test(screen), "both pasted lines wait for Enter");
+		await t.p.keyboard.press("Enter");
+		x.match(await t.waitText(/\nTWO-kept\n/), /^ONE-kept$/m);
 	} },
 
 	/** The same with a Linux that starts from its disk: the login throws nothing away. */

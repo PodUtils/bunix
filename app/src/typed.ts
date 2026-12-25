@@ -94,13 +94,12 @@ export class Typed {
 	/** The shell takes keys now. */
 	open(): void {
 		const mine = this.#start;
-		const send = () => {
+		// A paste can arrive after focus, while xterm still has saved output to parse.
+		this.#o.afterOutput(() => {
 			if (mine !== this.#start || this.#open) return;
 			this.#open = true;
 			this.#look();
-		};
-		if (this.#o.early.list.some(t => "paste" in t)) this.#o.afterOutput(send);
-		else send();
+		});
 	}
 
 	/** Keys from the terminal itself. */

@@ -11,7 +11,7 @@ import { drop } from '../../mem/test/leftovers.ts';
 const rounds = Number(process.argv[2] ?? 9);
 assert.ok(Number.isSafeInteger(rounds) && rounds > 0, 'give a positive round count');
 const trial = process.argv[3] ?? 'stock';
-assert.ok(['stock', 'saved-window'].includes(trial), 'choose stock or saved-window');
+assert.ok(['stock', 'saved-window', 'no-network'].includes(trial), 'choose stock, saved-window or no-network');
 assert.ok(process.argv.length <= 4, 'too many arguments');
 const screen = 'document.querySelector("#desktop canvas")';
 const now = t => t.p.evaluate('performance.now()');
@@ -194,6 +194,27 @@ async function showFirefox(x, t, phase, round, saved) {
   return ms;
 }
 
+async function offlineFirst(x, t, round) {
+  // The virtual gateway answers ICMP without access to the internet.
+  const gateway = await t.must("ip -4 route show default | awk 'NR == 1 {print $3}'");
+  assert.match(gateway, /^\d{1,3}(?:\.\d{1,3}){3}$/);
+  const ping = `ping -nq -c 1 -W 3 ${gateway} >/dev/null`;
+  await t.must(ping);
+  assert.equal(await t.p.evaluate("bunix.session.machine.ask('firefoxDisconnect')"), true);
+  let ms;
+  try {
+    const blocked = await t.sh(ping);
+    assert.equal(blocked.exitCode, 1, 'the disconnected gateway answered or ping failed to run');
+    ms = await showFirefox(x, t, 'first', round);
+  } finally {
+    const dropped = await t.p.evaluate("bunix.session.machine.ask('firefoxReconnect')");
+    assert.ok(Number.isSafeInteger(dropped.sent) && dropped.sent > 0, 'no test frame reached the card');
+    console.log(JSON.stringify({trial, round, dropped}));
+  }
+  await t.must(ping);
+  return ms;
+}
+
 async function liveFirefox(t) {
   const r = await t.sh('LC_ALL=C ps -C firefox-esr -o pid=,stat=');
   assert.ok(r.exitCode === 0 || r.exitCode === 1 && !r.stdout.trim(), r.stderr);
@@ -257,7 +278,9 @@ for (let round = 1; round <= rounds; round++) {
     }
     console.log(JSON.stringify({trial, round, setupMs, desktopMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own))}));
     for (const phase of ['first', 'second']) {
-      samples[phase].push(await showFirefox(x, t, phase, round, phase === 'first' ? saved : undefined));
+      const ms = trial === 'no-network' && phase === 'first' ? await offlineFirst(x, t, round) :
+        await showFirefox(x, t, phase, round, phase === 'first' ? saved : undefined);
+      samples[phase].push(ms);
       await closeFirefox(t);
     }
     await t.p.evaluate('bunix.session.machine.suspend()');

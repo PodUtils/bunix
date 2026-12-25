@@ -372,3 +372,23 @@ selection without LLVM. The build uses one compiler job. It refuses a
 pack above 40,000,000 bytes. Measure the actual download and total layer
 growth on the site. The selection count alone cannot establish coverage
 at run time or a gain in speed.
+
+### Compare a first launch without guest network traffic
+
+Build a test site with `aot/test/firefox-net-worker.mjs` in the worker
+bundle command above. Keep the same site for both cases.
+
+```sh
+node aot/test/firefox-start.mjs 1 stock
+node aot/test/firefox-start.mjs 1 no-network
+```
+
+Alternate the cases on fresh installations. The test checks a reply
+from the virtual gateway. It then drops Ethernet frames in both
+directions at the virtual card and requires the same probe to time out.
+It keeps the disk connection and the guest agent available. It restores
+the card after the first launch and checks the gateway again. The
+second launch and the launch after return use the connected card.
+The dropped frame count includes the probe. A gateway reply proves
+local connectivity. An internet page needs a separate test with an
+available relay. Only the test worker has this switch.

@@ -11,12 +11,43 @@ from statistics import median
 PHASES = ("first", "second", "return")
 
 
-def baseline(log, build, release, packs, host, guest_mib):
+def runner_steps(log, host):
     lines = log.strip().splitlines()
-    if [line.strip() for line in lines if line.strip().startswith("EXIT ")] != ["EXIT 0"]:
-        raise ValueError("expected one successful runner exit")
-    if lines[-1].strip() != "EXIT 0":
-        raise ValueError("runner exit must follow all samples")
+    exits = [i for i, line in enumerate(lines) if line.strip().startswith("EXIT ")]
+    if exits:
+        if exits != [len(lines) - 1] or lines[-1].strip() != "EXIT 0":
+            raise ValueError("expected one successful final runner exit")
+        lines.pop()
+    if host != "win32" or not any(line.startswith("edge-job: ") for line in lines):
+        if not exits:
+            raise ValueError("missing runner exit")
+        return [lines]
+
+    # The Windows runner starts another step even when the previous step failed.
+    if sum(line.startswith("edge-job: ") for line in lines) != 1:
+        raise ValueError("expected one completed Edge job")
+    steps = []
+    active = None
+    for line in lines:
+        if line.startswith("--- exit "):
+            if active is None or not re.fullmatch(r"--- exit 0 after [0-9]+(?:\.[0-9]+)? s", line):
+                raise ValueError("invalid or failed Edge step")
+            steps.append(active)
+            active = None
+        elif line.startswith("--- "):
+            if active is not None:
+                raise ValueError("missing Edge step exit")
+            active = []
+        elif active is not None:
+            active.append(line)
+        elif line.startswith('{"trial":') or line.startswith("| "):
+            raise ValueError("Firefox data outside an Edge step")
+    if active is not None or not steps:
+        raise ValueError("incomplete Edge runner log")
+    return [step for step in steps if any(line.startswith('{"trial":') for line in step)]
+
+
+def visit_group(lines, first_round, count, build, release, packs, host, guest_mib):
     rows = [json.loads(line) for line in lines if line.startswith('{"trial":')]
     if any(row["trial"] != "stock" for row in rows):
         raise ValueError("expected stock launches only")
@@ -31,7 +62,7 @@ def baseline(log, build, release, packs, host, guest_mib):
             raise ValueError(f"expected {key}={expected}")
         return row
 
-    for round_id in range(1, 10):
+    for round_id in range(first_round, first_round + count):
         identity = take("host", host)
         if identity["packs"] != packs:
             raise ValueError("unexpected stock packs")
@@ -49,7 +80,7 @@ def baseline(log, build, release, packs, host, guest_mib):
         for phase in PHASES:
             if phase == "return":
                 restore = take("resume", "return")
-                if restore["round"] != round_id or restore["resumeMs"] <= 0:
+                if restore["round"] != round_id or type(restore["resumeMs"]) is not int or restore["resumeMs"] <= 0:
                     raise ValueError("missing verified resume for this round")
             launch = take("phase", phase)
             if launch["round"] != round_id or any(launch[k]["diagnostic"] is not None for k in ("before", "after")):
@@ -65,7 +96,7 @@ def baseline(log, build, release, packs, host, guest_mib):
                 raise ValueError("missing end of visit")
 
     if next(series, None) is not None:
-        raise ValueError("unexpected rows after the ninth triplet")
+        raise ValueError("unexpected rows after the last triplet")
     for field, label in (("ms", "Page content"), ("windowMs", "Window toolbar")):
         header = f"| {label} | Runs observed / requested | Minimum ms | Median ms | Maximum ms |"
         if lines.count(header) != 1:
@@ -73,8 +104,26 @@ def baseline(log, build, release, packs, host, guest_mib):
         i = lines.index(header)
         for j, phase in enumerate(PHASES, start=i + 2):
             values = times[field][phase]
-            if lines[j:j + 1] != [f"| {phase} | 9 / 9 | {min(values)} | {median(values)} | {max(values)} |"]:
+            if lines[j:j + 1] != [f"| {phase} | {count} / {count} | {min(values)} | {median(values)} | {max(values)} |"]:
                 raise ValueError(f"{phase} {label} summary differs from the raw observations")
+    return browser, times
+
+
+def baseline(log, build, release, packs, host, guest_mib):
+    steps = runner_steps(log, host)
+    if len(steps) not in (1, 3):
+        raise ValueError("expected nine visits in one step or three groups of three")
+    times = {field: {p: [] for p in PHASES} for field in ("windowMs", "ms")}
+    browser = None
+    count = 9 // len(steps)
+    for index, step in enumerate(steps):
+        version, group = visit_group(step, 1 + index * count, count, build, release, packs, host, guest_mib)
+        if browser is not None and version != browser:
+            raise ValueError("browser changed between steps")
+        browser = version
+        for field in times:
+            for phase in PHASES:
+                times[field][phase].extend(group[field][phase])
     return browser, times
 
 
@@ -94,7 +143,7 @@ def main():
         p.exit(1, f"Incomplete Firefox baseline. {error}\n")
     print(f"{args.host}, browser {browser}, build {args.build}, {args.guest_mib} MiB.")
     for line in log.splitlines():
-        if line.startswith(("Affinity CPU count ", "/sys/fs/cgroup/cpu")):
+        if line.startswith(("Affinity CPU count ", "/sys/fs/cgroup/cpu", "edge-job: ")):
             print(line)
     print("| Launch | Visits | Median to toolbar (s) | Median to page (s) |")
     print("| --- | ---: | ---: | ---: |")

@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Run the stock release from the repository root on a measurement host.
+set -eu
+case "${1-}" in
+    linux)
+        test "$(uname -s)" = Linux || { echo "This run needs Linux." >&2; exit 1; }
+        uname -v
+        python3 -c 'import os; print("Affinity CPU count", len(os.sched_getaffinity(0)))'
+        for cpu in /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu/cpu.cfs_quota_us /sys/fs/cgroup/cpu/cpu.cfs_period_us; do
+            if test -r "$cpu"; then printf '%s %s\n' "$cpu" "$(cat "$cpu")"; fi
+        done
+        ;;
+    edge) export FIREFOX_REQUIRE_EDGE=1 ;;
+    *) echo "Usage: sh aot/test/firefox-stock.sh linux|edge nine|1|4|7" >&2; exit 64 ;;
+esac
+test "$#" -eq 2 || { echo "Give a platform and a visit group." >&2; exit 64; }
+case "$2" in
+    nine) count=9; FIREFOX_FIRST_ROUND=1 ;;
+    1|4|7) count=3; FIREFOX_FIRST_ROUND=$2 ;;
+    *) echo "Choose nine visits or the first visit of a group (1, 4, 7)." >&2; exit 64 ;;
+esac
+export FIREFOX_FIRST_ROUND
+unset FIREFOX_SAMPLES FIREFOX_SAMPLE_UNTIL FIREFOX_DIAG FIREFOX_COMPARE_PACK
+site=$(node tools/site-hash.mjs "${OUT:?set OUT to the public release directory}")
+echo "Static site SHA-256 $site"
+test "$site" = 43a782fb154e17e170907d66ca7f3380fb0627295a32fd2e187a945b1b19f3d7 || {
+    echo "The static files differ from release three." >&2
+    exit 1
+}
+exec node aot/test/firefox-start.mjs "$count" stock

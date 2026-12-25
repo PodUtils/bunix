@@ -13,6 +13,9 @@ import { drop } from '../../mem/test/leftovers.ts';
 
 const rounds = Number(process.argv[2] ?? 9);
 assert.ok(Number.isSafeInteger(rounds) && rounds > 0, 'give a positive round count');
+const firstRound = Number(process.env.FIREFOX_FIRST_ROUND ?? 1);
+assert.ok(Number.isSafeInteger(firstRound) && firstRound > 0 && Number.isSafeInteger(firstRound + rounds),
+  'give a positive starting visit number');
 const trial = process.argv[3] ?? 'stock';
 const packProof = trial === 'solo-pack' || trial === 'no-pack';
 const digest = process.env.FIREFOX_COMPARE_PACK;
@@ -338,7 +341,7 @@ async function resumeDesktop(x, round, reason) {
 }
 
 const samples = {first: [], second: [], return: []};
-for (let round = 1; round <= rounds; round++) {
+for (let round = firstRound; round < firstRound + rounds; round++) {
   const x = new Bench('firefox-start');
   await x.s.start();
   try {

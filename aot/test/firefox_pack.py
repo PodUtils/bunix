@@ -47,6 +47,8 @@ def functions(root, paths, weights):
         image = images[name] = Image(elf)
         digests[name] = hashlib.sha256(elf.d).hexdigest()
         counts = Counter()
+        # The pack uses sampled instruction addresses to select its load marks.
+        image.runs = Counter()
         for off, count in weights[name].items():
             for va, start, length, _, flags in elf.load:
                 if flags & 1 and start <= off and off + 4 <= start + length:
@@ -54,6 +56,7 @@ def functions(root, paths, weights):
                     fn = image.owner(pc)
                     if fn and elf.is_exec(pc):
                         counts[fn.start] += count
+                        image.runs[pc] += count
                     break
         for pc, count in counts.items():
             fn = image.funcs[pc]
@@ -116,7 +119,8 @@ def main():
                 raise ValueError(f"empty translation or pack exceeds the size limit: {size} bytes")
             pack.rename(out / "pack.wasm")
             result["packBytes"] = size
-            print(f"{mod.words()} translated words, {size} pack bytes")
+            result["marks"] = mod.marks()
+            print(f"{mod.words()} translated words, {size} pack bytes, {len(result['marks'])} load marks")
         (out / "selection.json").write_text(json.dumps(result, indent=2) + "\n")
         out.rename(a.out)
 

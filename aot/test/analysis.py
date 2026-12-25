@@ -16,6 +16,8 @@ from a64aot.elf import Elf
 from a64aot.dec import decode
 from a64aot.flow import Flow
 from a64aot.profile import Profile
+from a64aot.module import Module, Options
+from a64aot.hashes import page_contents, page_hash
 
 
 class AnalysisTest(unittest.TestCase):
@@ -64,7 +66,12 @@ class AnalysisTest(unittest.TestCase):
 			sites = [{"path": "/guest", "off": hex(offset), "count": 5},
 			         {"path": "[anon]", "pid": 10, "off": "0x4000", "count": 2}]
 			report = {"sites": sites, "samples": 7, "dropped": 0}
-			_, _, ranked = functions(root, ["/guest"], weight(report))
+			images, _, ranked = functions(root, ["/guest"], weight(report))
+			image = images["/guest"]
+			module = Module([(image, [image.funcs[start]])], Options())
+			module.units[0].prepare()
+			marks = {"%x-%x" % page_hash(data) for data in page_contents(image.elf, start)}
+			self.assertEqual(set(module.marks()), marks)
 			self.assertEqual(select(ranked, 2), [dict(file="/guest", pc=start, words=2, samples=5)])
 			with self.assertRaisesRegex(ValueError, "budget"):
 				select(ranked, 1)

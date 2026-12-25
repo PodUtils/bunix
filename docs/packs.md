@@ -422,7 +422,10 @@ python3 aot/test/firefox_pack.py --words 50000 "$SAMPLES/stock-1-first.json" "$R
 The test maps each sampled file offset through its executable segment.
 It ranks whole functions by samples per source word. The selection lists
 each address, input digest and weight. Add `--select-only` to inspect the
-selection without LLVM. The build uses one compiler job. It refuses a
+selection without LLVM. A build also records the page hashes in the pack's
+`marks` list. An on-use loader can match those pages when Firefox runs.
+The stock release and the paired startup trial load their selected packs at
+startup. Measure on-use loading separately. The build uses one compiler job. It refuses a
 pack above 40,000,000 bytes. Measure the actual download and total layer
 growth on the site. The selection count alone cannot establish coverage
 at run time or a gain in speed.

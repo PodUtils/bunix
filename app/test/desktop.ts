@@ -111,8 +111,11 @@ async function startButton(t: Tab): Promise<{ x: number; y: number; look: boolea
 async function readNote(t: Tab, x: Bench): Promise<void> {
 	const b = await startButton(t), told = "cat ~/.config/bunix/look.conf 2>/dev/null";
 	if (!b.look || /^welcome 0/m.test((await t.sh(told, "user")).stdout)) return;
+	// On a busy PC the taskbar draws it some time after the desktop is there.
+	let where = "";
+	await until("the note of the first start", async () => (where = (await t.sh("DISPLAY=:0 web-desktop-shell where note", "user")).stdout.trim()));
 	await shot(t, "note");
-	const [nx, ny, nw, nh] = (await t.must("DISPLAY=:0 web-desktop-shell where note", "user")).trim().split(/\s+/).map(Number), at = await t.p.evaluate(`(({ left, top, width }, w) => ({ left, top, k: width / w }))(${SCREEN}.getBoundingClientRect(), ${SCREEN}.width)`) as { left: number; top: number; k: number };
+	const [nx, ny, nw, nh] = where.split(/\s+/).map(Number), at = await t.p.evaluate(`(({ left, top, width }, w) => ({ left, top, k: width / w }))(${SCREEN}.getBoundingClientRect(), ${SCREEN}.width)`) as { left: number; top: number; k: number };
 	await (t.p as unknown as { mouse: Mouse }).mouse.click(at.left + (nx! + nw! / 2) * at.k, at.top + (ny! + nh! / 2) * at.k);
 	await until("the note is gone", async () => /^welcome 0/m.test((await t.sh(told, "user")).stdout), 5000);
 	x.note("the note of the first start: read");
@@ -174,19 +177,40 @@ async function begin(x: Bench, parked = false): Promise<{ t: Tab; pid: string }>
 	return { t, pid: await t.must("pgrep l3afpad") };
 }
 
-/** After a return: the same program, the keyboard, and the picture. */
+/** What the user sees: "desktop", "terminal", or "both" and "none", which must never be. The button names the other one. */
+const seen = (t: Tab): Promise<string> => t.p.evaluate(`((d, e) => (d ? e ? "both" : "desktop" : e ? "terminal" : "none") + ", " + document.getElementById("m-desktop").textContent)(...["desktop", "term"].map((i) => document.getElementById(i).checkVisibility()))`);
+/** After a return: the same program, the keyboard, and the picture. The last visit ended in the desktop, so nobody clicks. */
 async function goesOn(t: Tab, x: Bench, pid: string, line: string): Promise<void> {
 	const r = await t.waitRunning();
 	x.eq(r.how, "resumed", `the machine: ${JSON.stringify(r.why)}`);
 	const t0 = Date.now();
-	await t.p.click("#m-desktop");
+	// Who types at once does not wait for the picture: the letters wait for the desktop.
+	await until("the place of the desktop", async () => await seen(t) === "desktop, Terminal");
+	await t.p.keyboard.type("at once ");
+	typed.set(x, `${typed.get(x) ?? ""}at once `);
 	await ready(t);
-	x.note(`${line}: ready after ${Math.round(r.readyMs)} ms, the desktop ${Date.now() - t0} ms after the click`);
+	x.note(`${line}: ready after ${Math.round(r.readyMs)} ms, the desktop came by itself ${Date.now() - t0} ms later`);
+	x.eq(await seen(t), "desktop, Terminal", line);
 	x.eq(await t.must("pgrep l3afpad"), pid, "the editor is the same process");
 	await picture(t, x, line);
 	await write(t, x, line);
 	await shot(t, line.replaceAll(" ", "-"));
 }
+
+const reload = async (t: Tab, x: Bench): Promise<void> => {
+	const born = () => t.p.evaluate<number, void>("performance.timeOrigin"), first = await born();
+	await leave(t, x, () => t.p.evaluate("(setTimeout(() => location.reload(), 0), 0)"), async () => await born().catch(() => first) !== first);
+};
+const stays = async (t: Tab, x: Bench, why: string): Promise<void> => {
+	await sleep(5000);
+	x.eq(await seen(t), "terminal, Start desktop", why);
+};
+const notice = (t: Tab): Promise<string> => t.p.evaluate("document.getElementById('notice').hidden ? '' : document.getElementById('notice').dataset.id + ': ' + document.getElementById('notice-text').textContent");
+/** The terminal takes what the user types. */
+const works = async (t: Tab, word: string): Promise<void> => {
+	await t.type(`echo ${word} | tr a-z A-Z`);
+	await t.waitText(new RegExp(`\\n${word.toUpperCase()}\\n`));
+};
 
 /**
  * Reload or close the tab as a careful user does. A slow PC does not always
@@ -323,8 +347,7 @@ await main({
 		await t.p.click("#m-desktop");
 		await write(t, x, "after a look at the terminal");
 
-		const born = () => t.p.evaluate<number, void>("performance.timeOrigin"), first = await born();
-		await leave(t, x, () => t.p.evaluate("(setTimeout(() => location.reload(), 0), 0)"), async () => await born().catch(() => first) !== first);
+		await reload(t, x);
 		await goesOn(t, x, pid, "after a reload");
 
 		// Let Chromium close the tab as a user does. Closing the automation context skips the page's unload events.
@@ -343,6 +366,120 @@ await main({
 		// Edge brings the old tab back by itself after a kill, and Linux goes on in that one.
 		t = await open(x, "kill");
 		await goesOn(t, x, pid, "after a browser kill");
+	} },
+	/** A visit begins where the last one ended: in the desktop, also when Linux starts from its disk or comes from another tab, or in the terminal. */
+	back: { async run(x) {
+		const { t, pid } = await begin(x);
+		await t.p.click("#m-desktop");
+		x.eq(await seen(t), "terminal, Desktop", "the user went to the terminal");
+		await reload(t, x);
+		await t.waitRunning();
+		await stays(t, x, "the last visit ended in the terminal");
+		await works(t, "one");
+
+		// Who types before Linux is there wants the terminal, and the desktop does not take it away.
+		await t.p.click("#m-desktop");
+		await ready(t);
+		await reload(t, x);
+		await t.waitFor("!!globalThis.bunixKeys && document.body.dataset.view !== 'machine'");
+		await t.p.keyboard.type("echo typed early | tr a-z A-Z");
+		x.eq(await t.view() === "machine", false, "typed before Linux was ready");
+		await t.waitRunning();
+		await stays(t, x, "the user types into the terminal");
+		await t.p.keyboard.press("Enter");
+		await t.waitText(/\nTYPED EARLY\n/);
+		await reload(t, x);
+		await t.waitRunning();
+		await stays(t, x, "that visit ended in the terminal");
+
+		// Another tab takes the machine, and its desktop with it.
+		await t.p.click("#m-desktop");
+		await ready(t);
+		const b = await x.tab();
+		await b.waitView("other");
+		await b.p.click("#take");
+		await goesOn(b, x, pid, "in the other tab");
+		await t.waitView("other");
+		await t.p.close();
+
+		// Turned off by the user: the desktop starts anew, and nobody has lost anything.
+		await b.p.click("#m-off");
+		await b.p.click("#ask-yes");
+		await b.waitView("off", 60_000);
+		await b.p.reload();
+		await b.mayStartAnew("the user turned it off");
+		await ready(b);
+		x.eq([await seen(b), await notice(b), await b.must("pgrep l3afpad || true")], ["desktop, Terminal", "", ""], "a new desktop after a turn-off");
+		await contents(b, x);
+
+		// The saved memory is not there: the desktop starts anew, and the page says that the programs have ended.
+		await sleep(2000);
+		await b.p.evaluate("bunix.session.sleep()");
+		const id = await b.p.evaluate("bunix.record.id") as string;
+		await b.p.goto(`${x.s.url}site.json`);
+		const gone = await b.p.evaluate(`(async () => {
+			const gone = [], walk = async (dir, at) => { for await (const e of dir.values()) {
+				if (e.kind === "directory") await walk(e, at + e.name + "/");
+				else if (at.includes(${JSON.stringify(id)}) && /snap/.test(at + e.name)) { await dir.removeEntry(e.name); gone.push(at + e.name); }
+			} };
+			await walk(await (await navigator.storageBuckets.open("web-disk")).getDirectory(), "");
+			return gone;
+		})()`) as string[];
+		x.ok(gone.length, `no saved memory of ${id} was there`);
+		await b.p.goto(x.s.url);
+		const r = await b.mayStartAnew("the test took its saved memory away");
+		x.eq([r.how, r.why?.code], ["booted", "snapshot-none"], "Linux started from its disk");
+		await ready(b);
+		x.eq(await seen(b), "desktop, Terminal", "a new desktop");
+		x.ok((await notice(b)).startsWith("cold: The tab closed before it could save your session."), `the page says what is lost: ${await notice(b)}`);
+		await shot(b, "back-cold");
+	} },
+	/** A desktop that does not come keeps nobody from the terminal. */
+	"back-fails": { async run(x) {
+		const { t } = await begin(x), S = "/usr/lib/podos/web-desktop";
+		const breaks = (how: string) => t.must(`[ -e ${S}.good ] || cp -p ${S} ${S}.good; printf '#!/bin/sh\\n[ $1 != status ] || exit 3\\n${how}\\n' >${S}`);
+		/** As after a visit in the desktop. */
+		const again = async () => {
+			await t.p.evaluate("localStorage.setItem('bunix.desktop', JSON.stringify({ [bunix.record.id]: { misses: 0 } }))");
+			// The page did not see what the test has written to the disk.
+			await until("Linux is saved", () => t.p.evaluate("bunix.session.sleep().then(() => true, (e) => { if (e.code !== save-cancelled) throw e; return false; })"));
+			await reload(t, x);
+			await t.waitRunning();
+		};
+		const starts = () => until("the start of the desktop", async () => await seen(t) === "desktop, Terminal", 10_000);
+
+		// It says that it cannot start.
+		await breaks("echo broken >&2; exit 1");
+		await again();
+		await until("the words about it", async () => (await notice(t)).startsWith("desktop: "), 20_000);
+		x.eq(await seen(t), "terminal, Start desktop", "a desktop that fails");
+		await works(t, "two");
+		await reload(t, x);
+		await t.waitRunning();
+		await stays(t, x, "the visit after that");
+		x.eq(await notice(t), "", "no words about a desktop that nobody wanted");
+
+		// It never says anything: the user goes to the terminal in the middle of the start.
+		await breaks("sleep 1000");
+		await again();
+		await starts();
+		await t.p.click("#m-desktop");
+		x.eq(await seen(t), "terminal, Desktop", "the button works during a start");
+		await works(t, "three");
+		await reload(t, x);
+		await t.waitRunning();
+		await stays(t, x, "the user had gone to the terminal");
+
+		// The user only closes the page, two times: the third visit begins in the terminal.
+		await again();
+		await starts();
+		await reload(t, x);
+		await t.waitRunning();
+		await starts();
+		await reload(t, x);
+		await t.waitRunning();
+		await stays(t, x, "after two visits without a desktop");
+		await works(t, "four");
 	} },
 	/** The user types while the page saves the machine and gives its memory back, ten times. */
 	busy: { async run(x) {

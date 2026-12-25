@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import test from "node:test";
+import { CodedError } from "../src/codes.ts";
 import { Saver, type Saved } from "../../app/src/saver.ts";
 import type { AllowsSave } from "../src/plan.ts";
 
@@ -146,4 +147,45 @@ test("the first key after park can get a job check before the CPU is quiet again
 	now++;
 	await saver.watch();
 	assert.deepEqual(calls, ["park", "park"]);
+});
+
+for (const work of ["idle", "known job", "new job", "moving link", "keep only"]) test("checkpoint a changed disk after wake: " + work, async () => {
+	let now = 10_000;
+	const stats = { sessions: 0, frames: 0, networkSince: null, quietSince: 0 as number | null,
+		jobs: [] as string[] | undefined, fresh: false, saved: false, peakUsed: 100, needed: 100 };
+	const calls: string[] = [];
+	const machine = {
+		state: "running", refresh: async () => stats,
+		park: async () => {
+			calls.push("park");
+			if (work === "new job" && calls.length > 1) throw new CodedError("guest-works", "build");
+			return { bytes: 10 };
+		},
+		freeze: async () => { calls.push("keep"); return { bytes: 10 }; },
+		resume: async () => { calls.push("resume"); },
+	};
+	const session = { machine, state: "running", host: { now: () => now, view: { hidden: false } },
+		serial: (fn: () => Promise<unknown>) => fn(), log() {},
+	} as unknown as Saved;
+	const saver = new Saver(session);
+	saver.started();
+	saver.typed();
+	now += 500;
+	await saver.watch();
+	assert.deepEqual(calls, ["park"]);
+	assert.equal(saver.unsavedInput, false);
+	now += 15_000;
+	stats.quietSince = null;
+	stats.jobs = undefined;
+	saver.woke(session.machine!, "event");
+	stats.saved = true;
+	await saver.watch();
+	assert.deepEqual(calls, ["park"], "a wake with a matching disk needs no save yet");
+	now += 500;
+	stats.saved = false;
+	if (work === "known job") stats.jobs = ["build"];
+	if (work === "moving link") stats.frames++;
+	await saver.watch(step => step !== "park" || work !== "keep only");
+	const expected = work === "idle" ? ["park"] : work === "new job" ? ["park", "keep", "resume"] : ["keep", "resume"];
+	assert.deepEqual(calls, ["park", ...expected], "the first changed-disk sample needs a new save");
 });

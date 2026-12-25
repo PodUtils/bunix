@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: 0BSD
-// Run full-screen cases with node app/test/immersive.ts [CASE...].
-// The Windows layout matrix sends native scan codes. Other platforms use browser test input.
 
 import { spawn } from "node:child_process";
 import { main, type Bench } from "./case.ts";
 import { enterGtkUnicode, pressLayout, runWindowsLayoutRows } from "./keys-windows.ts";
 import { RealKeys } from "./real-keys.ts";
+import { open as setup, own, page, ready } from "./setup-steps.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 const windows = process.platform === "win32";
 const FULL = "document.fullscreenElement === document.documentElement", BAR = "document.getElementById('bar').checkVisibility()";
@@ -16,12 +15,27 @@ const until = async (what: string, fn: () => Promise<unknown>, ms = 20_000): Pro
 const SENDS: Record<string, string> = { Esc: "033", "Ctrl+W": "027", "Ctrl+T": "024", "Ctrl+N": "016", "Ctrl+R": "022", "Ctrl+J": "\\n", F1: "033 O P", F5: "033 [ 1 5 ~", F11: "033 [ 2 3 ~", F12: "033 [ 2 4 ~", Tab: "\\t", "Alt+Tab": "\\t" };
 const NAMES: Record<string, string> = { Esc: "Escape", Ctrl: "Control", Win: "Meta" };
 
+/** A layered release installs the desktop through setup. A desktop image already has it. */
+async function start(x: Bench, needsDesktop: boolean): Promise<Tab> {
+	if (!needsDesktop || !x.s.main.selections?.some(s => s.features.includes("desktop"))) return x.first();
+	const t = await setup(x);
+	await own(t, "use");
+	await t.p.click("#use-desktop");
+	for (const step of ["use", "features", "pc", "summary"]) {
+		if (await page(t) === step) await t.p.click("#setup button.main");
+	}
+	await ready(x, t);
+	await t.p.click("#setup button.main");
+	return t;
+}
+
 interface Mode { t: Tab; other(title: string): Promise<string>; press(k: string, holdMs?: number): Promise<string>; end(): Promise<void> }
-async function open(x: Bench, may: Record<string, "granted" | "denied" | "prompt"> = {}, args: string[] = []): Promise<Mode> {
+type ModeOptions = { may?: Record<string, "granted" | "denied" | "prompt">; args?: string[]; needsDesktop?: boolean };
+async function open(x: Bench, { may = {}, args = [], needsDesktop = false }: ModeOptions = {}): Promise<Mode> {
 	const keys = windows ? new RealKeys() : null;
 	await x.b.close();
 	await x.browser({ headless: !windows, args });
-	const t = await x.first();
+	const t = await start(x, needsDesktop);
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	for (const [name, setting] of Object.entries(may)) await (await x.b.ctx.newCDPSession(t.p)).send("Browser.setPermission", { origin: new URL(x.s.url).origin, permission: { name }, setting });
@@ -39,7 +53,6 @@ async function open(x: Bench, may: Record<string, "granted" | "denied" | "prompt
 	};
 }
 
-/** What Linux reads while `fn` presses keys. */
 async function read({ t }: Mode, fn: () => Promise<void>): Promise<string> {
 	await t.must("rm -f /tmp/keys /tmp/reads");
 	await t.type("stty raw -echo; sh -c 'echo $$ >/tmp/reads; exec cat' >/tmp/keys; stty sane");
@@ -72,10 +85,8 @@ async function events({ t }: Mode, name: string, fn: () => Promise<void>): Promi
 	}
 	return (await t.must("od -An -v -tu2 -w24 /tmp/events | awk '$9 { print $9 \":\" $10 \":\" ($11 + 65536 * $12) }'")).split("\n").filter(Boolean);
 }
-/** Linux key codes. */
 const CODES: Record<string, number> = { Esc: 1, Tab: 15, Ctrl: 29, Alt: 56, Win: 125, F1: 59, F5: 63, F11: 87, F12: 88, W: 17, T: 20, N: 49, R: 19, F4: 62, D: 32 };
 
-/** Full screen with the button, as a person does it. */
 async function enter(m: Mode, x: Bench): Promise<void> {
 	x.eq(await m.t.p.evaluate(BAR), true, "the bar before");
 	await m.t.p.click("#m-full");
@@ -86,7 +97,7 @@ async function enter(m: Mode, x: Bench): Promise<void> {
 async function layouts(x: Bench, surface: "terminal" | "desktop", trial: "native" | "paste" | "unicode" | "menu" = "native"): Promise<void> {
 	await x.b.close();
 	await x.browser({ headless: !windows, csp: true });
-	const t = await x.first(), { p } = t;
+	const t = await start(x, surface === "desktop"), { p } = t;
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	if (trial === "native") x.ok(await p.evaluate("navigator.userAgent.includes('Edg/')"), "The layout matrix needs Microsoft Edge");
@@ -188,13 +199,31 @@ async function chooseShortcut(p: Tab["p"], chord: string): Promise<void> {
 	await p.selectOption("#send-keys-list", chord);
 	await p.click("#send-keys-row button");
 }
-async function checkConsoleShortcuts(m: Mode, x: Bench): Promise<void> {
-	const { p } = m.t;
-	await enter(m, x);
-	await read(m, () => chooseShortcut(p, "Alt+Space"));
-	x.eq(await m.t.must("od -An -tx1 /tmp/keys"), "1b 20", "console receives Alt+Space");
-	x.eq(await read(m, () => chooseShortcut(p, "Ctrl+W")), SENDS["Ctrl+W"], "console receives Ctrl+W");
-	x.eq(await read(m, () => chooseShortcut(p, "Ctrl+Alt+Del")), "033 [ 3 ; 7 ~", "console receives modified Delete");
+async function sendKeys(x: Bench, needsDesktop: boolean): Promise<void> {
+	const m = await open(x, { needsDesktop }), { p } = m.t;
+	try {
+		await enter(m, x);
+		await read(m, () => chooseShortcut(p, "Alt+Space"));
+		x.eq(await m.t.must("od -An -tx1 /tmp/keys"), "1b 20", "console receives Alt+Space");
+		x.eq(await read(m, () => chooseShortcut(p, "Ctrl+W")), SENDS["Ctrl+W"], "console receives Ctrl+W");
+		x.eq(await read(m, () => chooseShortcut(p, "Ctrl+Alt+Del")), "033 [ 3 ; 7 ~", "console receives modified Delete");
+		if (!needsDesktop) return;
+		await p.click("#full-exit");
+		await until("the window", () => p.evaluate(`!(${FULL})`));
+		await desktop(m.t, x);
+		await enter(m, x);
+		for (const [chord, want] of [
+			["Print Screen", ["1:99:1", "1:99:0"]],
+			["Win+Space", ["1:125:1", "1:57:1", "1:57:0", "1:125:0"]],
+			["Alt+Space", ["1:56:1", "1:57:1", "1:57:0", "1:56:0"]],
+		] as const) {
+			x.eq((await events(m, "keyboard", () => chooseShortcut(p, chord))).filter(e => e.startsWith("1:")), want, chord);
+		}
+		const got = (await events(m, "keyboard", () => chooseShortcut(p, "Win+L"))).filter(e => e.startsWith("1:"));
+		x.eq(got, ["1:125:1", "1:38:1", "1:38:0", "1:125:0"], "guest desktop receives and releases Win+L");
+	} finally {
+		await m.end();
+	}
 }
 
 await main({
@@ -256,7 +285,6 @@ await main({
 		await p.click("#full-exit");
 		await p.waitForFunction("!document.fullscreenElement");
 	} },
-	// Each key goes to Linux, and none of them does its work in the browser.
 	keys: { run: async (x) => {
 		const m = await open(x);
 		await enter(m, x);
@@ -273,7 +301,6 @@ await main({
 		x.eq(await m.t.p.evaluate("document.querySelector('#hint button').checkVisibility()"), true, "the exit stays available");
 		await m.end();
 	} },
-	// The shortcut enters and leaves, and Linux hears nothing of it.
 	shortcut: { run: async (x) => {
 		const m = await open(x);
 		for (const name of ["Ctrl+Alt+Enter", "Ctrl+Alt+Home"]) {
@@ -299,9 +326,8 @@ await main({
 		x.eq(await m.t.p.evaluate(FULL), false, "the old shortcut does nothing");
 		await m.end();
 	} },
-	// The user refuses the keys: full screen works, and the page says which keys stay.
 	refused: { run: async (x) => {
-		const m = await open(x, { "keyboard-lock": "denied" });
+		const m = await open(x, { may: { "keyboard-lock": "denied" } });
 		await enter(m, x);
 		await until("the notice", () => m.t.p.evaluate("document.getElementById('notice').dataset.id === 'keys' && !document.getElementById('notice').hidden"));
 		x.match(await m.t.p.textContent("#notice-text"), /Alt\+Tab.*Windows key.*Ctrl\+W/, "the notice");
@@ -324,9 +350,8 @@ await main({
 		await until("the window", () => m.t.p.evaluate(`!(${FULL})`));
 		await m.end();
 	} },
-	// The desktop has the same mode: each key comes to the keyboard of Linux, down and up.
 	desktop: { run: async (x) => {
-		const m = await open(x);
+		const m = await open(x, { needsDesktop: true });
 		await desktop(m.t, x);
 		await enter(m, x);
 		await until("the keys of the PC", () => m.t.p.evaluate("bunix.menu.immersive.allKeys"));
@@ -354,33 +379,10 @@ await main({
 			await m.end();
 		}
 	} },
-	"send-keys-terminal": { run: async x => {
-		const m = await open(x);
-		await checkConsoleShortcuts(m, x).finally(() => m.end());
-	} },
-	"send-keys": { run: async x => {
-		const m = await open(x), { p } = m.t;
-		try {
-			await checkConsoleShortcuts(m, x);
-			await p.click("#full-exit");
-			await until("the window", () => p.evaluate(`!(${FULL})`));
-			await desktop(m.t, x);
-			await enter(m, x);
-			for (const [chord, want] of [
-				["Print Screen", ["1:99:1", "1:99:0"]],
-				["Win+Space", ["1:125:1", "1:57:1", "1:57:0", "1:125:0"]],
-				["Alt+Space", ["1:56:1", "1:57:1", "1:57:0", "1:56:0"]],
-			] as const) {
-				x.eq((await events(m, "keyboard", () => chooseShortcut(p, chord))).filter(e => e.startsWith("1:")), want, chord);
-			}
-			const got = (await events(m, "keyboard", () => chooseShortcut(p, "Win+L"))).filter(e => e.startsWith("1:"));
-			x.eq(got, ["1:125:1", "1:38:1", "1:38:0", "1:125:0"], "guest desktop receives and releases Win+L");
-		} finally {
-			await m.end();
-		}
-	} },
+	"send-keys-terminal": { run: x => sendKeys(x, false) },
+	"send-keys": { run: x => sendKeys(x, true) },
 	"held-focus": { run: async x => {
-		const m = await open(x), { p } = m.t;
+		const m = await open(x, { needsDesktop: true }), { p } = m.t;
 		try {
 			await desktop(m.t, x);
 			const keys = p.keyboard as typeof p.keyboard & { down(k: string): Promise<void>; up(k: string): Promise<void> };
@@ -424,9 +426,8 @@ await main({
 			await m.end();
 		}
 	} },
-	// The option: the pointer stays on the desktop in full screen, and Ctrl+Alt+End frees it.
 	pointer: { run: async (x) => {
-		const m = await open(x), { p } = m.t, inside = () => p.evaluate("document.pointerLockElement?.getAttribute('role') === 'application'");
+		const m = await open(x, { needsDesktop: true }), { p } = m.t, inside = () => p.evaluate("document.pointerLockElement?.getAttribute('role') === 'application'");
 		try {
 			await desktop(m.t, x);
 			await m.press("Ctrl+Alt+End");
@@ -455,9 +456,8 @@ await main({
 			await m.end();
 		}
 	} },
-	// The user chose another screen. The browser of the test has two.
 	...(windows ? {} : { screens: { run: async (x: Bench) => {
-		const m = await open(x, { "window-management": "granted" }, ["--screen-info={1000x700}{1200x800}"]);
+		const m = await open(x, { may: { "window-management": "granted" }, args: ["--screen-info={1000x700}{1200x800}"] });
 		x.eq(await m.t.p.evaluate("[screen.isExtended, screen.width]"), [true, 1000], "the test needs two screens");
 		await m.t.p.click("#m-more");
 		await m.t.p.click("[data-do=full]");

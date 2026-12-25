@@ -292,7 +292,7 @@ export class Machines {
 		const system = o.release.systems[o.system]!, features = o.setup?.recipe.features ?? [];
 		const selected = selectionFor(system, features);
 		if (!selected && requiredLayers(system, features).length) throw new CodedError("content-missing", "these programs need layers that were not built together");
-		const plan = withSelection(o.release, o.system, selected);
+		const plan = withSelection(o.release, o.system, selected, features);
 		const id = o.id ?? newId(), text = JSON.stringify(plan), now = this.#now();
 		const digest = await digestOf(new TextEncoder().encode(text));
 		const r: MachineRecord = {
@@ -312,7 +312,7 @@ export class Machines {
 	async replan(r: MachineRecord, source: Release, features: string[], x: Pick<Partial<MachineRecord>, "name" | "memoryMiB" | "setup">): Promise<MachineRecord> {
 		const p = source.systems[r.system]!, selected = selectionFor(p, features);
 		if (r.state !== "making" || !selected && requiredLayers(p, features).length) throw new CodedError("state", "this machine keeps its plan");
-		const text = JSON.stringify(withSelection(source, r.system, selected)), hash = (t: string) => digestOf(new TextEncoder().encode(t)), release = await hash(text);
+		const text = JSON.stringify(withSelection(source, r.system, selected, features)), hash = (t: string) => digestOf(new TextEncoder().encode(t)), release = await hash(text);
 		return this.change(r, { ...x, release, plan: { digest: release, source: await hash(JSON.stringify(source)), features: [...features] } }, { name: releaseFile(release), text });
 	}
 
@@ -335,7 +335,7 @@ export class Machines {
 		if (old) return { record: (await this.goBack(r, null))!, release: old };
 		const plan = r.plan?.digest === r.release ? r.plan : null;
 		const source = await site(plan?.source ?? r.release);
-		const release = plan ? withSelection(source, r.system, selectionFor(source.systems[r.system]!, plan.features)) : source;
+		const release = plan ? withSelection(source, r.system, selectionFor(source.systems[r.system]!, plan.features), plan.features) : source;
 		const text = JSON.stringify(release);
 		if (await digestOf(new TextEncoder().encode(text)) !== r.release) throw new CodedError("content-damaged", "the recovered release differs from the machine record");
 		// The clean-up of the content looks here for what the machine needs.

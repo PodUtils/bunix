@@ -47,7 +47,7 @@ async function change(x: Bench, t: Tab, bad: string[], { on = [], off = [], ever
 		else if (await t.p.evaluate(`${at}.checked`) !== want) await t.p.click(`#feature-${id}`);
 	}
 	const says = /(Adds|Removes) [^]*$/.exec(await text(t))?.[0].slice(0, 200) ?? "";
-	if (/about 0 MB/.test(says)) bad.push(`the page says: ${says}`);
+	if (/downloads about 0 MB/.test(says)) bad.push(`the page says: ${says}`);
 	const t0 = Date.now();
 	await t.p.click("#setup button.main");
 	for (const end = Date.now() + 25 * 60_000; await page(t) !== "ready"; await sleep(200)) {

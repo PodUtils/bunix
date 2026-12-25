@@ -246,8 +246,9 @@ export const baseBytes = (r: Release, p: System): number => [p.image, ...p.layer
  * and the layers that the machine has. They never change under a machine,
  * because its changes lie on them. So all that belongs to the image stays
  * too: the guest program, the command line, the disks, the desktop.
+ * `features`: those of the machine. It can have got a desktop later.
  */
-export function onImage(next: Release, old: Release, system: string): Release {
+export function onImage(next: Release, old: Release, system: string, features: readonly string[] = []): Release {
 	const was = old.systems[system];
 	if (!was) return old;
 	// What another machine could have is of no use for this one.
@@ -257,7 +258,7 @@ export function onImage(next: Release, old: Release, system: string): Release {
 	const merged: System = {
 		...o, kernel: n.kernel, variant: n.variant, runtime: n.runtime, protocol: n.protocol, restoreAbi: n.restoreAbi, packAbi: n.packAbi, golden: null,
 		// These are made for one image. The page leaves out the packs that the new kernel cannot use.
-		packs: same ? n.packs : o.packs, desktop: same ? screenFor(n, o.layered ?? []) : o.desktop, abilities: [...o.abilities.filter((a) => n.abilities.includes(a) && !OF_KERNEL.includes(a)), ...n.abilities.filter((a) => OF_KERNEL.includes(a))], memoryMiB: n.memoryMiB,
+		packs: same ? n.packs : o.packs, desktop: same ? screenFor(n, [...o.layered ?? [], ...features, ...(o.desktop ? ["desktop"] : [])]) : o.desktop, abilities: [...o.abilities.filter((a) => n.abilities.includes(a) && !OF_KERNEL.includes(a)), ...n.abilities.filter((a) => OF_KERNEL.includes(a))], memoryMiB: n.memoryMiB,
 	};
 	// The machine has all of it already.
 	if (JSON.stringify(merged) === JSON.stringify({ ...o, golden: null })) return old;

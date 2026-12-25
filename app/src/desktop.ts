@@ -120,6 +120,11 @@ export class DesktopSlot {
 		if (getNote("seen")[s.record.id]) this.#remember(s, why === "guest-fault" ? null : { misses: 0, off: true });
 	}
 
+	/** The user has just got a desktop: the next start of this Linux opens it. */
+	next(s: Session): void {
+		this.#remember(s, { misses: 0, off: true });
+	}
+
 	#remember(s: Session, seen: Seen | null): void {
 		const { [s.record.id]: _, ...all } = getNote("seen");
 		if (seen) all[s.record.id] = seen;

@@ -5,6 +5,7 @@ import type { App } from "../main.ts";
 import type { Session } from "../session.ts";
 import { size } from "../words.ts";
 import { scene } from "../scene.ts";
+import { isDark } from "../../../design/src/theme.ts";
 import { costOf } from "./catalog.ts";
 import { canChange, planChange, runChange, type Change } from "./change.ts";
 import { h } from "./dom.ts";
@@ -15,6 +16,7 @@ import { chooser } from "./choose.ts";
 import { SetupOps } from "./guest.ts";
 import { changes, look, type Here } from "./here.ts";
 import { featureWords, list, systemWords, text } from "./words.ts";
+import { DARK, packageFile } from "./work.ts";
 import { dropNotice, el, notice, show } from "../ui.ts";
 
 const PAGES: Page[] = ["features", "progress"];
@@ -80,7 +82,8 @@ export class Programs {
 		};
 		const tell = () => {
 			const c = planChange(all, has, wants), words = [
-				...(c.add.length ? [t.adds(list(c.add.map((id) => featureWords(id).title)), size(c.add.reduce((n, id) => n + all[id]!.bytes, 0)))] : []),
+				...(c.add.length ? [t.adds(list(c.add.map((id) => featureWords(id).title)), size(c.add.reduce((n, id) => n + all[id]!.bytes, 0)), size(c.add.reduce((n, id) => n + all[id]!.space, 0)))] : []),
+				...(c.add.includes("desktop") ? [t.memory(this.#screen(session)?.memoryMiB ?? 0, (navigator as { deviceMemory?: number }).deviceMemory ?? 8)] : []),
 				...(c.remove.length ? [t.removes(list(c.remove.map((id) => featureWords(id).title)))] : []),
 			];
 			note.textContent = words.join(" ") || t.nothing;
@@ -101,6 +104,11 @@ export class Programs {
 		draw();
 		show("setup");
 		root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+	}
+
+	/** The desktop that this Linux shows, or will show after its next start. */
+	#screen(session: Session) {
+		return session.system.desktop ?? this.app.newest?.systems[session.record.system]?.desktop;
 	}
 
 	/** Why some programs are not in the list, and the way to a Linux with them. */
@@ -141,6 +149,7 @@ export class Programs {
 			stop.signal.throwIfAborted();
 			const { left, failed, kept } = await runChange({
 				system: { ...session.system, features: { ...session.system.features, ...all } }, record: () => session.record, machine: () => session.machine, set: (x) => session.set(x), stop: stop.signal, pause,
+				file: (d) => packageFile(app.content, app.newest?.parts[d] ? app.newest : session.release, d),
 				view: {
 					...asking((x) => {
 						trouble.show(x);
@@ -160,9 +169,18 @@ export class Programs {
 				...(left.length ? [text.ready.missing(names(left))] : []),
 				...(failed.length ? [text.ready.untested(names(failed))] : []),
 			];
+			const d = this.#screen(session), got = change.add.includes("desktop") && session.record.features?.includes("desktop") && d;
+			if (got && isDark()) await session.machine?.exec({ file: "/bin/sh", args: ["-c", DARK], user: "user", timeout: 30_000 }).catch((e: Error) => app.note(`programs: the desktop stays light: ${e.message}`));
+			// Linux gets its screen, and the memory that a desktop needs, only at a start.
+			const again = got && (!session.system.desktop || session.memoryMiB < d.memoryMiB) ? () => {
+				app.desktop.next(session);
+				this.#back();
+				void session.restart(Math.max(session.memoryMiB, d.memoryMiB)).catch((e: Error) => app.note(`programs: ${e.message}`));
+			} : null;
 			drawFrame(root, PAGES, "ready", {
-				title: t.done, lead: t.doneLead, body: notes.map((s) => h("p", { className: "test" }, s)),
-				main: { text: t.back, run: () => this.#back() },
+				title: t.done, lead: again ? t.restartLead : t.doneLead, body: notes.map((s) => h("p", { className: "test" }, s)),
+				main: again ? { text: t.restart, run: again } : { text: t.back, run: () => this.#back() },
+				...(again ? { side: [plain(t.later, () => (app.desktop.next(session), this.#back()), "setup-back")] } : {}),
 			});
 			if (document.body.dataset.view === "setup") root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
 			else if (document.body.dataset.view === "machine") notice("programs", [t.done, ...notes].join(" "));

@@ -47,8 +47,15 @@ async function triedFor(image: string, newest: Release | null, published?: Publi
 export async function look(system: System, record: string[], newest: Release | null, present: (names: string[]) => Promise<string[] | null>, published?: PublishedPrograms): Promise<Here> {
 	// A machine of release three does not know the packages of its layers. A release with the same image has tried them.
 	const tried = await triedFor(system.image, newest, published);
-	const known = Object.fromEntries(Object.entries(system.features ?? {}).map(([id, f]) => [id, !changes(f) && tried[id] && changes(tried[id]) ? tried[id] : f]));
-	const ids = Object.keys(known), layered = (id: string) => !!system.layered?.includes(id) || !!known[id]!.onBase;
+	const saved = system.features ?? {};
+	const layered = (id: string) => !!system.layered?.includes(id) || !!saved[id]?.onBase;
+	const known = Object.fromEntries(Object.entries(saved).map(([id, f]): [string, Feature] => {
+		// Older desktops have no package record for the files in their layer.
+		if (id === "desktop" && layered(id) && !changes(f)) return [id, f];
+		const trial = tried[id];
+		return [id, !changes(f) && trial && changes(trial) ? trial : f];
+	}));
+	const ids = Object.keys(known);
 	const maybe = ids.filter((id) => record.includes(id) || layered(id)), names = [...new Set(maybe.flatMap((id) => known[id]!.packages))];
 	const said = names.length ? await present(names) : [], there = new Set(said);
 	const is = (id: string): boolean => {

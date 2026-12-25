@@ -45,3 +45,25 @@ test("the current package list needs no lookup and must match the system as well
 	assert.deepEqual(sent, []);
 	assert.deepEqual((await look(saved, [], newest, async () => [])).never, ["desktop"]);
 });
+
+test("a desktop supplied by a layer or the base image stays when a package becomes available", async () => {
+	const old = await release({}, hasDesktop([]));
+	const tried = await release({}, hasDesktop(["bunix-desktop"]));
+	const plain = old.release.systems.test!;
+	for (const saved of [
+		{ ...plain, layered: ["desktop"] },
+		{ ...plain, features: { desktop: { ...plain.features!.desktop!, onBase: true as const } } },
+	]) {
+		for (const recorded of [[], ["desktop"]]) {
+			const here = await look(saved, recorded, tried.release, async () => []);
+			assert.deepEqual(here.has, ["desktop"]);
+			assert.deepEqual(here.stays, ["desktop"]);
+		}
+	}
+	const text = await look(plain, ["desktop"], tried.release, async () => []);
+	assert.deepEqual(text.has, []);
+	assert.deepEqual(text.all.desktop?.packages, ["bunix-desktop"]);
+	const installed = await look(plain, ["desktop"], tried.release, async (names) => names);
+	assert.deepEqual(installed.has, ["desktop"]);
+	assert.deepEqual(installed.stays, []);
+});

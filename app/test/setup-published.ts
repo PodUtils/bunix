@@ -41,6 +41,19 @@ await main({
 		await tab.p.click("#feature-desktop");
 		await tab.p.click("#setup-back");
 		await tab.waitView("machine");
+		// The same offer reaches a Linux whose desktop belongs to its original layer.
+		await tab.p.evaluate(() => {
+			const session = (globalThis as unknown as { bunix: App }).bunix.session!;
+			session.system.layered = ["desktop"];
+		});
+		await open();
+		x.eq(await tab.p.evaluate("document.getElementById('feature-desktop')?.matches(':checked:disabled')"), true, "the desktop from the layer stays");
+		x.eq(await tab.p.evaluate("bunix.record.features.includes('desktop')"), true, "the record keeps the desktop");
+		await tab.p.click("#setup-back");
+		await tab.p.evaluate(() => {
+			const session = (globalThis as unknown as { bunix: App }).bunix.session!;
+			session.system.layered = [];
+		});
 		listed = false;
 		await open();
 		x.eq(await tab.p.evaluate("!!document.getElementById('programs-never')"), true, "without a listed release the desktop needs a layer");

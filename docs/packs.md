@@ -337,3 +337,15 @@ sh app/build.sh page
 
 This builds a test site with one selection. Use the original public site
 for the stock startup times.
+
+### Find the code that runs between click and paint
+
+For a separate diagnostic build, use `aot/test/firefox-sample-worker.mjs`
+in the same bundle command as `firefox-worker.mjs`. Set `FIREFOX_SAMPLES`
+to a new output directory before the run. The SDK samples one user
+instruction per million on the single guest CPU. Each file gives the
+increase at each executable file offset during one launch. Anonymous
+code has a process ID and a virtual address. The report includes unknown
+samples and the number the kernel dropped. Sampling gives instruction
+shares. It does not measure seconds or the cost of a guest instruction.
+Use the ordinary site for the time and memory gates.

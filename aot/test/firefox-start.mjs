@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // Measure the Firefox button in a new Linux, in the same visit, and after a return.
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Bench } from '../../app/test/case.ts';
 import { open, own, page, ready } from '../../app/test/setup-steps.ts';
@@ -131,6 +132,8 @@ async function showFirefox(x, t, phase, round, saved) {
   await sleep(150);
   if (process.env.FIREFOX_DIAG === '1') console.log('Dock target', at, await t.must('DISPLAY=:0 web-desktop-shell where', 'user'));
   const before = {...await guestStats(t), ...await vmStats(t)};
+  const sampleDir = process.env.FIREFOX_SAMPLES;
+  if (sampleDir) await t.p.evaluate("bunix.session.machine.ask('firefoxSampleStart')");
   await t.p.mouse.click(...at, {delay: 75});
   const start = await t.p.evaluate('globalThis.firefoxClick');
   assert.ok(Number.isFinite(start));
@@ -153,11 +156,19 @@ async function showFirefox(x, t, phase, round, saved) {
     await sleep(250);
   }
   const ms = Math.round(await now(t) - start);
+  const profile = sampleDir && await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");
   const after = {...await vmStats(t), ...await guestStats(t)};
   assert.match(await t.must('DISPLAY=:0 icesh -f getWindowTitle', 'user'), /Mozilla Firefox/i);
   const rendererMiB = Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own));
   assert.ok(rendererMiB > 0);
   if (saved) assert.deepEqual(await focusedFirefox(t), saved, 'the click must show the saved Firefox window');
+  if (profile) {
+    const site = x.s.site;
+    mkdirSync(sampleDir, {recursive: true});
+    writeFileSync(join(sampleDir, `${trial}-${round}-${phase}.json`),
+      JSON.stringify({trial, round, phase, release: site.release, build: site.build, ...profile}), {flag: 'wx'});
+    console.log(`${phase}: ${profile.samples} guest instruction samples, ${profile.dropped} dropped`);
+  }
   console.log(JSON.stringify({trial, round, phase, ms, before, after, rendererMiB}));
   return ms;
 }

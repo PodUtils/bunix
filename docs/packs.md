@@ -509,3 +509,15 @@ across complete pairs. A cost on only one side has no percentage change.
 
 For Windows timing, set `FIREFOX_REQUIRE_EDGE=1`. The test checks Windows and the
 Edge browser identifier before setup. Keep the raw rows with the site and CPU allocation.
+
+For a completed nine-visit stock run, check the runner log before using a
+score. Supply the expected site build, full release digest and base pack
+digest. Repeat `--pack` in manifest order for a site with several packs.
+
+```sh
+python3 aot/test/firefox_baseline.py "$LOG" --build "$BUILD" --release "$RELEASE" --pack "$BASE_PACK" --host linux
+```
+
+Use `--host win32` for Edge. The reader checks each setup, both paints
+and the restore in each visit. It recomputes all six printed summaries.
+Keep the actual CPU allocation with the table.

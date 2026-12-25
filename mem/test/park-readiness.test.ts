@@ -93,10 +93,11 @@ test("a parked guest uses the normal sample interval again after input", async (
 });
 
 test("a slow stream after a traffic burst keeps running until its frame count stops", async () => {
-	for (const moving of [true, false]) {
+	for (const mode of ["continuing", "counter only", "finished"]) {
+		const moving = mode !== "finished";
 		let now = 10_000;
 		const calls: string[] = [];
-		const stats = { sessions: 0, frames: 16, networkSince: 9000, quietSince: null as number | null,
+		const stats = { sessions: 0, frames: 16, networkSince: 9000 as number | null, quietSince: null as number | null,
 			jobs: [] as string[], fresh: false, peakUsed: 100, needed: 100 };
 		const machine = {
 			state: "running", refresh: async () => stats,
@@ -110,6 +111,7 @@ test("a slow stream after a traffic burst keeps running until its frame count st
 		saver.started();
 		await saver.watch();
 		stats.quietSince = now;
+		if (mode === "counter only") stats.networkSince = null;
 		for (let i = 0; i < 3; i++) {
 			now += 510;
 			if (moving) stats.frames++;

@@ -44,3 +44,17 @@ tab. The run of mem/test/stress.ts 9 passed all nine rounds. The final
 sample had 12 fork rounds and 139 files. The job exited 0. An earlier
 clean run at 09678f04 missed the 1500 ms refusal limit in round zero.
 The limit and the refusal checks were identical in both runs.
+
+## Explicit save during a transfer
+
+The quiet-time check already existed at bebb74fc. The guest cleared
+`quietSince` when the frame count rose. The planner then returned before
+checking whether a running save was due. The later release check at
+3942efa0 also refused compaction when a frame arrived.
+
+The explicit page operation `Session.secure()` had a separate fault.
+If a frame interrupted park, each retry could ask to park again. The
+network case in the saver unit test returned `snapshot-old` with the
+original code. The repair takes a running checkpoint after that refusal.
+It then checks the disk and pending input after the requested interval.
+The job, network and page-event cases all pass on hosted Linux.

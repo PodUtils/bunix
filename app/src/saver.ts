@@ -20,6 +20,11 @@ const LONG_PARK = 5 * 60_000, SETTLE_MS = 3000;
 
 const NO_FAULT: Code[] = ["save-cancelled", "guest-works"];
 
+function canSaveRunning(error: unknown): boolean {
+	const { code, detail } = faultOf(error);
+	return code === "guest-works" || (code === "save-cancelled" && detail === "network");
+}
+
 /** What it needs of the session. */
 export interface Saved {
 	readonly host: Host;
@@ -120,8 +125,7 @@ export class Saver {
 						await this.keep("park", allows);
 						return null;
 					} catch (e) {
-						const { code, detail } = faultOf(e);
-						if (code !== "guest-works" && !(code === "save-cancelled" && detail === "network")) throw e;
+						if (!canSaveRunning(e)) throw e;
 					}
 					if ((await m.refresh()).sessions || this.#held || input !== this.#input || this.#s.machine !== m) return null;
 				}
@@ -186,7 +190,14 @@ export class Saver {
 	async secure(calm = 1500, tries = 5): Promise<void> {
 		for (let i = 0; i < tries; i++) {
 			// A guest with work of the user is saved too, but it goes on.
-			await this.keep().catch((e) => (faultOf(e).code === "guest-works" ? this.keep("keep") : Promise.reject(e))).catch((e) => { if (!NO_FAULT.includes(faultOf(e).code)) throw e; });
+			try {
+				await this.keep().catch((e) => {
+					if (!canSaveRunning(e)) throw e;
+					return this.keep("keep");
+				});
+			} catch (e) {
+				if (!NO_FAULT.includes(faultOf(e).code)) throw e;
+			}
 			await new Promise((r) => setTimeout(r, calm));
 			const { machine: m, state } = this.#s;
 			if (!m) throw new CodedError("state", state);

@@ -5,8 +5,8 @@ import type { SnapFile } from "./snapfile.ts";
 
 /** Prepare the files for a cold boot. True schedules the existing release cleanup. */
 export async function prepareColdBoot(snap: SnapFile, reason: Differs): Promise<boolean> {
-	// A matching disk point can still use this RAM. A cold boot must not erase it.
-	if (reason.code === "snapshot-old" || reason.code === "snapshot-other-disk") return false;
+	// An earlier head can still fit its disk even if the newest metadata is damaged.
+	if (reason.code === "snapshot-damaged" || reason.code === "snapshot-old" || reason.code === "snapshot-other-disk") return false;
 	if (snap.foreign || snap.present && (goodElsewhere(reason.code) || reason.code === "snapshot-unwanted")) return true;
 	await snap.clear();
 	return false;

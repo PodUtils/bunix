@@ -5,6 +5,8 @@
 //
 //   node app/test/visits.ts [ROUNDS]      OUT: the site of one system
 import assert from "node:assert/strict";
+import { withSelection } from "../systems/layers.ts";
+import type { Release } from "../src/release.ts";
 import { drop } from "../../mem/test/leftovers.ts";
 import { Chrome, profile, sleep, Tab, TestSite } from "./site.ts";
 
@@ -64,6 +66,59 @@ async function plain(out: string) {
 		await s.stop();
 		drop(dir);
 	}
+}
+
+/** Time a fresh machine through its first shell answer. Include the complete layer transfer. */
+async function firstGolden(desktop: boolean): Promise<number> {
+	const site = new TestSite({ brotli: true }), system = site.release.system;
+	const source = site.release, p = source.systems[system]!;
+	const selection = desktop ? p.selections?.find((s) => s.features.length === 1 && s.features[0] === "desktop") : null;
+	assert.ok(!desktop || selection, "publish a desktop-only selection");
+	const release = withSelection(source, system, selection ?? null), plan = release.systems[system]!;
+	assert.ok(plan.golden, `missing golden for ${desktop ? "desktop" : "plain"}`);
+	const dir = profile("first-golden");
+	await site.start();
+	let browser: Chrome | undefined;
+	try {
+		browser = await Chrome.launch(dir);
+		const tab = await Tab.open(browser, site, "globalThis.bunixTest = { session: { background: false } }");
+		await tab.waitView("setup");
+		await tab.p.evaluate((release: Release) => {
+			(globalThis as unknown as { bunix: { newest: Release } }).bunix.newest = release;
+		}, release);
+		const start = Date.now();
+		await tab.p.evaluate("void bunix.first()");
+		const report = await tab.waitRunning(300_000);
+		const ms = await answer(tab, start);
+		assert.equal(report.how, "source", "the fresh machine must use its golden");
+		assert.ok(site.sentOf(plan.golden) > 0, "the selected golden was transferred");
+		for (const d of selection?.layers ?? []) assert.ok(site.sentOf(d) > 0, "the desktop layer was transferred");
+		if (desktop) await tab.must("test -s /var/lib/podos/web-menu && icewm --version");
+		else for (const [d, part] of Object.entries(source.parts)) {
+			if (part.role === "layer") assert.equal(site.sentOf(d), 0);
+		}
+		return ms;
+	} finally {
+		await browser?.close();
+		await site.stop();
+		drop(dir);
+	}
+}
+
+if (process.argv[2] === "--desktop-first") {
+	const count = Number(process.argv[3] ?? 5), differences: number[] = [];
+	assert.ok(Number.isSafeInteger(count) && count >= 1 && count % 2 === 1, "use an odd number of pairs");
+	for (let i = 0; i < count; i++) {
+		const firstIsDesktop = i % 2 === 1;
+		const a = await firstGolden(firstIsDesktop), b = await firstGolden(!firstIsDesktop);
+		const [plain, desktop] = firstIsDesktop ? [b, a] : [a, b];
+		differences.push(desktop - plain);
+		console.log(JSON.stringify({ plain, desktop, differenceMs: desktop - plain }));
+	}
+	const difference = median(differences);
+	console.log(`Median paired desktop delay: ${difference} ms`);
+	assert.ok(difference <= 1000, "the desktop first start took more than one extra second");
+	process.exit(0);
 }
 
 if (process.argv[2] === "--compare") {

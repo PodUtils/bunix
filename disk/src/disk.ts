@@ -83,7 +83,7 @@ export class SegDisk {
 	}
 
 	get complete(): boolean {
-		return this.#keeper !== null;
+		return this.#keeper?.store.super.complete === true;
 	}
 
 	get keeper(): Keeper {

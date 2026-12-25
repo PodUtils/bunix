@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { copyPoint } from "../../disk/src/copy-point.ts";
 import { SegDevice } from "../../disk/src/device.ts";
 import { SegDisk } from "../../disk/src/disk.ts";
 import { ModelDir } from "../../disk/test/model.ts";
@@ -60,6 +61,29 @@ async function machine(seed = 23, before?: (disk: number, op: string) => void) {
 			await close();
 			disks = await open();
 			file = await memory();
+		},
+		async recoverCopy(meta: SnapMeta) {
+			const copies: SegDevice[] = [];
+			try {
+				for (const [i, d] of disks.entries()) {
+					const dir = new ModelDir();
+					const out = await SegDisk.open(dir.mount(), { create: true });
+					try { await copyPoint(d.disk, meta.disks[i]!, out, "copy"); }
+					finally { out.close(); }
+					dir.kill();
+					const copy = new SegDevice(await SegDisk.open(dir.mount(), { machine: "copy" }));
+					copies.push(copy);
+					const buf = data(0);
+					await copy.read(0, [buf]);
+					assert.deepEqual(buf, data(i + 1));
+				}
+				const match = await openRecoveryPoint(file, { ...profile, disks: copies });
+				assert.ok(match.ok);
+				assert.deepEqual(match.meta, meta);
+				const buf = data(0);
+				await file.load(buf, 0);
+				assert.deepEqual(buf, data(meta.savedAt));
+			} finally { for (const d of copies) d.close(); }
 		},
 		async recover(fresh = false) {
 			const match = await openRecoveryPoint(file, { ...profile, disks }, fresh);
@@ -229,6 +253,11 @@ for (const confirmed of [false, true]) test("interrupt both disk checkpoints and
 			else if (serial === 2) counts.next++;
 			else if (confirmed) {
 				assert.equal(serial, "snapshot-old");
+				await m.recoverCopy(old);
+				assert.equal(await m.recover(), "snapshot-old");
+				const buf = data(0);
+				await m.disks[1]!.read(0, [buf]);
+				assert.deepEqual(buf, data(3));
 				counts.cold++;
 			} else {
 				assert.equal(serial, 1);

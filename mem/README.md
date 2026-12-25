@@ -313,3 +313,25 @@ writes a different block and waits for the flush before the save.
 Check both disks and each loaded RAM page after each restart.
 Repeat each operation with power loss and with a full drive.
 A model restart cannot test browser shutdown or Linux background writes.
+
+### Copy of a pair after a confirmed write
+
+A cold start on newer disks can leave a complete older pair. To recover
+its programs in a separate machine, keep the source machine closed and
+lock all disks and the RAM files. Verify the selected RAM head. For each
+writable seglog drive, use `copyPoint(source, saved, target, machine)`
+from `disk/src/copy-point.ts` in the `make` callback of `openDisk`.
+Use a new machine ID and empty destinations. Require a fresh disk for
+each call. For a layer, copy the top and supply the original base when
+opening the copy. An imported disk can still have its parent's identity
+and generation. Its private map then has generation zero.
+
+Reopen all copies. Check them against the same RAM head before making
+the new machine visible. Abort if any map, base or RAM is missing or
+damaged, or if a disk is full. No step replaces a live disk. The copy
+can need space for all the old data. Only use it on request. The page
+does not yet offer this operation.
+
+The two-drive cut test above also opens copies after each refusal due
+to a confirmed change. It checks the old bytes and loads the matching
+RAM, then checks the confirmed bytes on the live disk again.

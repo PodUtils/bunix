@@ -423,6 +423,25 @@ pack above 40,000,000 bytes. Measure the actual download and total layer
 growth on the site. The selection count alone cannot establish coverage
 at run time or a gain in speed.
 
+### Check that Firefox uses the candidate pack
+
+Build the diagnostic worker above. Package two sites with that worker and
+the same guest layers. Give the first site an empty pack directory. Give
+the second site a directory with only the candidate wasm file. Use a fresh
+installation for each command.
+
+```sh
+export FIREFOX_COMPARE_PACK=$(sha256sum "$TRIAL/pack.wasm" | cut -d' ' -f1)
+OUT="$OFF_SITE" node aot/test/firefox-start.mjs 1 no-pack
+OUT="$SOLO_SITE" node aot/test/firefox-start.mjs 1 solo-pack
+```
+
+Each launch checks the active pack count and pack errors. The solo pack
+must retire instructions between the click and toolbar samples. The off
+case requires zero pack instructions, requests and bytes. The last two
+counts cover the full visit. The toolbar sample follows paint detection.
+Use the ordinary paired sites for elapsed time.
+
 ### Compare a first launch without guest network traffic
 
 Build a test site with `aot/test/firefox-net-worker.mjs` in the worker

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prepareProfile, checkPreparedProfile, emptyInitializedProfile, checkProfileBeforeClick } from './firefox-profile.mjs';
+import { packRetirement } from './firefox-retirement.mjs';
 import { toolbarVisible } from './firefox-toolbar.mjs';
 import { Bench } from '../../app/test/case.ts';
 import { open, own, page, ready } from '../../app/test/setup-steps.ts';
@@ -13,9 +14,12 @@ import { drop } from '../../mem/test/leftovers.ts';
 const rounds = Number(process.argv[2] ?? 9);
 assert.ok(Number.isSafeInteger(rounds) && rounds > 0, 'give a positive round count');
 const trial = process.argv[3] ?? 'stock';
+const packProof = trial === 'solo-pack' || trial === 'no-pack';
+const digest = process.env.FIREFOX_COMPARE_PACK;
+if (digest || packProof) assert.match(digest ?? '', /^[a-f0-9]{64}$/, 'set FIREFOX_COMPARE_PACK to the pack digest');
 const coldProfile = ['initialized-profile', 'empty-profile-control'].includes(trial);
 const registered = coldProfile || trial === 'prepared-profile';
-assert.ok(coldProfile || ['stock', 'saved-desktop', 'saved-window', 'network-control', 'no-network', 'prepared-profile'].includes(trial), 'unknown Firefox startup trial');
+assert.ok(packProof || coldProfile || ['stock', 'saved-desktop', 'saved-window', 'network-control', 'no-network', 'prepared-profile'].includes(trial), 'unknown Firefox startup trial');
 assert.ok(process.argv.length <= 4, 'too many arguments');
 const sampleDir = process.env.FIREFOX_SAMPLES;
 const sampleUntil = process.env.FIREFOX_SAMPLE_UNTIL ?? 'page';
@@ -26,6 +30,7 @@ const now = t => t.p.evaluate('performance.now()');
 
 async function setup(x) {
   const system = x.s.main;
+  if (packProof) assert.deepEqual(system.packs, trial === 'solo-pack' ? [digest] : [], 'unexpected packs in the release');
   assert.ok(system.features?.browser && system.features?.desktop &&
     system.selections?.some(s => [...s.features].sort().join(',') === 'browser,desktop'),
     `Build ${x.s.site.build} has no Firefox desktop selection. Offered: ${Object.keys(system.features ?? {})}`);
@@ -233,6 +238,10 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
       JSON.stringify({trial, round, phase, endpoint: sampleUntil, release: site.release, build: site.build, ...profile}), {flag: 'wx'});
     console.log(`${phase} ${sampleUntil}: ${profile.samples} guest instruction samples, ${profile.dropped} dropped`);
   }
+  if (packProof) {
+    const retired = packRetirement(trial === 'solo-pack' ? 1 : 0, before, atWindow, after);
+    console.log(JSON.stringify({trial, round, packPhase: phase, packDigest: digest, ...retired}));
+  }
   console.log(JSON.stringify({trial, round, phase, ms, windowMs, clickAt: start, before, atWindow, after, rendererMiB}));
   return {ms, windowMs};
 }
@@ -391,9 +400,7 @@ for (let round = 1; round <= rounds; round++) {
     samples.return.push(await showFirefox(x, t, 'return', round));
     await closeFirefox(t);
     console.log(JSON.stringify({trial, round, siteBytesAfterReturn: x.s.bytes}));
-    const digest = process.env.FIREFOX_COMPARE_PACK;
     if (digest) {
-      assert.match(digest, /^[a-f0-9]{64}$/);
       const selected = x.s.main.packs.includes(digest);
       const requests = x.s.asked.filter(path => path.startsWith(`/c/${digest}/`)).length;
       const bytes = x.s.sentOf(digest);

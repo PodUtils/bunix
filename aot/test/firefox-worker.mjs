@@ -57,6 +57,6 @@ Vm.prototype.stats = function () {
   return {...base, firefoxImages, firefox: {
     ...diskCounters.get(this)?.(),
     jitCompileMs: jit.compileMs, jitCompiled: jit.compiled, packInsns: packs.insns,
-    packActive: packs.active, kernelIdleMs, imageReadPendingMs: waitedMs + (waiting ? performance.now() - since : 0),
+    packActive: packs.active, packErrors: packs.errors.length, kernelIdleMs, imageReadPendingMs: waitedMs + (waiting ? performance.now() - since : 0),
   }};
 };

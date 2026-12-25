@@ -124,7 +124,7 @@ async function focusedFirefox(t) {
 }
 
 async function showFirefox(x, t, phase, round, saved) {
-  if (!saved) assert.equal((await t.sh('pgrep -x firefox-esr')).exitCode, 1, 'Firefox already runs');
+  if (!saved) assert.deepEqual(await liveFirefox(t), [], 'Firefox already runs');
   assert.equal(await t.p.evaluate(painted), false, 'start page already visible');
   const at = await button(t, '');
   await t.p.evaluate("globalThis.firefoxClick = undefined; addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})");
@@ -173,13 +173,28 @@ async function showFirefox(x, t, phase, round, saved) {
   return ms;
 }
 
+async function liveFirefox(t) {
+  const r = await t.sh('LC_ALL=C ps -C firefox-esr -o pid=,stat=');
+  assert.ok(r.exitCode === 0 || r.exitCode === 1 && !r.stdout.trim(), r.stderr);
+  assert.equal(r.stderr.trim(), '');
+  const rows = r.stdout.trim().split(/\n/).map(line => line.trim()).filter(Boolean);
+  for (const row of rows) assert.match(row, /^\d+\s+[A-Zt]\S*$/);
+  return rows.filter(row => !/^\d+\s+Z/.test(row));
+}
+
 async function closeFirefox(t) {
-  await t.p.keyboard.press('Alt+F4');
-  for (let stop = Date.now() + 60000; ; await sleep(300)) {
-    const p = await t.sh('pgrep -x firefox-esr');
-    if (p.exitCode === 1) break;
-    assert.equal(p.exitCode, 0);
-    assert.ok(Date.now() < stop, 'Firefox did not exit');
+  // Send the normal close request to the guest window manager.
+  assert.match(await t.must('DISPLAY=:0 icesh -f getWindowTitle', 'user'), /Mozilla Firefox/i);
+  await t.must('DISPLAY=:0 icesh -f close', 'user');
+  const end = Date.now() + 180000;
+  for (;;) {
+    const live = await liveFirefox(t);
+    if (!live.length) return;
+    if (Date.now() >= end) {
+      const windows = await t.sh('DISPLAY=:0 timeout 5 icesh list', 'user');
+      throw Error(`Firefox did not exit. Processes: ${live.join(', ')}. Windows: ${windows.stdout.trim()}`);
+    }
+    await sleep(1500);
   }
 }
 

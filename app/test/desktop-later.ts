@@ -19,7 +19,8 @@ import { leave, open, own, page, ready, text, until } from "./setup-steps.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 
 type Theme = "light" | "dark";
-const INSTALLED = "dpkg-query -W -f '${Package}\\n' | sort";
+/** Not those that are gone and have left their settings in /etc. */
+const INSTALLED = "dpkg-query -W -f '${db:Status-Abbrev} ${Package}\\n' | awk '$1 ~ /^.i/ { print $2 }' | sort";
 /** All that a cut must never touch, and what makes a system one that works. */
 const WELL = "sync; cat /home/user/file; sha256sum </home/user/big; dpkg --audit; apt-get check >/dev/null 2>&1 && echo packages; systemctl is-system-running --wait";
 

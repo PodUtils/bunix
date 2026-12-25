@@ -6,6 +6,7 @@ import { rmSync } from "node:fs";
 import type { Machine } from "../src/machine.ts";
 import { SavePlan, type Facts } from "../src/plan.ts";
 import { Browser, type Page, WORK } from "./browser.ts";
+import { slowStream } from "./review/slow-stream.ts";
 import { serve } from "./serve.ts";
 
 function guestCommand(page: Page, command: string) {
@@ -107,6 +108,7 @@ setsid bash /run/n.sh </dev/null >/dev/null 2>/run/err &`);
 	assert.equal(reply.stdout, "73\n");
 	console.log("PASS the resumed guest exchanged data on its new TCP connection");
 	console.log("PASS keep, key during release, and suspend to another tab");
+	await slowStream(next, command => guestCommand(next, command));
 } catch (e) {
 	console.log(e);
 	process.exitCode = 1;

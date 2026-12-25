@@ -50,7 +50,7 @@ export class Saver {
 	#saved = false;
 	#looking = false;
 	#frames: number | undefined;
-	#framesAt = 0;
+	#framesAt = -Infinity;
 	#held = 0;
 
 	constructor(s: Saved, times?: Partial<SaveTimes>) {
@@ -62,6 +62,7 @@ export class Saver {
 	/** Another worker, or another start of the guest. The first save comes at the first quiet moment, and it writes what the guest has by itself. */
 	started(): void {
 		this.#frames = undefined;
+		this.#framesAt = -Infinity;
 		this.#checkedAt = this.#s.host.now();
 		this.#saved = false;
 	}
@@ -109,18 +110,19 @@ export class Saver {
 			const input = this.#input, s = await m.refresh().catch(() => null) as MachineStats | null, now = host.now();
 			if (!s || this.#held || input !== this.#input || this.#s.machine !== m || this.#s.state !== "running") return null;
 			if (s.frames !== this.#frames) {
+				if (this.#frames !== undefined || s.frames > 0) this.#framesAt = now;
 				this.#frames = s.frames;
-				this.#framesAt = now;
 			}
-			const linkQuiet = Number.isFinite(s.frames) && s.quietSince != null &&
-				now - Math.max(this.#framesAt, s.quietSince) >= this.#plan.t.quietFirst;
+			const quietFor = this.#plan.t.quietFirst;
+			const linkQuiet = now - this.#framesAt >= quietFor && (s.networkSince == null ||
+				Number.isFinite(s.frames) && s.quietSince != null && now - s.quietSince >= quietFor);
 			const staleInput = input > 0 && input === this.#savedInput && s.saved === false;
 			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, staleInput, linkQuiet, stats: s }, allows);
 			if (step === "sleep") return step;
 			if (!step) return null;
 			try {
 				// After a page program ends, input can be due for a save before the next job sample.
-				if (step === "keep" && (allows?.("park") ?? true) && this.unsavedInput && (s.networkSince == null || linkQuiet) && s.jobs === undefined) {
+				if (step === "keep" && (allows?.("park") ?? true) && this.unsavedInput && linkQuiet && s.jobs === undefined) {
 					try {
 						await this.keep("park", allows);
 						return null;

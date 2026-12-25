@@ -73,7 +73,7 @@ export class SavePlan {
 		this.#left = this.t.burst;
 	}
 
-	next({ now, hiddenSince, typedAt, staleInput = false, linkQuiet = false, stats: s }: Facts, allows: AllowsSave = () => true): Step {
+	next({ now, hiddenSince, typedAt, staleInput = false, linkQuiet, stats: s }: Facts, allows: AllowsSave = () => true): Step {
 		const { t } = this;
 		if (this.#at) this.#left = Math.min(t.burst, this.#left + (now - this.#at) / 3600_000 * t.hour);
 		this.#at = now;
@@ -81,10 +81,10 @@ export class SavePlan {
 		// A guest that cannot name its jobs can have one.
 		const quietFor = hiddenSince ? t.quietHidden : this.#parkSoon ? t.quietFirst : t.quietVisible;
 		// A short CPU burst restarts the idle sample. The job check still protects a running program.
-		const quietLink = s.networkSince == null || linkQuiet;
+		const quietLink = linkQuiet ?? (s.networkSince == null);
 		const idle = quietLink && s.quietSince != null && now - s.quietSince >= t.quietFirst && s.jobs?.length === 0
 			&& now - typedAt >= quietFor && (this.#parkSoon || now - this.#savedAt >= quietFor || now - s.quietSince >= quietFor);
-		const network = s.networkSince != null && !idle;
+		const network = !quietLink || s.networkSince != null && !idle;
 		const works = network || s.jobs === null || !!s.jobs?.length, long = !!hiddenSince && now - hiddenSince >= t.sleepAfter && !works &&
 			now - this.#sleepTry >= Math.min(t.sleepAfter, 60_000) && allows("sleep");
 		if (s.fresh) {
@@ -94,7 +94,7 @@ export class SavePlan {
 			return "sleep";
 		}
 		// A guest that works is not stopped, and the answer about its jobs comes soon.
-		const since = network ? s.networkSince! : s.quietSince;
+		const since = network ? s.networkSince ?? s.quietSince : s.quietSince;
 		const pending = typedAt > 0 && typedAt > this.#savedAt;
 		if (s.sessions) {
 			if (pending) this.#sessionInput = typedAt;

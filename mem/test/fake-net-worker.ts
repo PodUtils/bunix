@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // A network worker for the test: each TCP connection gets a numbered line
-// every 20 ms (port 78: every 1500 ms), and the sum of what the guest sends is kept per connection.
+// every 20 ms (port 78: every 1500 ms, port 79: every 510 ms), and the sum of what the guest sends is kept per connection.
 // The connection's state is only here, so the test sees if it survives.
 import { NetStack, type NetBackend } from "unkernel-sdk/core/net.ts";
 import { HostLink } from "../src/netlink.ts";
@@ -16,7 +16,7 @@ const backend: NetBackend = {
 		let n = 0, sum = 0, got = "", paused = false, dead = false;
 		const t = setInterval(() => {
 			if (!paused) ev.onData(enc.encode(`${opened} ${++n} ${sum}\n`));
-		}, addr.port === 78 ? 1500 : 20);
+		}, addr.port === 78 ? 1500 : addr.port === 79 ? 510 : 20);
 		queueMicrotask(() => ev.onConnect());
 		return {
 			write(d) {

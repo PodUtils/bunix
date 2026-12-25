@@ -7,16 +7,18 @@ import { chromium } from "playwright-core";
 import { FIRST, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
 
 const [choice, oldDir, newDir, mode = "pairs"] = process.argv.slice(2);
-if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "trace", "scene-trace"].includes(mode)) {
-	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|trace|scene-trace]");
+if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "trace", "scene-trace", "sample"].includes(mode)) {
+	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|trace|scene-trace|sample]");
 }
 const dirs = [oldDir, newDir].map(dir => resolve(dir));
 const sameSite = mode === "scene-trace";
 if (sameSite) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), "scene-trace needs the same published directory twice");
 const builds = dirs.map(dir => JSON.parse(readFileSync(join(dir, "site.json"), "utf8")).build);
 const results = [[], []];
-const pairs = mode === "pairs" ? 10 : 2;
-console.log(JSON.stringify({ builds, choice, mode, pairs, order: "AB then BA, repeated", mbit: 20, rttMs: 40 }));
+const sample = mode === "sample";
+const timed = mode === "pairs" || sample;
+const pairs = sample ? 1 : mode === "pairs" ? 10 : 2;
+console.log(JSON.stringify({ builds, choice, mode, pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 }));
 
 async function startChoice(page) {
 	if (await page.locator("#start").isVisible()) return "#start";
@@ -55,11 +57,13 @@ async function visit(dir, skip) {
 		browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
 		const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: "light" });
 		if (skip) await page.addInitScript(skipScene);
-		const requests = [];
+		const requests = [], siteOrigin = new URL(server.url).origin;
 		let phase = "address";
 		const trace = request => {
-			const { pathname } = new URL(request.url());
-			if (pathname.includes("/scene/") || /\d+k-\d+$/.test(pathname)) requests.push([phase, pathname]);
+			const { origin, pathname } = new URL(request.url());
+			if (origin === siteOrigin && (sample || pathname.includes("/scene/") || /\d+k-\d+$/.test(pathname))) {
+				requests.push([phase, pathname]);
+			}
 		};
 		if (mode !== "pairs") page.context().on("request", trace);
 		await page.goto(server.url);
@@ -70,7 +74,7 @@ async function visit(dir, skip) {
 		const start = performance.now(), before = server.count.bytes;
 		function mark(name) {
 			phase = name;
-			if (mode === "pairs") marks[name] = {
+			if (timed) marks[name] = {
 				ms: Math.round(performance.now() - start), bytesSinceClick: server.count.bytes - before,
 				bytesSinceAddress: server.count.bytes
 			};
@@ -105,7 +109,7 @@ async function visit(dir, skip) {
 				assert.ok(scene.some(([, path]) => path.endsWith("/stage.js")), "the comparison must load the scene");
 			}
 		}
-		return { browser: browser.version(), recipe, ...(sameSite ? { dynamicScene: !skip } : {}), ...(mode === "pairs" ? { marks } : { requests }) };
+		return { browser: browser.version(), recipe, ...(sameSite ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(mode !== "pairs" ? { requests } : {}) };
 	} finally {
 		try { await browser?.close(); } finally { server.stop(); }
 	}

@@ -10,7 +10,7 @@ import { Refusal } from "../../src/setup/guest.ts";
 import { PLAIN } from "../../src/setup/recipe.ts";
 
 const feature = (packages: string[], needs: string[] = []): Feature => ({ group: "code", needs, packages, layer: null, packs: [], bytes: 1, space: 1, seconds: 1, check: ["true"] });
-const all: Record<string, Feature> = { python: feature(["python3", "git"]), code: feature(["gcc", "git"]), web: feature(["django"], ["python"]) };
+const all: Record<string, Feature> = { python: feature(["python3", "git"]), code: feature(["gcc", "git"]), web: feature(["django"], ["python"]), empty: feature([]), layer: feature([]), switch: { ...feature([]), on: ["turn", "on"], off: ["turn", "off"] } };
 
 test("a change removes first what needs another one, and adds what is needed first", () => {
 	assert.deepEqual(planChange(all, ["python", "web"], ["code"]), { add: ["code"], remove: ["web", "python"] });
@@ -19,9 +19,9 @@ test("a change removes first what needs another one, and adds what is needed fir
 	assert.deepEqual(packagesOnlyOf(all, "python", ["python", "code"]), ["python3"], "git stays for the other one");
 });
 
-function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[] } = {}) {
+function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean } = {}) {
 	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
-	const machine = { sync: async () => true };
+	const machine = { sync: async () => true }, there = new Set((o.has ?? []).flatMap((id) => all[id]!.packages));
 	let record = {
 		features: o.has ?? [], change: o.change,
 		recipe: { format: 1, system: "debian", settings: PLAIN, features: [], packages: o.packages ?? [] },
@@ -31,6 +31,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 		did, writes, stop, machine, get record() { return record; },
 		beforeWrite: (_x: Partial<MachineRecord>) => {},
 		beforeGuest: (_op: string) => {},
+		refuse: "",
 		answer: (_code: string, _id: string | null, _needed?: string[]): "again" | "skip" => "skip",
 		go: (change: Change) => runChange({
 			system, record: () => record, machine: () => machine as Machine, stop: stop.signal, pause: async () => {},
@@ -46,10 +47,14 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 			ops: {
 				can: () => true,
 				order: async (program) => void did.push(program.join(" ")),
+				present: async (names) => names.filter((n) => there.has(n)),
 				run: async (op, args) => {
 					did.push(`${op} ${args.join(" ")}`);
 					w.beforeGuest(op);
 					if (o.bad && args.includes(o.bad)) throw new CodedError("guest-refused", "no");
+					if (op === w.refuse) throw new Refusal({ op, ok: false, ms: 1, faults: [{ step: "test", code: "exit", exit: 1 }] });
+					if (!o.lies) for (const n of args) if (op === "install") there.add(n);
+					else if (op === "remove") there.delete(n);
 					return { op, ok: true, ms: 1, faults: [], packages: args };
 				},
 			},
@@ -159,4 +164,29 @@ test("a program that another one of the user needs stays, and the question comes
 	w.answer = (code, id, needed) => (asked.push([code, id, needed]), "skip");
 	const end = await w.go({ add: [], remove: ["python"] });
 	assert.deepEqual([asked, end.kept, w.did.length, w.record.features], [[["guest-refused", "python", ["client"]]], ["python"], 1, ["python"]]);
+});
+
+test("a program that Linux does not show afterwards is neither added nor removed", async () => {
+	const lost = world({ lies: true });
+	assert.deepEqual(await lost.go({ add: ["code"], remove: [] }), { left: ["code"], failed: [] });
+	assert.deepEqual(lost.record.features, []);
+	const stays = world({ has: ["code"], lies: true });
+	assert.deepEqual(await stays.go({ add: [], remove: ["code"] }), { left: [], failed: [], kept: ["code"] });
+	assert.deepEqual(stays.record.features, ["code"]);
+});
+
+test("nothing to install is not added, and nothing to remove is not removed", async () => {
+	const w = world({ has: ["layer"] });
+	assert.deepEqual(await w.go({ add: ["empty"], remove: ["layer"] }), { left: ["empty"], failed: [], kept: ["layer"] });
+	assert.deepEqual([w.did, w.record.features], [[], ["layer"]]);
+});
+
+test("a switch counts as off only when its test fails", async () => {
+	const w = world({ has: ["switch"] });
+	assert.deepEqual((await w.go({ add: [], remove: ["switch"] })).kept, ["switch"]);
+	assert.deepEqual(w.did, ["turn off", "try true"]);
+	const off = world({ has: ["switch"] });
+	off.refuse = "try";
+	assert.deepEqual(await off.go({ add: [], remove: ["switch"] }), { left: [], failed: [] });
+	assert.deepEqual(off.record.features, []);
 });

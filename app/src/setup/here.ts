@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: 0BSD
+// What a Linux that is there already has of the catalogue, what it can get,
+// and what it can lose. Its layers never change (without.ts), so a feature
+// with no packages and no switch stays as it is. Linux itself says what is
+// there: the record can be older than the last "apt remove" of the user, and
+// release three wrote programs into it that were never installed.
+
+import type { Feature, Release, System } from "../release.ts";
+import { bundled, closure } from "./choices.ts";
+
+export interface Here {
+	/** What the page shows, each with its packages. */
+	all: Record<string, Feature>;
+	/** Those that are in this Linux. */
+	has: string[];
+	/** Those of `has` that nothing can take away. */
+	stays: string[];
+	/** What this Linux cannot get, because it needs a layer. */
+	never: string[];
+}
+
+/** Can a Linux that runs get it, and lose it again? */
+export const changes = (f: Pick<Feature, "packages" | "on">): boolean => f.packages.length > 0 || !!f.on;
+
+/** `present`: which of these packages are in Linux. Null: Linux does not say it, and the record counts. */
+export async function look(system: System, record: string[], newest: Release | null, present: (names: string[]) => Promise<string[] | null>): Promise<Here> {
+	// A machine of release three does not know the packages of its layers. A release with the same image has tried them.
+	const tried = Object.values(newest?.systems ?? {}).find((s) => s.image === system.image)?.features ?? {};
+	const known = Object.fromEntries(Object.entries(system.features ?? {}).map(([id, f]) => [id, !changes(f) && tried[id] && changes(tried[id]) ? tried[id] : f]));
+	const ids = Object.keys(known), layered = (id: string) => !!system.layered?.includes(id) || !!known[id]!.onBase;
+	const maybe = ids.filter((id) => record.includes(id) || layered(id)), names = [...new Set(maybe.flatMap((id) => known[id]!.packages))];
+	const said = names.length ? await present(names) : [], there = new Set(said);
+	const is = (id: string): boolean => {
+		const f = known[id];
+		if (!f) return false;
+		if (f.packages.length && said) return f.packages.every((p) => there.has(p));
+		// A switch of something that is not there is not on.
+		return changes(f) ? record.includes(id) && f.needs.every(is) : layered(id);
+	};
+	const mine = maybe.filter(is), can = (id: string) => mine.includes(id) || closure(known, [id]).every((x) => mine.includes(x) || changes(known[x]!));
+	// What is there without what it needs can only go. Else its tick would ask for the rest.
+	const all = Object.fromEntries(ids.filter(can).map((id) => [id, { ...known[id]!, needs: known[id]!.needs.filter((n) => mine.includes(n) || can(n)) }]));
+	const has = bundled(all, mine);
+	return { all, has, stays: has.filter((id) => !changes(all[id]!)), never: ids.filter((id) => !can(id)) };
+}

@@ -133,6 +133,9 @@ export function selectionInputs(p: Package, root?: string): { selection: Selecti
  * What setup offers with a system: the features that the build has installed,
  * started and checked with this very image (make-features.ts). FEATURES=all
  * is for that build itself, which needs them before their numbers are there.
+ * A layer brings a feature only to a new Linux. One that also has packages
+ * can be added and removed later, so they must have been tried too: with an
+ * empty list the page would install nothing, and the build stops.
  */
 export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried">, selections: Selection[], trial: boolean): NonNullable<System["features"]> {
 	const { tried } = p, good = tried?.image === p.root.sha256 ? tried.features : {};
@@ -143,10 +146,12 @@ export function featuresOf(p: Pick<Package, "id" | "root" | "features" | "tried"
 		const tested = good[id]?.of === sourceHash(f) ? good[id] : null;
 		const has = tested ?? (trial ? none : null);
 		const covered = selections.some((s) => s.features.includes(id));
+		if (!has && covered && f.packages.length) throw new Error(`${id} of ${p.id}: its layer is there, but nobody has tried its packages with this image. Run make-features.ts ${p.id}:${id}`);
+		if (!f.packages.length && !f.on && !f.parts && !f.check?.length) throw new Error(`${id} of ${p.id}: no packages, no layer, no switch and no test, so nobody would get anything`);
 		// `parts` without packages: only a layer brings it.
 		if (!covered && (!has || f.parts && !f.packages.length)) continue;
 		const { parts: _, ...own } = f;
-		pending.set(id, { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: has ? own.packages : [], layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 });
+		pending.set(id, { ...own, ...(covered && tested && !own.packages.length ? { onBase: true } : {}), packages: own.packages, layer: null, packs: [], bytes: has?.bytes ?? 0, space: has?.space ?? 0, seconds: has?.seconds ?? 0 });
 	}
 	// A dependency can follow its feature in the source file.
 	while (pending.size) {

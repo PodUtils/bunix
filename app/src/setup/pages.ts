@@ -11,6 +11,7 @@ import { chooser } from "./choose.ts";
 import { choose, singles } from "./choices.ts";
 import { h, select } from "./dom.ts";
 import { plain, type Page, type View } from "./frame.ts";
+import { changes } from "./here.ts";
 import { KEYBOARDS, languageName, languages, zones, zoneWords } from "./locale.ts";
 import { desktopPicture, terminalPicture } from "./pictures.ts";
 import { goodName, hostName, memorySizes, recommended } from "./recipe.ts";
@@ -20,6 +21,8 @@ import type { Wizard } from "./wizard.ts";
 const next = (w: Wizard, name = text.next) => ({ text: name, run: () => w.next() });
 const back = (w: Wizard) => [plain(text.back, () => w.back(), "setup-back")];
 const memory = (mib: number) => (mib % 1024 ? `${mib} MB` : `${mib / 1024} GB`);
+/** This system has a desktop, and a Linux without it never gets it: the user must know that before the last click. */
+const onlyNow = (w: Wizard, system = w.recipe.system) => { const d = w.release.systems[system]!.features?.desktop; return !!d && !changes(d); };
 const inWords = (w: Wizard, x: { system: string; features: string[] }) => recipeWords(systemWords(x.system, w.release.systems[x.system]!.title).title, x.features);
 
 // --- the first page ----------------------------------------------------------------
@@ -38,10 +41,12 @@ function welcome(w: Wizard): View {
 		title: pc.another ? text.home.addTitle : t.title, lead: pc.another ? text.home.addLead : t.lead(pc.os),
 		body: [
 			h("p", { className: "offer", id: "setup-offer" }, t.what(inWords(w, usual), size(cost.parts + cost.packages), size(cost.needs), secs === null ? null : time(secs))),
+			...(!usual.features.includes("desktop") && onlyNow(w, usual.system) ? [h("p", { className: "quiet", id: "setup-no-desktop" }, t.noDesktop)] : []),
 		],
 		main: { text: t.main, run: () => w.quick() },
 		side: [...(pc.another ? [plain(text.home.back, () => location.assign("?home"), "setup-home")] : []),
-			...(light && less ? [plain(t.text(size(less.parts + less.packages), sooner === null ? null : time(sooner)), () => w.quick(light), "setup-text")] : []), plain(t.own, () => w.next(), "setup-own"), plain(t.open, () => w.owner.openSaved(), "setup-open"), ...(w.owner.openFolder ? [plain(t.folder, w.owner.openFolder, "setup-folder")] : [])],
+			...(light && less ? [plain(t.text(size(less.parts + less.packages), sooner === null ? null : time(sooner)), () => w.quick(light), "setup-text")] : []),
+			...(light && less && onlyNow(w, light.system) ? [h("p", { className: "quiet", id: "setup-text-note" }, t.textNote)] : []), plain(t.own, () => w.next(), "setup-own"), plain(t.open, () => w.owner.openSaved(), "setup-open"), ...(w.owner.openFolder ? [plain(t.folder, w.owner.openFolder, "setup-folder")] : [])],
 		after: [
 			// One line when all is good. It is open when the user must do something.
 			h("details", { className: "pc-check", id: "setup-check", open: !good }, h("summary", { "data-is": good ? "ok" : "look" }, good ? t.allGood : t.check), h("ul", { className: "checks" },
@@ -99,7 +104,7 @@ function use(w: Wizard): View {
 	const suggestDesktop = recommended({ ...w.release, system: w.recipe.system }, w.pc.settings, gib).features.includes("desktop");
 	const all: Card[] = [
 		{ id: "desktop", ...t.desktop, foot: t.more(size(addedBytes(w.release, w.recipe, "desktop", w.pc.here)), sizes(true)), picture: desktopPicture(), recommended: suggestDesktop },
-		{ id: "terminal", ...t.terminal, foot: t.less(size(w.cost({ system: w.recipe.system, features: choose(p.features ?? {}, w.recipe.features, "desktop", false) }).parts), sizes(false)), picture: terminalPicture(), recommended: !suggestDesktop },
+		{ id: "terminal", ...t.terminal, line: onlyNow(w) ? `${t.terminal.line} ${t.notLater}` : t.terminal.line, foot: t.less(size(w.cost({ system: w.recipe.system, features: choose(p.features ?? {}, w.recipe.features, "desktop", false) }).parts), sizes(false)), picture: terminalPicture(), recommended: !suggestDesktop },
 	];
 	return { title: t.title, lead: t.lead, body: [cards("use", t.title, all, w.desktop ? "desktop" : "terminal", (id) => w.feature("desktop", id === "desktop"))], main: next(w), side: back(w) };
 }
@@ -195,6 +200,7 @@ function summary(w: Wizard): View {
 				w.sets && row(t.place, w.system.english ? zoneWords(s.zone) : `${languageName(s.language)}, ${zoneWords(s.zone)}`, "pc"),
 			),
 			h("dl", { className: "summary numbers" }, row(t.load, t.about(size(cost.parts + cost.packages))), row(t.space, t.about(size(cost.needs))), row(t.time, secs !== null ? t.timeText(time(secs)) : w.tried ? t.timeUnknown : `${text.progress.measuring}.`, undefined, "setup-time")),
+			...(!w.desktop && onlyNow(w) ? [h("p", { className: "quiet", id: "setup-no-desktop" }, t.noDesktop)] : []),
 			...(x.packages?.length ? [h("p", { className: "quiet" }, t.namedCosts)] : []),
 			...(w.pc.saver ? [h("p", { className: "test" }, t.saver)] : []),
 		],

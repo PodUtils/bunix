@@ -162,6 +162,24 @@
 			"bytes": 57500000,
 			"space": 170000000,
 			"seconds": 49
+		},
+		"browser": {
+			"of": "634bc4dfc000544d6ab65d346c381c3b5bdd42b4d9fd924b6cf7725a2d7d4fa6",
+			"bytes": 145000000,
+			"space": 584000000,
+			"seconds": 54
+		},
+		"office": {
+			"of": "8ef280d9da78b9216081120340dc55305568fccb2aefdb7b4a804b5bfbb7844f",
+			"bytes": 107000000,
+			"space": 409000000,
+			"seconds": 76
+		},
+		"media": {
+			"of": "025ddf6755848215a306851f625a0d0a551f7c719c0de93f08c3361e383c0863",
+			"bytes": 65300000,
+			"space": 217000000,
+			"seconds": 52
 		}
 	},
 	"selections": {

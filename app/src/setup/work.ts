@@ -300,6 +300,11 @@ export class SetupWork implements Work {
 		return this.session!.how === "resumed";
 	}
 
+	/** Setup is over. The session belongs to the page now: when Linux ends, it starts again by itself. */
+	over(): void {
+		this.session = null;
+	}
+
 	/** It resolves when no write of the session is on its way. */
 	async end(): Promise<void> {
 		const s = this.session;

@@ -45,6 +45,18 @@ again and runs its check. Then it takes the feature away, and the check must
 fail. It writes `tried.json` with the size of the download, the space and the
 time. The page offers only what is in `tried.json` for this very image.
 
+A layer brings a feature only to a new Linux, because the layers of a Linux
+never change. So a feature with a layer and with `packages` is tried two times:
+in its layer, and as packages in a Linux that has only what it needs. Without
+the second one the build stops: "Add or remove programs" would install nothing.
+A feature with a layer and no `packages`, such as the desktop, cannot be added
+later. The page says that before the last click of setup, and in a Linux
+without it.
+
+After setup, the page asks Linux which packages are there
+(`app/src/setup/here.ts`). It says "added" or "removed" only when Linux shows
+it. `app/test/later-add.ts` adds and removes each program in this way.
+
     FEATURES=all sh app/build.sh all
     node app/make-features.ts debian:python debian:zsh
 

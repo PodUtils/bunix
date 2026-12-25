@@ -223,6 +223,14 @@ first changed flat disk with its retained map while the guest is frozen.
 The trace reports a byte offset for a difference. It treats holes as
 zeroes. It does not sample a layered disk or a disk without a retained map.
 
+To identify tasks with writes after resume, run
+`node mem/test/return-writers.ts`. The disposable guest starts its
+observer before suspend. After resume, the page reads the observer's new
+console samples. It sends no guest command in that interval. Linux
+accounts bytes against task names. The counters include writeback
+and do not identify the task that changed a specific disk block.
+The diagnostic disables automatic saves and adds a guest process.
+
 For the set5 guest with an ext4 data disk, use
 `PAIR_EXT4=1 node mem/test/return-close.ts kill pending 2`.
 This also enables the trace. Before sleep, read the block size and

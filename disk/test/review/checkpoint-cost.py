@@ -4,11 +4,14 @@ import errno
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
+browser = "--browser" in sys.argv[1:]
+versions = [v for v in sys.argv[1:] if v != "--browser"]
 for gib in (1, 8):
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
@@ -39,6 +42,20 @@ for gib in (1, 8):
         ranges = root / "extents.json"
         ranges.write_text(json.dumps(extents))
         print(f"{gib} GiB ext4, {count} guest files, 4096 bytes per file", flush=True)
-        for version in sys.argv[1:]:
+        for version in versions:
+            if browser:
+                # Serve the same workload and driver beside each version of the disk.
+                with tempfile.TemporaryDirectory(dir=root) as copy:
+                    disk = Path(copy)
+                    shutil.copytree(version, disk / "src")
+                    shutil.copytree(here.parent / "browser", disk / "test/browser")
+                    review = disk / "test/review"
+                    review.mkdir()
+                    for name in ("checkpoint-browser.mjs", "checkpoint-worker.mjs", "checkpoint-sample.mjs"):
+                        shutil.copy2(here / name, review)
+                    label = "candidate" if version == "disk/src" else "parent"
+                    subprocess.run(["node", review / "checkpoint-browser.mjs", label,
+                                    image, ranges, root], check=True)
+                continue
             subprocess.run(["node", here / "checkpoint-cost.mjs", version,
                             image, ranges, root], check=True)

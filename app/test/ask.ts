@@ -4,6 +4,7 @@
 //
 //   node test/ask.ts [counter] [idle] [paste] [saved]
 
+import { readFileSync } from "node:fs";
 import { main, type Bench } from "./case.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 
@@ -38,6 +39,9 @@ const LATE = `(() => {
 	};
 })()`;
 
+/** Whether the first writes after a return wait. Only then can the worker keep the save of before; else each close makes a whole new one. */
+const WAITS = /^export const RETURN_WAITS = true;/m.test(readFileSync(new URL("../../mem/src/serve-vm.ts", import.meta.url), "utf8"));
+
 /** With `slow` set, the worker does not hear that the browser can ask. So it keeps the save of before, as a slow PC does. */
 const SLOW = `(() => {
 	const post = Worker.prototype.postMessage;
@@ -46,9 +50,9 @@ const SLOW = `(() => {
 
 await main({
 	/**
-	 * A program goes on by itself after the return, and its writes wait. A
-	 * close without a question must have all of it. In every second round the
-	 * worker keeps the save of before, as on a slow PC: then the browser asks.
+	 * A program goes on by itself after the return. A close without a question
+	 * must have all of it. If the first writes wait, the worker keeps the save
+	 * of before in every second round, as on a slow PC: then the browser asks.
 	 */
 	counter: { async run(x) {
 		let t = await x.first(SLOW);
@@ -66,7 +70,7 @@ await main({
 			await t.p.evaluate(`globalThis.slow = ${i % 2 > 0}`);
 			const last = await seen();
 			if (!await close(x, t, true)) {
-				x.eq(i % 2, 0, "a slow PC has only the save of before, so the browser asks");
+				if (WAITS) x.eq(i % 2, 0, "a slow PC has only the save of before, so the browser asks");
 				t = await x.tab(SLOW);
 				x.eq((await t.waitRunning()).how, "resumed", "a close without a question");
 				const n = await count(t);
@@ -81,7 +85,7 @@ await main({
 			await wait(async () => await count(t) > n + 3, "the program goes on when the user stays", 10_000);
 		}
 		x.note(`8 closes after a return: ${whole} with a whole save and no question, ${asked} with a question`);
-		x.ok(asked >= 4, "each close on a slow PC has its question");
+		if (WAITS) x.ok(asked >= 4, "each close on a slow PC has its question");
 	} },
 
 	/** Nobody uses Linux after the return, and nothing runs. The user looks, clicks and closes. A quick PC has nothing to ask. */

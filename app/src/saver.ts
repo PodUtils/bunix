@@ -122,7 +122,7 @@ export class Saver {
 			const staleReturn = this.#restored && !!s.guest && input === this.#savedInput && s.saved === false;
 			const stalePark = this.#saved && s.saved === false && !s.fresh;
 			const staleInput = (input > 0 || stalePark) && input === this.#savedInput && s.saved === false;
-			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, staleInput, staleReturn, linkQuiet, stats: s }, allows);
+			const step = this.#plan.next({ now, hiddenSince: this.#hiddenSince, typedAt: this.#typedAt, pendingInput: this.unsavedInput, staleInput, staleReturn, linkQuiet, stats: s }, allows);
 			if (step === "sleep") return step;
 			if (!step) return null;
 			try {

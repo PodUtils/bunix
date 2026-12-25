@@ -42,6 +42,8 @@ export interface Facts {
 	hiddenSince: number;
 	/** The last input of the user. */
 	typedAt: number;
+	/** The page has input that its last save did not cover. */
+	pendingInput?: boolean;
 	/** The last save covered this input, but its disk has since changed. */
 	staleInput?: boolean;
 	/** The disk changed after a restore and before the first replacement save. */
@@ -75,7 +77,7 @@ export class SavePlan {
 		this.#left = this.t.burst;
 	}
 
-	next({ now, hiddenSince, typedAt, staleInput = false, staleReturn = false, linkQuiet, stats: s }: Facts, allows: AllowsSave = () => true): Step {
+	next({ now, hiddenSince, typedAt, pendingInput, staleInput = false, staleReturn = false, linkQuiet, stats: s }: Facts, allows: AllowsSave = () => true): Step {
 		const { t } = this;
 		if (this.#at) this.#left = Math.min(t.burst, this.#left + (now - this.#at) / 3600_000 * t.hour);
 		this.#at = now;
@@ -97,7 +99,7 @@ export class SavePlan {
 		}
 		// A guest that works is not stopped, and the answer about its jobs comes soon.
 		const since = network ? s.networkSince ?? s.quietSince : s.quietSince;
-		const pending = typedAt > 0 && typedAt > this.#savedAt;
+		const pending = pendingInput ?? (typedAt > 0 && typedAt > this.#savedAt);
 		if (s.sessions) {
 			if (pending) this.#sessionInput = typedAt;
 			return null;

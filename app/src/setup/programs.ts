@@ -101,6 +101,8 @@ export class Programs {
 				...(c.remove.length ? [t.removes(list(c.remove.map((id) => featureWords(id).title)))] : []),
 			];
 			note.textContent = words.join(" ") || t.nothing;
+			// What it costs stays in sight, above the buttons, wherever the list is.
+			note.classList.toggle("setup-cost", words.length > 0);
 		};
 		const seen = { everything: false, find: "" }, name = systemWords(session.record.system, session.system.title).title;
 		const draw = () => drawFrame(root, PAGES, "features", {

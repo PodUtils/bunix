@@ -48,9 +48,13 @@ async function begin(x: Bench, t: Tab, ids: string[]): Promise<void> {
 	await t.p.click("#features-all");
 	for (const id of ids) if (!await t.p.evaluate(`document.getElementById("feature-${id}").checked`)) await t.p.click(`#feature-${id}`);
 	x.match(await text(t), /Adds Desktop.* That downloads about \d+ MB and needs about [\d.]+ [MG]B on the drive\. The desktop needs 768 MB of memory, and Linux restarts once to open it\./);
-	await t.p.evaluate("document.querySelector('#setup [role=status]').scrollIntoView({ block: 'center' })");
 	x.match(await text(t), /This PC has little memory\. Close other tabs and programs while you use the desktop\./);
 	await (t.p as unknown as { screenshot(o: object): Promise<unknown> }).screenshot({ path: `${process.env.PICTURES ?? x.dir}/add-desktop-small-pc.png` });
+	const p = t.p as unknown as { screenshot(o: object): Promise<unknown>; setViewportSize(s: object): Promise<void>; viewportSize(): { width: number; height: number } | null }, was = p.viewportSize();
+	await p.setViewportSize({ width: 390, height: 740 });
+	await sleep(500);
+	await p.screenshot({ path: `${process.env.PICTURES ?? x.dir}/add-desktop-phone.png` });
+	if (was) await p.setViewportSize(was);
 	await t.p.click("#setup button.main");
 }
 

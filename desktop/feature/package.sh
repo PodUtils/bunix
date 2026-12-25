@@ -50,7 +50,6 @@ cat >"$tree/DEBIAN/postrm" <<C
 set -e
 case \$1 in remove | abort-install | disappear) ;; *) exit 0 ;; esac
 for f in $aside; do dpkg-divert --package bunix-desktop --rename --remove "\$f" >/dev/null; done
-rm -rf /usr/share/icons/bunix-*
 C
 # What the layer build does once (hook.sh), a Linux that runs does here. The
 # packages of Debian make their own caches.
@@ -61,7 +60,9 @@ set -e
 # At once: what is installed after it must come into the menu and the dock.
 systemctl enable --now web-desktop-menu.path >/dev/null 2>&1
 fc-cache -s
-for d in /usr/share/icons/bunix-*/; do gtk-update-icon-cache -q -f "$d"; done
+dpkg-query -L bunix-desktop | while IFS= read -r f; do
+	case "$f" in /usr/share/icons/bunix-*/index.theme) gtk-update-icon-cache -q -f "${f%/*}" ;; esac
+done
 /usr/lib/podos/web-desktop menu
 C
 cat >"$tree/DEBIAN/prerm" <<'C'
@@ -69,7 +70,10 @@ cat >"$tree/DEBIAN/prerm" <<'C'
 set -e
 [ "$1" = remove ] || exit 0
 systemctl disable --now web-desktop-menu.path >/dev/null 2>&1 || :
-rm -f /var/lib/podos/web-menu /var/lib/podos/web-programs /usr/share/icons/bunix-*/icon-theme.cache
+rm -f /var/lib/podos/web-menu /var/lib/podos/web-programs
+dpkg-query -L bunix-desktop | while IFS= read -r f; do
+	case "$f" in /usr/share/icons/bunix-*/index.theme) rm -f "${f%/*}/icon-theme.cache" ;; esac
+done
 C
 chmod 755 "$tree/DEBIAN/preinst" "$tree/DEBIAN/postinst" "$tree/DEBIAN/prerm" "$tree/DEBIAN/postrm"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"

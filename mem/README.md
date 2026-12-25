@@ -409,3 +409,10 @@ count and whether the RAM commit callback ran. It releases the answer
 after the result or eight seconds. It then reads the confirmed file and
 saves again. An exit of zero means the probe completed. The printed result
 says whether the pending flush could be captured.
+
+Run `node mem/test/flush-point.ts return` for the first flush that
+observes a changed disk after the VM starts from a save. The test
+disables automatic saves. It sends no guest command after the return
+until the probe reports its result. It checks that the new document
+had no user activation. A task named in the refusal waited at the
+snapshot boundary. The name alone does not identify the writer.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write]
+// node mem/test/return-close.ts close|reload|kill PHASE [ROUNDS] [--confirmed-write|--auto-off]
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -8,7 +8,8 @@ import { workerSite } from "./review/checkpoint-site.ts";
 
 const [way, phase, count = "1"] = process.argv.slice(2), rounds = Number(count);
 const confirmed = process.argv[5] === "--confirmed-write";
-if (process.argv.length > (confirmed ? 6 : 5)) throw new Error("unknown return-close option");
+const autoOff = phase === "flushed" && process.argv[5] === "--auto-off";
+if (process.argv.length > (confirmed || autoOff ? 6 : 5)) throw new Error("unknown return-close option");
 if (!["close", "reload", "kill"].includes(way!) ||
 	confirmed && (phase === "pending" || phase === "flushed") ||
 	!["pending", "flushed", "sealed", "body-write", "body-flush", "head-write", "head-flush", "published"].includes(phase!) ||
@@ -62,7 +63,7 @@ try {
 		const script = `if (!sessionStorage.pairTried) {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
-			${confirmed ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
+			${confirmed || autoOff ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
 			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?phase=${phase}${tables || process.env.PAIR_TRACE === "1" ? "&writes" : ""}${process.env.PAIR_BLOCKS === "1" ? "&blocks" : ""}" };
 		}`;
 		tab = await Tab.open(browser, site, script);
@@ -84,8 +85,8 @@ try {
 		if (phase === "flushed") {
 			assert.ok(generations.after > generations.before);
 			assert.ok(generations.writes.flushes.completed > 0);
-			assert.equal(generations.writes.calls.freeze, 0);
-			assert.equal(generations.writes.calls.snapshot, 0);
+			// Keep the cut even if the automatic save started first. Check the order after recovery.
+			console.log(JSON.stringify({ autoOff, calls: generations.writes.calls, completed: generations.writes.completed }));
 		} else if (phase === "pending") {
 			assert.equal(generations.how, "resumed");
 			assert.equal(generations.pending, true);
@@ -133,6 +134,10 @@ try {
 		const file = await readMarker("/home/user/pair-file");
 		const ram = await readMarker("/dev/shm/pair-ram");
 		console.log(JSON.stringify({ way, phase, confirmed, round: i + 1, generations, how: result.how, why: result.why?.code, file, ram, dialogs }));
+		if (phase === "flushed") {
+			assert.equal(generations.writes.calls.freeze, 0, "the freeze started before the cut");
+			assert.equal(generations.writes.calls.snapshot, 0, "the snapshot started before the cut");
+		}
 		if (confirmed && result.how === "booted" && phase !== "published") {
 			assert.ok(file, "the disk lost a confirmed write");
 			assert.equal(result.why?.code, "snapshot-old");

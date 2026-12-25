@@ -2,7 +2,7 @@
 // Run the publisher twice with one layer and different piece sizes. Keep all assets in a local directory.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { sha256 } from "../../deploy/content.mjs";
@@ -10,7 +10,21 @@ import { pieceName } from "../src/release.ts";
 
 const root = mkdtempSync(join(tmpdir(), "keep-layer-"));
 const site = join(root, "site"), store = join(root, "assets"), bin = join(root, "bin");
-const build = "0123456789ab", bytes = Buffer.alloc(4 * 2 ** 20 + 128, 42), digest = sha256(bytes);
+const build = "0123456789ab";
+
+function existingLayer(siteDir) {
+	const { release } = JSON.parse(readFileSync(join(siteDir, "site.json"), "utf8"));
+	const { parts } = JSON.parse(readFileSync(join(siteDir, "c", release, "release.json"), "utf8"));
+	const [name, part] = Object.entries(parts).filter(([, p]) => p.role === "layer" && p.piece === 2 ** 20)
+		.sort(([, a], [, b]) => a.bytes - b.bytes)[0] ?? [];
+	assert.ok(part, "the public release has a layer in 1 MiB pieces");
+	const data = Buffer.concat(part.files.map(file => readFileSync(join(siteDir, "c", name, file))));
+	assert.equal(sha256(data), name);
+	console.log("Public layer", name, data.length, "bytes in", part.files.length, "pieces");
+	return data;
+}
+const bytes = process.argv[2] ? existingLayer(process.argv[2]) : Buffer.alloc(4 * 2 ** 20 + 128, 42);
+const digest = sha256(bytes);
 const put = (file, data) => {
 	mkdirSync(dirname(file), { recursive: true });
 	writeFileSync(file, data);

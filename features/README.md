@@ -69,6 +69,21 @@ desktop as a package. Its files can exist without a `bunix-desktop` entry in
 dpkg. The release owner must publish a tested package for the old image before
 users can install it. The table below describes the public r9 and r10 releases.
 
+### A newer desktop
+
+The layer and the package have the file `/usr/share/bunix/desktop-version`:
+the time of the source and a hash of the files. A release with a newer package
+offers it to a Linux with an older desktop: one time in a notice, and always in
+**Add or remove programs**. Nothing happens before the user chooses it. The
+package goes over the files of the layer, and Linux restarts once. Settings in
+home folders stay. A file of the desktop in `/etc` that was not the same as the
+new one is kept in `/var/lib/bunix/replaced`. A layer without the version file
+is older than each package.
+
+The update comes with a new version of bunix only, and only for the image that
+the package was tried with. A Linux on another image gets none.
+`node app/test/desktop-later.ts update update-cut` checks it with `OLD_SITE`.
+
 After setup, the page asks Linux which packages are there
 (`app/src/setup/here.ts`). It says "added" or "removed" only when Linux shows
 it. `app/test/later-add.ts` adds and removes each program in this way.

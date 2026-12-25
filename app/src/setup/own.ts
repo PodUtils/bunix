@@ -14,7 +14,6 @@ import type { App } from "../main.ts";
 import { part, type Release } from "../release.ts";
 import { releaseWith } from "../releases.ts";
 import { onFiles } from "../store.ts";
-import { text } from "./words.ts";
 import type { Settings } from "./recipe.ts";
 import { newSetup } from "./state.ts";
 import type { SetupWork } from "./work.ts";
@@ -125,7 +124,7 @@ export async function makeOwn({ app, release, source, settings, view, stop, work
 					} catch (e) {
 						if (codeOf(e) !== "content-offline") throw e;
 						app.note(`install: ${(e as Error).message}`);
-						throw new NoLinux("tools", text.own.steps.tools);
+						throw new NoLinux("tools", "The helper could not download the packages it needs to read your Linux.");
 					}
 				}
 				view.step("read");

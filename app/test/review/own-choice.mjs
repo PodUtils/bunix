@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import { join } from "node:path";
 import { main } from "../case.ts";
+import { picture } from "../setup-steps.ts";
 
 const options = { first(_req, res, path) {
 	if (path !== "/config.json") return false;
@@ -11,9 +12,9 @@ const options = { first(_req, res, path) {
 async function offer(tab, enabled) {
 	await tab.p.evaluate(async enabled => {
 		const release = structuredClone(bunix.newest);
-		for (const s of Object.values(release.systems)) delete s.agent.limits.import;
+		// The same capable helper is present with the catalogue on and off.
+		release.systems[release.system].agent.limits.import = 600;
 		bunix.setup.ways["own-linux"] = enabled;
-		if (enabled) release.systems[release.system].agent.limits.import = 600;
 		await bunix.setup.open(release, [], null);
 	}, enabled);
 }
@@ -65,6 +66,7 @@ await main({
 		x.match((await t.report()).log.join("\n"), /install.*network|install.*offline/i, "the helper needed packages");
 		x.eq(await physical(t), { machines: [], imports: [], running: false }, "refusal cleaned the helper");
 		x.note(`Selected local alpine.tar.gz. Failure during helper package installation. Page said "${words}"`);
-		x.ok(!/image's server/i.test(words), "the explanation identifies the failed download for a local file");
+		await picture(t, "own-tool-download");
+		x.ok(/helper/i.test(words) && /download/i.test(words) && !/image's server/i.test(words), "the explanation identifies the failed helper download");
 	} },
 });

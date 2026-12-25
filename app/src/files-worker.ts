@@ -28,7 +28,7 @@ import { volumeFile } from "./import-files.ts";
 import { baseOf, diskRef, sameBase, type Base, type MachineId } from "./machines.ts";
 import { base64Bytes, type Named } from "./release.ts";
 import { sameWanted, type Wanted } from "./releases.ts";
-import { sameList } from "../systems/layers.ts";
+import { MAX_LAYERS, sameList, validLayers } from "../systems/layers.ts";
 
 export type FilesOrder =
 	/** The copies in a folder of the user (disk/src/folder-copy.ts). */
@@ -291,12 +291,14 @@ async function repairOwn({ base, file, codec }: FilesOrder & { t: "repair-own" }
 
 /** Put the volumes of an import into the image store. */
 async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" }): Promise<Described[]> {
+	if (!Number.isInteger(count) || count < 1 || count > MAX_LAYERS + 1) throw new CodedError("content-damaged", "the system volume count is invalid");
 	const files = await Promise.all(Array.from({ length: count }, (_, n) => volumeFile(place, n))), say = progress(files.reduce((n, f) => n + f.size, 0) * 2), out: Described[] = [];
 	let done = 0;
 	for (const f of files) {
 		out.push(await describe(f, (b) => say(done + b)));
 		done += f.size;
 	}
+	if (!validLayers(out.slice(1).map(p => p.digest), out[0]!.digest)) throw new CodedError("content-damaged", "the system volume list is invalid");
 	const parts: Named[] = out.map((v, i) => ({ ...v, role: i ? "layer" : "image", need: "offline", files: [] }));
 	let need = 0;
 	for (const p of parts) if (!await volumeDirectory(p)) need += p.bytes;

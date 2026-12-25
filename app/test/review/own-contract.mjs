@@ -45,3 +45,28 @@ test("a long Linux title still has a bounded display name", () => {
 	assert.equal(result?.ok, true);
 	assert.equal(result.title, title.slice(0, 160));
 });
+
+test("a private plan fits the guest's disk limit before it is published", async () => {
+	const { ownRelease } = await import("../../src/setup/own.ts");
+	const { release } = await import("../unit/fakes.ts");
+	const { MAX_LAYERS } = await import("../../systems/layers.ts");
+	const newest = (await release()).release;
+	const parts = Array.from({ length: MAX_LAYERS + 2 }, (_, i) => ({
+		digest: i.toString(16).padStart(64, "0"), bytes: 1, chunks: "AAAA", tree: "f".repeat(64),
+	}));
+	const make = volumes => ownRelease(volumes, { id: "debian", version: "13", title: "Debian" }, newest.system, newest);
+	assert.equal(make(parts.slice(1)).systems[newest.system].layers.length, MAX_LAYERS);
+	assert.throws(() => make(parts), { code: "content-damaged" });
+});
+
+test("an extra output volume is refused before its staging file opens", async () => {
+	const { MAX_LAYERS } = await import("../../systems/layers.ts");
+	const { volumes } = await import("../../src/import-run.ts");
+	const pipe = new Blob(["1\nx".repeat(MAX_LAYERS + 2)]).stream();
+	let opened = 0;
+	await assert.rejects(volumes(pipe, async () => {
+		opened++;
+		return { write() {}, end() {} };
+	}), { code: "content-damaged" });
+	assert.equal(opened, MAX_LAYERS + 1);
+});

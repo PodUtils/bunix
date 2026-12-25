@@ -5,6 +5,7 @@
 // removed at the end. The result is the base of the new machine, as the image
 // in a saved file is, and setup goes on with it as with any other one.
 
+import { validLayers } from "../../systems/layers.ts";
 import { newId } from "../../../disk/src/machine.ts";
 import { CodedError, codeOf } from "../../../mem/src/codes.ts";
 import { dropImport, holdImport } from "../import-files.ts";
@@ -57,7 +58,9 @@ export function imageName(s: string): string | null {
 export function ownRelease(volumes: Parameters<typeof releaseWith>[0][], metadata: ImportInfo, system: string, newest: Release): Release {
 	const info = readImportInfo(metadata);
 	if (!info) throw new CodedError("content-damaged", "the distribution details are invalid");
-	const [base, ...layers] = volumes, fit = releaseWith(base!, { system }, newest, layers);
+	const [base, ...layers] = volumes;
+	if (!base || !validLayers(layers.map(p => p.digest), base.digest)) throw new CodedError("content-damaged", "the system volume list is invalid");
+	const fit = releaseWith(base, { system }, newest, layers);
 	if (!fit) throw new CodedError("protocol", "this page cannot run it");
 	const { release } = fit, { features: _, desktop: _d, ...s } = release.systems[system]!, { limits } = s.agent;
 	const kept = Object.fromEntries(Object.entries(limits).filter(([op]) => !["settings", "install", "remove", "manual", "check", "try", "import"].includes(op)));

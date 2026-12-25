@@ -6,6 +6,7 @@
 // the files worker reads them from there. The maker says the same hashes at
 // its end, and only when all agree, the result counts.
 
+import { MAX_LAYERS } from "../systems/layers.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import type { Vm } from "../../mem/src/vm.ts";
 import type { Digest } from "./release.ts";
@@ -69,6 +70,7 @@ export async function volumes(from: ReadableStream<Uint8Array>, open: (n: number
 				if (!head || !Number.isSafeInteger(size)) throw bad("a length that is none");
 				head = "";
 				hash = new Sha256();
+				if (out.length > MAX_LAYERS) throw bad("too many system volumes");
 				sink = await open(out.length, size);
 				continue;
 			}

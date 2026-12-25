@@ -120,7 +120,10 @@ const painted = `(() => {
 const toolbar = `(${toolbarVisible})(${screen})`;
 
 async function vmStats(t) {
-  const s = await t.p.evaluate(`bunix.session.machine.ask('stats')`);
+  const {s, askedAt, receivedAt} = await t.p.evaluate(`(async () => {
+    const askedAt = performance.now(), s = await bunix.session.machine.ask('stats');
+    return {s, askedAt, receivedAt: performance.now()};
+  })()`);
   if (s.firefox) {
     for (const value of Object.values(s.firefox)) assert.ok(Number.isFinite(value) && value >= 0, 'invalid worker counter');
   }
@@ -129,7 +132,7 @@ async function vmStats(t) {
       assert.equal(s.firefoxImages.reduce((sum, im) => sum + im[key], 0), s.image[key], key);
     }
   }
-  return {diagnostic: s.firefox ?? null, images: s.firefoxImages ?? null, jitBytes: s.jitBytes, imageDiskBytes: s.image.diskBytes,
+  return {askedAt, receivedAt, diagnostic: s.firefox ?? null, images: s.firefoxImages ?? null, jitBytes: s.jitBytes, imageDiskBytes: s.image.diskBytes,
     imageNetBytes: s.image.netBytes, dataBytes: s.dataBytes, wasmBytes: s.wasmBytes};
 }
 
@@ -164,18 +167,19 @@ async function showFirefox(x, t, phase, round, saved) {
   if (!saved) assert.deepEqual(await liveFirefox(t), [], 'Firefox already runs');
   assert.equal(await t.p.evaluate(painted), false, 'start page already visible');
   assert.equal(await t.p.evaluate(toolbar), false, 'Firefox toolbar already visible');
-  const before = {...await guestStats(t), ...await vmStats(t)};
+  const guestBefore = await guestStats(t);
   const at = await button(t, '');
   await t.p.mouse.move(...at);
   await sleep(150);
   await t.p.evaluate(`globalThis.firefoxClick = undefined; ${screen}.parentElement.addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})`);
+  const before = {...guestBefore, ...await vmStats(t)};
   if (sampleDir) await t.p.evaluate("bunix.session.machine.ask('firefoxSampleStart')");
   await t.p.mouse.click(...at, {delay: 75});
   const start = await t.p.evaluate('globalThis.firefoxClick');
   assert.ok(Number.isFinite(start));
   const deadline = Date.now() + 360000;
   let inspectAt = Date.now() + 15000;
-  let windowAt = null, contentAt, profile;
+  let windowAt = null, contentAt, profile, atWindow = null;
   for (;;) {
     const sample = await t.p.evaluate(`(() => {
       const chrome = ${windowAt === null ? toolbar : 'false'} ? performance.now() : null;
@@ -187,6 +191,7 @@ async function showFirefox(x, t, phase, round, saved) {
     if (sample.chrome !== null && sampleDir && sampleUntil === 'toolbar') {
       profile = await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");
     }
+    if (sample.chrome !== null && before.diagnostic) atWindow = await vmStats(t);
     if (contentAt !== null) break;
     if (Date.now() >= deadline) {
       console.log(await t.must("journalctl -b --no-pager -n 200 | grep -iE 'firefox|oom-kill|segfault' | tail -10"));
@@ -224,7 +229,7 @@ async function showFirefox(x, t, phase, round, saved) {
       JSON.stringify({trial, round, phase, endpoint: sampleUntil, release: site.release, build: site.build, ...profile}), {flag: 'wx'});
     console.log(`${phase} ${sampleUntil}: ${profile.samples} guest instruction samples, ${profile.dropped} dropped`);
   }
-  console.log(JSON.stringify({trial, round, phase, ms, windowMs, before, after, rendererMiB}));
+  console.log(JSON.stringify({trial, round, phase, ms, windowMs, clickAt: start, before, atWindow, after, rendererMiB}));
   return {ms, windowMs};
 }
 

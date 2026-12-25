@@ -289,7 +289,12 @@ node app/pack.ts
 node aot/test/firefox-start.mjs 1
 ```
 
-Subtract the two `diagnostic` records in each row. `jitCompileMs` comes
+The diagnostic build takes an extra sample, `atWindow`, after it detects
+the toolbar. Compare its counters with `before` for launch to toolbar.
+Compare `after` with `atWindow` for the remaining work. Each worker
+sample has `askedAt` and `receivedAt` on the page clock. Subtract
+`clickAt` to see how far the request and reply are from the paint.
+The ordinary release takes no extra sample at the toolbar. `jitCompileMs` comes
 from the SDK's compile call. It includes module creation and installation.
 `imageReadPendingMs` counts time with one or more asynchronous reads of
 an image outstanding. This can overlap CPU work. `packInsns` counts guest

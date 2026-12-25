@@ -264,7 +264,10 @@ async function updated(x: Bench, cut: boolean): Promise<void> {
 		await until(t, "the end of the update", "document.getElementById('setup').dataset.page === 'ready'", 20 * 60_000);
 		x.match(await text(t), /The desktop is updated\./);
 		await picture(t, "update-done");
+		const boot = await t.must("cat /proc/sys/kernel/random/boot_id");
 		await t.p.click("#setup button.main");
+		await until(t, "Linux after its restart", "bunix.session.state === 'running' && !!bunix.session.machine", 180_000);
+		for (const end = Date.now() + 180_000; (await t.sh("cat /proc/sys/kernel/random/boot_id").then((r) => r.stdout.trim(), () => boot)) === boot; await sleep(500)) if (Date.now() > end) throw new Error("Linux did not start again");
 		await opened(t);
 		await t.mayStartAnew("the desktop was updated");
 		x.note(`update: ${((Date.now() - t0) / 1000).toFixed(0)} s from the click to the new desktop`);

@@ -72,3 +72,7 @@ and approved plain golden for both versions. Build each page in an empty
 directory. Run `diff -qr REFERENCE CANDIDATE` to compare all published files.
 Run `OUT=CANDIDATE node app/test/visits.ts --plain-bytes REFERENCE 3`
 to compare the bytes served through the first shell answer.
+On a site that offers layers, use the same layer inputs for both versions.
+Run `OUT=CANDIDATE node app/test/visits.ts --setup-plain-bytes REFERENCE 3`
+to compare a text-only setup through the install review and first answer.
+The same test checks the guest file after resume.

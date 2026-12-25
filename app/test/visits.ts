@@ -66,17 +66,23 @@ function checkPlainRequests(site: TestSite): void {
 }
 
 /** Compare two builds with the same disk and a fresh browser profile for each visit. */
-async function plain(out: string) {
+async function plain(out: string, installer: boolean) {
 	process.env.OUT = out;
 	const s = await new TestSite({ brotli: true }).start(), dir = profile("plain");
 	let browser: Chrome | null = null;
 	try {
 		browser = await Chrome.launch(dir);
-		let t = await Tab.open(browser, s, "globalThis.bunixTest = { session: { background: false } }");
-		await t.waitView("setup");
-		const start = Date.now();
-		await t.p.evaluate("void bunix.first()");
-		await t.waitRunning();
+		let t = await Tab.open(browser, s, installer ? undefined : "globalThis.bunixTest = { session: { background: false } }");
+		let start: number;
+		if (installer) {
+			({ start } = await installSetup(t, s, dir, []));
+			assert.deepEqual(await t.p.evaluate("bunix.record.features ?? []"), []);
+		} else {
+			await t.waitView("setup");
+			start = Date.now();
+			await t.p.evaluate("void bunix.first()");
+			await t.waitRunning();
+		}
 		const first = await answer(t, start), imageBytes = s.sentOf(s.main.image), bytes = s.bytes;
 		const sent = new Map(s.sent);
 		checkPlainRequests(s);
@@ -152,6 +158,32 @@ async function firstGolden(desktop: boolean): Promise<number> {
 	}
 }
 
+/** The two recipes differ only in the requested features. Time starts at approval. */
+async function installSetup(tab: Tab, site: TestSite, dir: string, features: string[]) {
+	await tab.waitView("setup");
+	const file = join(dir, "visit.bunix.json");
+	writeFileSync(file, JSON.stringify({ bunix: 1, system: site.release.system, features }));
+	const [picker] = await Promise.all([tab.p.waitForEvent("filechooser"), tab.p.click("#setup-file")]);
+	await picker.setFiles(file);
+	const atPage = (name: string) => `document.getElementById("setup").dataset.page === ${JSON.stringify(name)}`;
+	await until(tab, "the setup file review", atPage("summary"), 10_000);
+	if (features.includes("desktop")) await tab.p.evaluate(`{
+		const begin = bunix.begin.bind(bunix);
+		bunix.begin = (...args) => {
+			const session = begin(...args);
+			session.addEventListener("proven", () => { globalThis.firstSetupBoot ??= session.how; }, { once: true });
+			return session;
+		};
+	}`);
+	const start = Date.now();
+	await tab.p.click("#setup-next");
+	await until(tab, "the installed machine", atPage("ready"), 600_000);
+	const installedMs = Date.now() - start;
+	await tab.p.click("#setup button.main");
+	await tab.waitRunning();
+	return { start, installedMs };
+}
+
 /** Time the installer from approval of a setup file through the first interactive answer. */
 async function firstSetup(desktop: boolean): Promise<number> {
 	const site = await new TestSite({ brotli: true }).start(), dir = profile("first-setup");
@@ -160,27 +192,7 @@ async function firstSetup(desktop: boolean): Promise<number> {
 	try {
 		browser = await Chrome.launch(dir);
 		const tab = await Tab.open(browser, site);
-		await tab.waitView("setup");
-		const file = join(dir, "visit.bunix.json");
-		writeFileSync(file, JSON.stringify({ bunix: 1, system: site.release.system, features }));
-		const [picker] = await Promise.all([tab.p.waitForEvent("filechooser"), tab.p.click("#setup-file")]);
-		await picker.setFiles(file);
-		const atPage = (name: string) => `document.getElementById("setup").dataset.page === ${JSON.stringify(name)}`;
-		await until(tab, "the setup file review", atPage("summary"), 10_000);
-		await tab.p.evaluate(`{
-			const begin = bunix.begin.bind(bunix);
-			bunix.begin = (...args) => {
-				const session = begin(...args);
-				session.addEventListener("proven", () => { globalThis.firstSetupBoot ??= session.how; }, { once: true });
-				return session;
-			};
-		}`);
-		const start = Date.now();
-		await tab.p.click("#setup-next");
-		await until(tab, "the installed machine", atPage("ready"), 600_000);
-		const installedMs = Date.now() - start;
-		await tab.p.click("#setup button.main");
-		await tab.waitRunning();
+		const { start, installedMs } = await installSetup(tab, site, dir, features);
 		const ms = await answer(tab, start), bytes = site.bytes;
 		assert.deepEqual(await tab.p.evaluate("bunix.record.features ?? []"), features);
 		if (desktop) {
@@ -248,17 +260,17 @@ if (process.argv[2] === "--desktop-first" || process.argv[2] === "--setup-first"
 	process.exit(0);
 }
 
-if (process.argv[2] === "--compare" || process.argv[2] === "--plain-bytes") {
+if (["--compare", "--plain-bytes", "--setup-plain-bytes"].includes(process.argv[2] ?? "")) {
 	const old = process.argv[3], now = process.env.OUT, rounds = Number(process.argv[4] ?? 3);
 	if (!old || !now || !Number.isSafeInteger(rounds) || rounds < 1) throw new Error("use OUT and --compare BASELINE ROUNDS");
 	for (let i = 0; i < rounds; i++) {
 		const pair = [];
-		for (const site of i % 2 ? [now, old] : [old, now]) pair.push(await plain(site));
+		for (const site of i % 2 ? [now, old] : [old, now]) pair.push(await plain(site, process.argv[2] === "--setup-plain-bytes"));
 		if (i % 2) pair.reverse();
 		const [base, current] = pair as [Awaited<ReturnType<typeof plain>>, Awaited<ReturnType<typeof plain>>];
 		for (const [name, { files, guest, sent, ...metrics }] of [["base", base], ["current", current]] as const)
 			console.log(name, JSON.stringify({ ...metrics, files: files.length }));
-		if (process.argv[2] === "--plain-bytes") {
+		if (process.argv[2] !== "--compare") {
 			assert.equal(current.imageBytes, base.imageBytes, "base image transfer to the first shell answer");
 			await compareTransfers(old, base.sent, now, current.sent);
 			assert.equal(current.bytes, base.bytes, "total transfer to the first shell answer");

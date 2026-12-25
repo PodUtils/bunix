@@ -52,13 +52,20 @@ async function visit(site: TestSite): Promise<void> {
 		await t.waitFor(`bunix.screen.size.cols < ${size.cols}`);
 		const fitted = await p.evaluate("bunix.screen.size") as typeof size;
 		assert.equal(await t.must("stty size </dev/hvc0"), `${fitted.rows} ${fitted.cols}`);
-		// Read the cursor report from the controlling terminal, as resize does.
+		// The layout can change again while the user types. Take the size when xterm sends the report.
+		await p.evaluate(`globalThis.reportSize = null;
+			bunix.screen.term.onData(d => {
+				if (/^\\x1b\\[\\d+;\\d+R$/.test(d)) globalThis.reportSize = bunix.screen.size;
+			});`);
+		// Read from the controlling terminal, through the final R, as resize does.
 		const query = String.raw`s=$(stty -g); stty -echo -icanon; printf '\033[999;999H\033[6n'; IFS= read -r -t 1 -d R a; rc=$?; stty "$s"`;
-		const check = String.raw`if [[ $rc == 0 && $a == $'\e[${fitted.rows};${fitted.cols}' ]]; then echo OK; else printf 'FAIL %s %q\n' "$rc" "$a"; fi`;
-		await t.type(`${query}; printf '\\r\\nDSR '; ${check}`);
+		await t.type(`${query}; printf '\\r\\nDSR %d %q END\\n' "$rc" "$a"`);
 		// The guest limits the read. Give its shell time to print the result under load.
-		const textAfterRead = await t.waitText(/^DSR (?:OK|FAIL\b.*)$/m, 60_000);
-		assert.match(textAfterRead, /^DSR OK$/m, textAfterRead.slice(-500));
+		const line = /^DSR (.*) END$/m;
+		const result = (await t.waitText(line, 60_000)).match(line)![1];
+		const live = await p.evaluate("globalThis.reportSize") as typeof size | null;
+		assert.ok(live, "the terminal sent a cursor report");
+		assert.equal(result, `0 $'\\E[${live.rows};${live.cols}'`);
 	} finally {
 		await b.close();
 		drop(dir);

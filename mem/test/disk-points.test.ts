@@ -167,3 +167,26 @@ test("a damaged RAM image cannot supply the CPU count for a refusal", async t =>
 	await assert.rejects(openRecoveryPoint(snap, now), { code: "snapshot-damaged" });
 	assert.deepEqual(disk.events, []);
 });
+
+for (const newer of [{ kernelId: "other" }, { abi: "other" }, { memoryBytes: 2 * PAGE }]) {
+	test("an incompatible newest head keeps the earlier machine reachable: " + Object.keys(newer)[0], async t => {
+		const dir = new MemDir(), disk = drive("data");
+		const now = { ...profile, cpus: 4, disks: [disk.disk] };
+		for (const change of [{}, newer]) {
+			const snap = await SnapFile.open(dir, new Codec(wasm));
+			try {
+				const meta: SnapMeta = { ...profile, cpus: 4, ...change, version: 2, savedAt: 0, host: {}, disks: [disk.live] };
+				await snap.save(new Uint8Array(meta.memoryBytes).fill(change === newer ? 2 : 1), undefined, meta);
+				await snap.prove(snap.current);
+			} finally { await snap.close(); }
+		}
+		const snap = await SnapFile.open(dir, new Codec(wasm));
+		t.after(() => snap.close());
+		await assert.rejects(openRecoveryPoint(snap, { ...now, cpus: 2 }), { code: "snapshot-other-cpus" });
+		assert.ok((await openRecoveryPoint(snap, now)).ok);
+		const bytes = new Uint8Array(PAGE);
+		await snap.load(bytes, 0);
+		assert.deepEqual(bytes, new Uint8Array(PAGE).fill(1));
+		assert.deepEqual(disk.events, []);
+	});
+}

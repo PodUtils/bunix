@@ -282,3 +282,20 @@ second. If an idle guest can park, save the input and park it before
 automatic renewal. A new worker could write to the disk and invalidate
 that save. A later wake with no new input can renew the worker. Repeated
 typing can delay memory release. The user can still request renewal.
+
+### Interruptions across both disk checkpoints and RAM
+
+Build the memory codec. Run the two cases with this command.
+
+```sh
+PAIR_CUTS=200 node --test --test-name-pattern="interrupt both" mem/test/seg-pair.test.ts
+```
+
+The test uses two SegDevice disks and the RAM writer on model files.
+It interrupts writes, truncations and flushes from the seal through
+publication. Each column cycles through the operations in order.
+One column writes the same block without a guest flush. The other
+writes a different block and waits for the flush before the save.
+Check both disks and each loaded RAM page after each restart.
+Repeat each operation with power loss and with a full drive.
+A model restart cannot test browser shutdown or Linux background writes.

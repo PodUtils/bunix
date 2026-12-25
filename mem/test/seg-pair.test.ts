@@ -15,10 +15,20 @@ const profile = { kernelId: "linux", abi: "test", cpus: 1, memoryBytes: PAGE };
 const data = (byte: number) => new Uint8Array(PAGE).fill(byte);
 const wasm = codecWasm();
 
-async function machine(seed = 23) {
+async function machine(seed = 23, before?: (disk: number, op: string) => void) {
 	const dirs = [new ModelDir(), new ModelDir()], ram = new Drive(rng(seed));
-	const open = async (create = false) => Promise.all(dirs.map(async dir => {
-		const disk = await SegDisk.open(dir.mount(), { create, batch: 4, waitMs: 0 });
+	const open = async (create = false) => Promise.all(dirs.map(async (dir, i) => {
+		const backend = dir.mount(), openFile = backend.open;
+		if (before) backend.open = async (name, create) => {
+			const f = await openFile(name, create);
+			return {
+				...f,
+				write(bytes, opts) { before(i, "write"); return f.write(bytes, opts); },
+				flush() { before(i, "flush"); f.flush(); },
+				truncate(size) { before(i, "truncate"); f.truncate(size); },
+			};
+		};
+		const disk = await SegDisk.open(backend, { create, batch: 4, waitMs: 0 });
 		if (create) await disk.format({ size: 64 * PAGE, segment: 192 * 1024 });
 		return new SegDevice(disk);
 	}));
@@ -170,4 +180,75 @@ test("a fresh boot skips saved maps and a normal return checks both drives", asy
 	assert.equal(calls, 0);
 	assert.equal(await m.recover(), 1);
 	assert.equal(calls, 2);
+});
+
+for (const confirmed of [false, true]) test("interrupt both disk checkpoints and RAM, confirmed change: " + confirmed, async t => {
+	const runs = Number(process.env.PAIR_CUTS ?? 0);
+	assert.ok(Number.isSafeInteger(runs) && runs >= 0);
+	const counts = { previous: 0, next: 0, cold: 0 };
+	async function trial(index: number, fault: "kill" | "power" | "full", seed: number) {
+		const steps: string[] = [];
+		let active = false, hit = false;
+		const error = fault === "full" ? noSpace : interrupted;
+		const check = (disk: number, op: string) => {
+			if (!active) return;
+			if (!hit) steps.push(disk + "-" + op);
+			if (steps.length === index) hit = true;
+			if (hit) throw error;
+		};
+		const m = await machine(seed, check);
+		try {
+			for (const [i, d] of m.disks.entries()) await d.write(0, [data(i + 1)]);
+			const old = await m.save(1);
+			const expected = [1, confirmed ? 3 : 2];
+			// The second disk starts a generation even for a write of the same bytes.
+			const second = m.disks[1]!;
+			await second.write(0, [data(expected[1]!)]);
+			if (confirmed) await second.flush();
+			assert.notEqual(second.snapshotState().gen, old.disks[1]!.gen);
+			m.ram.before = e => check(2, e.op);
+			active = true;
+			try {
+				await m.save(2, message => {
+					assert.ok(hit);
+					assert.equal(message, "disk point cleanup: " + error.message);
+				});
+			} catch (e) {
+				if (!hit || e !== error && !(e instanceof Error && e.cause === error)) throw e;
+			} finally { active = false; }
+			assert.equal(hit, index > 0);
+			await m.cut(fault === "full" ? "discard" : fault);
+			const serial = await m.recover();
+			for (const [i, d] of m.disks.entries()) {
+				const buf = data(0);
+				await d.read(0, [buf]);
+				assert.deepEqual(buf, data(expected[i]!));
+				assert.ok(d.disk.store.retained.has(old.disks[i]!.gen));
+			}
+			if (!index) assert.equal(serial, 2);
+			else if (serial === 2) counts.next++;
+			else if (confirmed) {
+				assert.equal(serial, "snapshot-old");
+				counts.cold++;
+			} else {
+				assert.equal(serial, 1);
+				counts.previous++;
+			}
+			return steps;
+		} finally { await m.close(); }
+	}
+	const sequence = await trial(0, "kill", 123);
+	for (const disk of [0, 1, 2]) {
+		assert.ok(sequence.includes(disk + "-write"));
+		assert.ok(sequence.includes(disk + "-flush"));
+	}
+	for (const fault of ["kill", "power", "full"] as const) {
+		const n = fault === "kill" ? Math.max(runs, sequence.length) : sequence.length;
+		for (let i = 0; i < n; i++) {
+			const at = i % sequence.length + 1;
+			assert.deepEqual(await trial(at, fault, i + 1), sequence.slice(0, at));
+		}
+		t.diagnostic(fault + " " + n + " " + JSON.stringify(counts));
+		counts.previous = counts.next = counts.cold = 0;
+	}
 });

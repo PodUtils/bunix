@@ -200,12 +200,24 @@ export class CkptRefs {
 	readonly #bytes: Uint8Array;
 	readonly #head: CkptHead;
 
-	/** The checkpoint must be correct: the caller wrote it just now. */
-	constructor(s: Store, f: SyncFile) {
+	/** Check the private copy before the first byte of the export. */
+	constructor(s: Store, f: SyncFile, checkpoint: { size: number; id: number }) {
 		this.s = s;
-		this.#head = readCkptHead(s.c, s.io, f, s.seed, s.super.uid)!;
-		this.#bytes = new Uint8Array(this.#head.bytes);
-		readFully(f, this.#bytes, 0);
+		const bytes = this.#bytes = new Uint8Array(checkpoint.size);
+		if (readFully(f, bytes, 0) !== bytes.length) throw new CorruptDiskError("short checkpoint copy");
+		s.c.u8.set(bytes.subarray(0, HEAD), s.io);
+		const h = parseHead(s.c, s.io, s.seed, s.super.uid);
+		const copy = {
+			read(buf: Uint8Array, { at }: { at: number }): number {
+				const part = bytes.subarray(at, at + buf.length);
+				buf.set(part);
+				return part.length;
+			},
+		};
+		if (!h || h.bytes !== bytes.length || !verifyCkpt(s, copy, h, checkpoint.id)) {
+			throw new CorruptDiskError("the checkpoint copy does not match the saved disk");
+		}
+		this.#head = h;
 	}
 
 	*refs(): Generator<{ c: number; loc: number; len: number; mask: number }> {
@@ -238,7 +250,7 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 }
 
 /** Check a flushed checkpoint against the writer without building a second set of maps. */
-export function verifyCkpt(s: Store, f: SyncFile, h: CkptHead, id: number): boolean {
+export function verifyCkpt(s: Store, f: Pick<SyncFile, "read">, h: CkptHead, id: number): boolean {
 	if (h.id !== id || h.version !== VERSION || !h.names || h.epoch !== s.epoch || h.seq !== s.seq ||
 		h.headSeg !== s.log.seg || h.headAt !== s.log.pos || h.coldSeg !== s.cold.seg || h.coldAt !== s.cold.pos ||
 		h.line !== s.line || h.slots !== slotCount(s) || h.refs !== s.map.refs || h.retained.length !== s.retained.size ||
@@ -251,7 +263,7 @@ export function verifyCkpt(s: Store, f: SyncFile, h: CkptHead, id: number): bool
 	return decode(s, f, h, true);
 }
 
-function decode(s: Store, f: SyncFile, h: CkptHead, verify: boolean): boolean {
+function decode(s: Store, f: Pick<SyncFile, "read">, h: CkptHead, verify: boolean): boolean {
 	const { c, segs, map, io, inBuf } = s, dv = c.dv, seed = (s.seed ^ h.id) >>> 0;
 	let at = HEAD, have = 0, pos = 0, chain = 0, slot = 0, refs = 0;
 	let total = h.refs;
@@ -274,7 +286,9 @@ function decode(s: Store, f: SyncFile, h: CkptHead, verify: boolean): boolean {
 			c.u8.copyWithin(io, io + pos, io + have);
 			have -= pos;
 			pos = 0;
-			const n = readFully(f, c.u8.subarray(io + have, io + IO_BUF), at);
+			const count = Math.min(IO_BUF - have, h.bytes - at);
+			if (count < 0) return false;
+			const n = readFully(f, c.u8.subarray(io + have, io + have + count), at);
 			at += n;
 			have += n;
 		}

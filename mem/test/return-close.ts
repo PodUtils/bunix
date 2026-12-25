@@ -9,7 +9,7 @@ import { workerSite } from "./review/checkpoint-site.ts";
 
 const [way, phase, count = "1"] = process.argv.slice(2), rounds = Number(count);
 const activatedClose = process.argv[5] === "--activated-close";
-if (activatedClose && (phase !== "pending" || way !== "kill")) throw new Error("use kill pending for an activated close");
+if (activatedClose && (phase !== "pending" || !["kill", "close"].includes(way!))) throw new Error("use kill pending or close pending for an activated close");
 const retainedCopy = process.argv[5] === "--retained-copy";
 if (retainedCopy && (phase !== "sealed" || way !== "reload")) throw new Error("use reload sealed for the retained copy");
 const confirmed = retainedCopy || process.argv[5] === "--confirmed-write";
@@ -41,9 +41,19 @@ const worker = "/tools/pair-worker.js";
 const options = workerSite("pair-worker.ts", worker);
 let gate: ReturnType<typeof Promise.withResolvers<string>> | undefined;
 let release: (() => void) | undefined;
+let sentAtClose = false;
 let check: { disk: number; at: number; oldGen: number; newGen: number } | undefined;
 let reopened: { mapsDiffer: boolean; liveMatchesSealed: boolean } | undefined;
 const site = await new TestSite({ first(req, res, path) {
+	if (path === "/tools/close-sent" && activatedClose && way === "close") {
+		if (release && req.method === "POST") {
+			sentAtClose = true;
+			release();
+			release = undefined;
+		}
+		res.writeHead(204).end();
+		return true;
+	}
 	if (path === "/tools/flushed-byte") {
 		if (req.method === "GET") res.writeHead(200, { "cache-control": "no-store" }).end(JSON.stringify(check ?? null));
 		else if (req.method === "POST" && check) {
@@ -88,7 +98,7 @@ try {
 		const script = `if (!sessionStorage.pairTried) {
 			sessionStorage.pairTried = "1";
 			globalThis.bunixTest ??= {};
-			${confirmed || autoOff || activatedClose ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
+			${confirmed || autoOff || (activatedClose && way === "kill") ? "bunixTest.session = { ...bunixTest.session, auto: false };" : ""}
 			bunixTest.machine = { ...bunixTest.machine, vmWorker: "${worker}?${query}" };
 		} else { ${verify} }`;
 		tab = await Tab.open(browser, site, script);
@@ -138,17 +148,24 @@ try {
 			check = { disk, at, oldGen, newGen };
 		}
 		let closeWord: number | undefined;
+		sentAtClose = false;
 		if (activatedClose) {
-			// Queue the real page-end request while the worker holds the guest write.
-			await tab.p.evaluate(`(() => {
+			// Let the real close request reach the worker before releasing the held write.
+			await tab.p.evaluate((closeTab: boolean) => {
 				if (!navigator.userActivation.hasBeenActive) throw Error("missing page activation");
 				const send = Worker.prototype.postMessage;
-				Worker.prototype.postMessage = function (msg, ...args) {
-					if (msg.t === "save-now") globalThis.closeWord = msg.done;
-					return send.call(this, msg, ...args);
+				Worker.prototype.postMessage = function (msg, options?: Transferable[] | StructuredSerializeOptions) {
+					Reflect.apply(send, this, [msg, options]);
+					if (msg.t === "save-now") {
+						Worker.prototype.postMessage = send;
+						if (closeTab) navigator.sendBeacon("/tools/close-sent", "");
+						else Object.assign(globalThis, { closeWord: msg.done });
+					}
 				};
-				try { bunix.session.machine.saveNow(0); } finally { Worker.prototype.postMessage = send; }
-			})()`);
+			}, way === "close");
+		}
+		if (activatedClose && way === "kill") {
+			await tab.p.evaluate("bunix.session.machine.saveNow(0)");
 			release?.();
 			release = undefined;
 			await tab.waitFor("globalThis.closeWord && [1, 2, 4].includes(Atomics.load(closeWord, 0))", 4500);
@@ -194,7 +211,8 @@ try {
 		const file = await readMarker("/home/user/pair-file");
 		const ram = await readMarker("/dev/shm/pair-ram");
 		console.log(JSON.stringify({ way, phase, confirmed, round: i + 1, closeWord, generations, reopened, how: result.how, why: result.why?.code, notice, file, ram, dialogs }));
-		if (activatedClose) assert.equal(closeWord, OLDER, "the previous pair must still be usable");
+		if (activatedClose && way === "close") assert.ok(sentAtClose, "the tab did not send its close request");
+		else if (activatedClose) assert.equal(closeWord, OLDER, "the previous pair must still be usable");
 		if (notice !== undefined) {
 			assert.match(notice, /files on its disk/i);
 			assert.match(notice, /programs you had open have stopped/i);
@@ -215,7 +233,7 @@ try {
 			assert.ok(file, "the disk lost a confirmed write");
 			assert.equal(result.why?.code, "snapshot-old");
 			assert.equal(ram, false);
-		} else assert.deepEqual({ file, ram, how: result.how, dialogs }, { file: true, ram: true, how: "resumed", dialogs: 0 });
+		} else assert.deepEqual({ file, ram, how: result.how, dialogs }, { file: true, ram: true, how: "resumed", dialogs: activatedClose && way === "close" ? 1 : 0 });
 	}
 } finally {
 	release?.();

@@ -6,6 +6,7 @@ import type { App } from "../src/main.ts";
 import { readSite, Switch } from "./builds.ts";
 import { main } from "./case.ts";
 import { need } from "./chrome.ts";
+import { programs } from "./later-steps.ts";
 import { leave, open, own, press } from "./setup-steps.ts";
 import { sleep } from "./site.ts";
 
@@ -58,9 +59,8 @@ await main({
 					...system, features: { ...features, desktop: { ...features.desktop!, packages: ["bunix-desktop"] } },
 				} } };
 			});
-			await tab.p.click("#m-more");
-			await tab.p.click("[data-do=programs]");
-			await tab.waitView("setup");
+			await programs(tab);
+			if (!await tab.p.evaluate("!!document.getElementById('feature-desktop')")) await tab.p.click("#features-all");
 			x.eq(await tab.p.evaluate("document.getElementById('feature-desktop')?.matches(':checked:disabled')"), true, "the layer supplies the desktop");
 			await tab.p.click("#setup-back");
 			x.eq(await tab.p.evaluate("bunix.record.features.includes('desktop')"), true, "the desktop stays in the record");

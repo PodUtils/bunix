@@ -320,7 +320,8 @@ The table includes completed paints from a partial run. Use the runner exit
 status and its round counts for a full series. Elapsed time uses the page
 clock. The other columns use changes between worker samples. With a toolbar
 sample the table splits the interval at that observation. A stock worker
-gives one interval to page content and reports image bytes. Keep the raw
+reports the toolbar time when seen. Its image byte counts cover the full
+interval from click to page. Keep the raw
 rows for guest traffic and profile registration. The offset columns show
 when the page sent each stats request and received its reply, relative
 to the corresponding paint or click. A positive offset is late. Paint

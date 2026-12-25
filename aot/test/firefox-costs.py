@@ -25,6 +25,8 @@ def intervals(row):
     if window is not None and number(window) > page:
         raise ValueError("toolbar came after page content")
     if toolbar is None:
+        if window is not None:
+            yield "click to toolbar", 0, window, before, None
         yield "click to page", 0, page, before, after
     else:
         if window is None:
@@ -43,6 +45,11 @@ def offset(sample, endpoint):
 def costs(row):
     click = number(row["clickAt"])
     for interval, start, end, first, last in intervals(row):
+        label = [row["trial"], str(row["round"]), row["phase"], interval, str(end - start),
+                 offset(first, click + start)]
+        if last is None:
+            yield [*label, *["unmeasured"] * 6]
+            continue
         if number(first["receivedAt"]) > number(last["askedAt"]):
             raise ValueError("worker samples are out of order")
         a, b = first["diagnostic"], last["diagnostic"]
@@ -53,8 +60,7 @@ def costs(row):
             str(change(a, b, "jitCompiled")),
             f'{change(a, b, "imageReadPendingMs"):.1f}',
         ]
-        yield [row["trial"], str(row["round"]), row["phase"], interval, str(end - start),
-               offset(first, click + start), offset(last, click + end),
+        yield [*label, offset(last, click + end),
                *counters, str(change(first, last, "imageDiskBytes")),
                str(change(first, last, "imageNetBytes"))]
 

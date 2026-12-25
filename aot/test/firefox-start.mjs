@@ -23,12 +23,13 @@ async function setup(x) {
     system.selections?.some(s => [...s.features].sort().join(',') === 'browser,desktop'),
     `Build ${x.s.site.build} has no Firefox desktop selection. Offered: ${Object.keys(system.features ?? {})}`);
   const t = await open(x);
-  const browser = await t.p.evaluate('navigator.userAgent');
+  const browser = await t.p.evaluate('({userAgent: navigator.userAgent, brands: navigator.userAgentData?.brands ?? []})');
   if (process.env.FIREFOX_REQUIRE_EDGE === '1') {
     assert.equal(process.platform, 'win32', 'run the Edge series on Windows');
-    assert.match(browser, /\bEdg\/\d+/, 'the browser must be Microsoft Edge');
+    assert.ok(/\bEdg\/\d+/.test(browser.userAgent) || browser.brands.some(b => b.brand === 'Microsoft Edge'),
+      'the browser must be Microsoft Edge');
   }
-  console.log(JSON.stringify({trial, host: process.platform, userAgent: browser, build: x.s.site.build,
+  console.log(JSON.stringify({trial, host: process.platform, ...browser, build: x.s.site.build,
     release: x.s.site.release, packs: system.packs}));
   await own(t, 'use');
   await t.p.click('#use-desktop');

@@ -26,7 +26,7 @@ import { parseArgs } from "node:util";
 import { rmSync } from "node:fs";
 import { killAfter } from "../../mem/test/kill-deadline.ts";
 import { checkpointSite, checkpointWorker, workerSite } from "../../mem/test/review/checkpoint-site.ts";
-import { Chrome, profile, PROMPT, sleep, Tab, TestSite, visit, type Address } from "./site.ts";
+import { Chrome, profile, sleep, Tab, TestSite, visit, type Address } from "./site.ts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { "trace-wake": { type: "boolean" }, "require-park": { type: "boolean" }, "cold-files": { type: "boolean" }, "save-delay": { type: "string" }, thinks: { type: "string", default: "0" }, timings: { type: "boolean" }, rounds: { type: "string", default: "20" }, quiet: { type: "string" }, limit: { type: "string" }, site: { type: "string" }, job: { type: "boolean", default: false } } });
 const ways = positionals.length ? positionals : ["reload", "tab", "kill"], rounds = Number(values.rounds), COUNTER = "systemd-run -q --unit=counter sh -c 'i=0; while :; do i=$((i+1)); echo $i >/run/count; sleep 1; done'";
@@ -224,7 +224,8 @@ for (const way of ways) {
 	try {
 		await t.make();
 		await t.waitRunning();
-		await t.waitText(PROMPT);
+		// A kernel message can follow the login prompt before the first command.
+		await t.waitText(/user@[\w-]+:~\$/);
 		if (traceWake && !own!.asked.includes(wakeWorker)) throw new Error("the page did not request the wake trace worker");
 		if (saveDelay && !own!.asked.includes(checkpointWorker)) throw new Error("the page did not request the delayed checkpoint worker");
 		await t.waitFor("bunix.record.state === 'ready' && bunix.record.visits.started > 0");

@@ -65,17 +65,11 @@ async function setup(x) {
 
 async function desktop(t) {
   // A returning visit can already show the desktop. The same button then hides it.
-  const {start, opened} = await t.p.evaluate(() => {
-    const start = performance.now();
-    const opened = document.getElementById('desktop').hidden;
-    if (opened) {
-      const button = document.getElementById('m-desktop');
-      if (button.hidden || button.disabled) throw Error('the desktop button is unavailable');
-      button.click();
-    }
-    return {start, opened};
-  });
-  console.log(opened ? 'Opened the desktop from the terminal.' : 'The desktop was already visible.');
+  const {start, hidden} = await t.p.evaluate(() => ({
+    start: performance.now(), hidden: document.getElementById('desktop').hidden,
+  }));
+  if (hidden) await t.p.click('#m-desktop');
+  console.log(hidden ? 'Opened the desktop from the terminal.' : 'The desktop was already visible.');
   await t.waitFor(`!document.getElementById('desktop').hidden && ${screen}?.style.visibility === 'visible' && [...document.querySelectorAll('#desktop .dw-cover')].every(c => getComputedStyle(c).display === 'none')`, 180000);
   for (let tries = 0; tries < 60; tries++) {
     const bar = await t.sh('DISPLAY=:0 web-desktop-shell where', 'user');

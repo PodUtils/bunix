@@ -56,7 +56,7 @@ await main({
 	volumes: { options, async run(x) {
 		const tab = await x.tab();
 		await tab.waitView("setup");
-		const seen = await tab.p.evaluate(async ({ id, base, whole, other }) => {
+		const seen = await tab.p.evaluate(async ({ id, base, whole, other, volumes }) => {
 			const r = bunix.newest, runtime = r.systems[r.system].runtime;
 			const codec = await bunix.content.bytes({ ...r.parts[runtime], digest: runtime }, "codec.wasm");
 			const root = await (await navigator.storageBuckets.open("web-disk")).getDirectory();
@@ -81,7 +81,7 @@ await main({
 			});
 			const check = () => issue("check-own");
 			const repair = bytes => issue("repair-own", { file: new Blob([Uint8Array.from(bytes)]) });
-			const missing = await check();
+			const absent = await issue("has"), missing = await check();
 			const initial = await repair(whole);
 			const images = await root.getDirectoryHandle("images");
 			const dir = await images.getDirectoryHandle(base[1].tree);
@@ -92,20 +92,36 @@ await main({
 			const stillDamaged = await check(), repaired = await repair(whole), healthy = await check();
 			await images.removeEntry(base[1].tree, { recursive: true });
 			const lost = await check(), restored = await repair(whole);
-			await new Promise((resolve, reject) => {
+			const writeStale = () => new Promise((resolve, reject) => {
 				const w = new Worker("/stale-store.js", { type: "module" });
 				w.onerror = e => { w.terminate(); reject(new Error(e.message)); };
 				w.onmessage = () => { w.terminate(); resolve(); };
 				w.postMessage({ part: base[1], codec });
 			});
-			const stale = await check(), fixed = await repair(whole), after = await check();
-			return { stale, fixed, after, missing, initial, damaged, wrong, stillDamaged, repaired, healthy, lost, restored,
+			await writeStale();
+			const stale = await check(), available = await issue("has"), fixed = await repair(whole), after = await check();
+			await writeStale();
+			const imports = await root.getDirectoryHandle("imports", { create: true });
+			const place = crypto.randomUUID(), stage = await imports.getDirectoryHandle(place, { create: true });
+			try {
+				for (const [i, bytes] of volumes.entries()) {
+					const file = await stage.getFileHandle(String(i), { create: true });
+					const out = await file.createWritable();
+					await out.write(Uint8Array.from(bytes));
+					await out.close();
+				}
+				await issue("volumes", { place, count: volumes.length });
+			} finally {
+				await imports.removeEntry(place, { recursive: true });
+			}
+			const imported = await check();
+			return { absent, stale, available, imported, fixed, after, missing, initial, damaged, wrong, stillDamaged, repaired, healthy, lost, restored,
 				current: await (await marker.getFile()).text() };
-		}, { id, base, whole: copy(data), other: copy([data[0], Buffer.alloc(12288, 77)]) });
+		}, { id, base, volumes: data.map(bytes => Array.from(bytes)), whole: copy(data), other: copy([data[0], Buffer.alloc(12288, 77)]) });
 		const fault = (index, reason) => ({ index, digest: base[index].digest, reason });
-		x.eq(seen, { stale: fault(1, "damaged"), fixed: true, after: null, missing: fault(0, "missing"), initial: true, damaged: fault(1, "damaged"), wrong: "disk-other",
+		x.eq(seen, { absent: false, stale: fault(1, "damaged"), available: false, imported: null, fixed: true, after: null, missing: fault(0, "missing"), initial: true, damaged: fault(1, "damaged"), wrong: "disk-other",
 			stillDamaged: fault(1, "damaged"), repaired: true, healthy: null, lost: fault(1, "missing"), restored: true,
 			current: "written after the backup" }, "only matching private volumes are repaired");
-		x.note("Detected missing and damaged private volumes. Repaired stale bytes that passed the store checksum. Rejected another image. Kept the current disk marker.");
+		x.note("Detected missing and damaged private volumes. Both repair and a repeated import replaced stale bytes that passed the store checksum. Rejected another image. Kept the current disk marker.");
 	} },
 });

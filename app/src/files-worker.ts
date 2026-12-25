@@ -111,6 +111,10 @@ async function openStore(p: Named, codec: ArrayBuffer): Promise<ChunkStore> {
 async function takeImage(from: Blob, image: Named, only: boolean, codec: ArrayBuffer, say: (done: number) => void, bad?: (f: Fault) => void): Promise<boolean> {
 	const store = await openStore(image, codec);
 	try {
+		if (image.own && store.id?.sha256 === image.digest) {
+			if (store.id.size !== image.bytes) await store.reset({ sha256: image.digest, size: image.bytes });
+			else await checkedVolume(store, image, true);
+		}
 		return await keepImage(from, image, store, only, say, bad);
 	} finally {
 		store.close();
@@ -216,6 +220,7 @@ async function hash(file: Blob): Promise<Described[]> {
 }
 
 async function has(p: Named, codec: ArrayBuffer): Promise<boolean> {
+	if (p.own) return (await checkOwn([p], codec)) === null;
 	const store = await openStore(p, codec);
 	try {
 		return holdsAll(store, p);
@@ -317,7 +322,7 @@ async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" 
 		done += f.size;
 	}
 	if (!validLayers(out.slice(1).map(p => p.digest), out[0]!.digest)) throw new CodedError("content-damaged", "the system volume list is invalid");
-	const parts: Named[] = out.map((v, i) => ({ ...v, role: i ? "layer" : "image", need: "offline", files: [] }));
+	const parts: Named[] = out.map((v, i) => ({ ...v, own: true, role: i ? "layer" : "image", need: "offline", files: [] }));
 	let need = 0;
 	for (const p of parts) if (!await volumeDirectory(p)) need += p.bytes;
 	// Existing stores can be shared. A new one needs at least its data bytes.

@@ -5,24 +5,26 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { FIRST, TEXT, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
-import { maskMaintenance, maintenanceLog, units } from "./maintenance.mjs";
+import { delayMaintenance, maskMaintenance, maintenanceLog, units, verifyLater } from "./maintenance.mjs";
 
 const [choice, oldDir, newDir, mode = "pairs", service] = process.argv.slice(2);
-if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "trace", "scene-trace", "maintenance-trace", "sample"].includes(mode)) {
-	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|trace|scene-trace|maintenance-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service]");
+if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "later-pairs", "trace", "scene-trace", "maintenance-trace", "sample"].includes(mode)) {
+	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|maintenance-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service|later]");
 }
 const dirs = [oldDir, newDir].map(dir => resolve(dir));
-const sceneTrace = mode === "scene-trace", maintenance = mode === "maintenance-trace";
-if (service && (!maintenance || !units.includes(service))) throw Error("Choose one of the two services for maintenance-trace.");
-const trialUnits = service ? [service] : units;
+const sceneTrace = mode === "scene-trace", sameMaintenance = mode === "maintenance-trace";
+const laterPairs = mode === "later-pairs", maintenance = sameMaintenance || laterPairs;
+const later = laterPairs || service === "later";
+if (service && (!sameMaintenance || ![...units, "later"].includes(service))) throw Error("Unknown maintenance trial.");
+const trialUnits = later ? [] : service ? [service] : units;
 if (maintenance) assert.equal(choice, "text", "the maintenance comparison needs text setup");
-if (sceneTrace || maintenance) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), mode + " needs the same published directory twice");
+if (sceneTrace || sameMaintenance) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), mode + " needs the same published directory twice");
 const builds = dirs.map(dir => JSON.parse(readFileSync(join(dir, "site.json"), "utf8")).build);
 const results = [[], []];
-const sample = mode === "sample";
-const timed = mode === "pairs" || sample;
-const pairs = sample ? 1 : mode === "pairs" ? 10 : 2;
-console.log(JSON.stringify({ builds, choice, mode, ...(maintenance ? { trialUnits } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 }));
+const sample = mode === "sample", tenPairs = mode === "pairs" || laterPairs;
+const timed = tenPairs || sample;
+const pairs = sample ? 1 : tenPairs ? 10 : 2;
+console.log(JSON.stringify({ builds, choice, mode, ...(maintenance ? { trialUnits, later } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 }));
 
 async function startChoice(page) {
 	if (await page.locator("#start").isVisible()) return "#start";
@@ -55,7 +57,7 @@ function skipScene() {
 }
 
 async function visit(dir, index) {
-	const skip = sceneTrace && index === 1, masked = maintenance && index === 1;
+	const skip = sceneTrace && index === 1, trial = maintenance && index === 1;
 	const server = await serve(dir, 2500, 40);
 	let browser;
 	try {
@@ -70,13 +72,14 @@ async function visit(dir, index) {
 				requests.push([phase, pathname]);
 			}
 		};
-		if (mode !== "pairs") page.context().on("request", trace);
+		if (!tenPairs) page.context().on("request", trace);
 		await page.goto(server.url);
 		await until(page, FIRST, 120000);
 		await sleep(500);
 		const button = await startChoice(page);
 		if (maintenance) assert.notEqual(button, "#start", "this comparison needs the setup wizard");
-		if (masked) await page.evaluate(maskMaintenance, trialUnits);
+		if (trial && later) await page.evaluate(delayMaintenance);
+		else if (trial) await page.evaluate(maskMaintenance, trialUnits);
 		const marks = {};
 		const start = performance.now(), before = server.count.bytes;
 		function mark(name) {
@@ -97,7 +100,7 @@ async function visit(dir, index) {
 		await prompt(page);
 		mark("prompt");
 		if (maintenance) {
-			await type(page, 'uname -m; read t rest </proc/uptime; echo "U:$t Z$((7*6))Z"', "/aarch64\\s+U:[0-9.]+ Z42Z/");
+			await type(page, 'uname -m; read t rest </proc/uptime; echo "U:$t R:$EPOCHREALTIME Z$((7*6))Z"', "/aarch64\\s+U:[0-9.]+ R:[0-9.]+ Z42Z/");
 		} else await type(page, "uname -m; echo Z$((7*6))Z", "/aarch64\\s+Z42Z/");
 		mark("answer");
 		page.context().off("request", trace);
@@ -122,11 +125,13 @@ async function visit(dir, index) {
 		if (maintenance) {
 			assert.deepEqual(recipe, [], "the two visits must install text only");
 			const terminal = await page.evaluate(TEXT);
-			const stamp = /aarch64\s+U:(\d+(?:\.\d+)?) Z42Z/.exec(terminal);
+			const stamp = /aarch64\s+U:(\d+(?:\.\d+)?) R:(\d+\.\d+) Z42Z/.exec(terminal);
 			assert.ok(stamp, "missing guest uptime at the answer");
-			activity = await maintenanceLog(page, masked ? trialUnits : [], Number(stamp[1]));
+			const wallSeconds = Number(stamp[2]);
+			activity = await maintenanceLog(page, trial ? trialUnits : [], Number(stamp[1]), wallSeconds);
+			if (trial && later) activity.finished = await verifyLater(page, activity, wallSeconds);
 		}
-		return { browser: browser.version(), recipe, ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(mode !== "pairs" ? { requests } : {}) };
+		return { browser: browser.version(), recipe, ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(!tenPairs ? { requests } : {}) };
 	} finally {
 		try { await browser?.close(); } finally { server.stop(); }
 	}
@@ -135,12 +140,12 @@ async function visit(dir, index) {
 for (let pair = 1; pair <= pairs; pair++) {
 	for (const index of pair % 2 ? [0, 1] : [1, 0]) {
 		const result = await visit(dirs[index], index);
-		if (mode === "pairs") results[index].push(result.marks.answer);
+		if (tenPairs) results[index].push(result.marks.answer);
 		console.log(JSON.stringify({ pair, site: index ? "B" : "A", build: builds[index], ...result }));
 	}
 }
 
-if (mode === "pairs") {
+if (tenPairs) {
 	const medians = results.map(rows => Object.fromEntries(Object.keys(rows[0]).map(field => {
 		const sorted = rows.map(row => row[field]).sort((a, b) => a - b);
 		const middle = sorted.length / 2;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
+import { sleep, type } from "../../../scripts/site-user.mjs";
 
 export const units = ["dpkg-db-backup.service", "systemd-tmpfiles-clean.service"];
 
@@ -13,29 +14,65 @@ export function maskMaintenance(names) {
 	};
 }
 
-export async function maintenanceLog(page, maskedUnits, answerSeconds) {
-	const result = await page.evaluate(async names => {
-		const machine = window.bunix.session.machine;
-		async function run(file, args) {
-			const r = await machine.exec({ file, args, user: "root", timeout: 60000 });
-			if (r.exitCode !== 0) throw Error(file + " failed: " + r.stderr);
-			return r.stdout;
-		}
-		const cmdline = await run("/bin/cat", ["/proc/cmdline"]);
-		const states = [];
-		for (const name of names) states.push(await run("/bin/systemctl", ["show", "--property=LoadState", "--value", name]));
-		const journal = await run("/bin/journalctl", ["-b", "--no-pager", "--quiet", "--output=json",
-			"--output-fields=MESSAGE,UNIT,_SYSTEMD_UNIT", ...names.flatMap(name => ["-u", name])]);
-		return { cmdline, states, journal };
-	}, units);
-	for (const [i, name] of units.entries()) {
+async function guest(page, file, args) {
+	return page.evaluate(async ({ file, args }) => {
+		const r = await window.bunix.session.machine.exec({ file, args, user: "root", timeout: 30000 });
+		if (r.exitCode !== 0) throw Error(file + " failed: " + r.stderr);
+		return r.stdout.trim();
+	}, { file, args });
+}
+
+export async function maintenanceLog(page, maskedUnits, answerSeconds, wallSeconds) {
+	const cmdline = await guest(page, "/bin/cat", ["/proc/cmdline"]);
+	for (const name of units) {
 		const masked = maskedUnits.includes(name);
-		assert.equal(result.cmdline.trim().split(/\s+/).includes("systemd.mask=" + name), masked, name + " boot option");
-		assert.equal(result.states[i].trim(), masked ? "masked" : "loaded", name + " load state");
+		assert.equal(cmdline.split(/\s+/).includes("systemd.mask=" + name), masked, name + " boot option");
+		const state = await guest(page, "/bin/systemctl", ["show", "--property=LoadState", "--value", name]);
+		assert.equal(state, masked ? "masked" : "loaded", name + " load state");
 	}
-	// /proc/uptime has two decimals. Leave the last fraction out of the journal.
-	const beforeAnswer = result.journal.trim().split("\n").filter(Boolean).map(line => JSON.parse(line))
-		.filter(row => Number(row.__MONOTONIC_TIMESTAMP) <= answerSeconds * 1e6)
+	const journal = await guest(page, "/bin/journalctl", ["-b", "--no-pager", "--quiet", "--output=json",
+		"--output-fields=MESSAGE,UNIT,_SYSTEMD_UNIT", ...units.flatMap(name => ["-u", name])]);
+	const beforeAnswer = journal.split("\n").filter(Boolean).map(line => JSON.parse(line))
+		.filter(row => Number(row.__REALTIME_TIMESTAMP) <= wallSeconds * 1e6)
 		.map(row => ({ unit: row.UNIT ?? row._SYSTEMD_UNIT, us: Number(row.__MONOTONIC_TIMESTAMP), message: row.MESSAGE }));
 	return { maskedUnits, answerSeconds, beforeAnswer };
+}
+
+// Install the test delay in the disposable guest before setup saves it for the first reopen.
+export function delayMaintenance() {
+	const app = window.bunix, begin = app.begin.bind(app);
+	app.begin = (...options) => {
+		const session = begin(...options), sleep = session.sleep.bind(session);
+		session.sleep = async (...args) => {
+			session.sleep = sleep;
+			const dir = "/run/systemd/system/guest-maintenance.service.d";
+			const script = `mkdir -p "${dir}"
+printf '[Service]\\nExecStartPre=/bin/sleep 8\\n' >"${dir}/test-delay.conf"
+systemctl daemon-reload`;
+			const r = await session.machine.exec({ file: "/bin/sh", args: ["-ec", script], user: "root", timeout: 30000 });
+			if (r.exitCode !== 0) throw Error("Could not set the guest delay: " + r.stderr);
+			return sleep(...args);
+		};
+		return session;
+	};
+}
+
+export async function verifyLater(page, activity, wallSeconds) {
+	assert.equal(activity.beforeAnswer.length, 0, "daily jobs ran before the first answer");
+	const paths = await guest(page, "/bin/systemctl", ["show", "--property=DropInPaths", "--value", "guest-maintenance.service"]);
+	assert.ok(paths.split(/\s+/).includes("/run/systemd/system/guest-maintenance.service.d/test-delay.conf"), "missing guest delay");
+	// The systemd manager records UNIT_STARTED when a oneshot service finishes successfully.
+	const args = ["-b", "--quiet", "--no-pager", "-o", "json", "--output-fields=UNIT,MESSAGE_ID",
+		"MESSAGE_ID=39f53479d3a045ac8e11786248231fbf", ...units.map(name => "UNIT=" + name)];
+	for (let i = 1; i <= 20; i++) {
+		const journal = await guest(page, "/bin/journalctl", args);
+		const rows = journal.split("\n").filter(Boolean).map(line => JSON.parse(line))
+			.filter(row => Number(row.__REALTIME_TIMESTAMP) > wallSeconds * 1e6)
+			.map(row => ({ unit: row.UNIT, us: Number(row.__MONOTONIC_TIMESTAMP) }));
+		if (units.every(name => rows.some(r => r.unit === name))) return rows;
+		// A person continues to use Linux. Let the guest schedule its own maintenance.
+		await sleep(2000);
+		await type(page, `echo Live$((7*${i}))x`, `/Live${7 * i}x/`);
+	}
+	throw Error("The guest did not finish both daily jobs after the answer");
 }

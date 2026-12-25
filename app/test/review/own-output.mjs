@@ -36,3 +36,8 @@ test("two final results cannot commit an import", async () => {
 	const lines = [JSON.stringify({ ok: false, code: "archive", detail: "read failed" }), JSON.stringify(result)];
 	await assert.rejects(maker(lines), "the maker reported failure before reporting success");
 });
+
+test("whitespace before a terminal refusal still counts as a result", async () => {
+	const refusal = JSON.stringify({ ok: false, code: "archive", detail: "read failed" });
+	await assert.rejects(maker(["  " + refusal, JSON.stringify(result)]), { code: "content-damaged" });
+});

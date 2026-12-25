@@ -140,8 +140,9 @@ export function runImport(vm: Vm, o: ImportOrder, open: (n: number, bytes: numbe
 				lines(p.stderr, (l) => {
 					heard();
 					end = l;
-					if (l.startsWith("{") && resultOf(l)) results++;
-					if (!l.startsWith("{")) tell(l);
+					if (l.trimStart().startsWith("{")) {
+						if (resultOf(l)) results++;
+					} else tell(l);
 				}),
 			]);
 			await p.ended;

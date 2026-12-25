@@ -23,6 +23,8 @@ import type { DiskInfo } from "./keeper.ts";
 import { BLOCK, CLUSTER, CLUSTER_BLOCKS, popcount } from "./format.ts";
 import { openDisk, type DiskSpec, type OpenOptions } from "./home.ts";
 import { BITS, FAR, PAGES, TOP, encodeHead, headOf, type Head } from "./layer-head.ts";
+import { sameLayer } from "./layer-point.ts";
+import type { RetainedMap } from "./retained.ts";
 import { fix, type Moment, type Source } from "./moment.ts";
 import type { Base } from "./pack-file.ts";
 import { LAYER } from "./slots.ts";
@@ -123,6 +125,10 @@ export class LayerDisk implements Source {
 	}
 	get base(): Base {
 		return this.#base;
+	}
+
+	sameRetainedContents(saved: RetainedMap): Promise<boolean> {
+		return sameLayer(this, saved);
 	}
 
 	/** A retained bitmap can use this base while its header names only this file. */

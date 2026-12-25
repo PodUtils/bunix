@@ -78,26 +78,31 @@ const painted = `(() => {
   return false;
 })()`;
 
-async function stats(t) {
+async function vmStats(t) {
   const s = await t.p.evaluate(`bunix.session.machine.ask('stats')`);
   if (s.firefox) {
     for (const value of Object.values(s.firefox)) assert.ok(Number.isFinite(value) && value >= 0, 'invalid worker counter');
   }
+  return {diagnostic: s.firefox ?? null, jitBytes: s.jitBytes, imageDiskBytes: s.image.diskBytes,
+    imageNetBytes: s.image.netBytes, dataBytes: s.dataBytes, wasmBytes: s.wasmBytes};
+}
+
+async function guestStats(t) {
   const net = await t.must("awk -F '[: ]+' '/:/ && $2 != \"lo\" {rx+=$(NF-15); tx+=$(NF-7)} END{print rx+0, tx+0}' /proc/net/dev", 'user');
   const profileExists = (await t.sh('test -s ~/.mozilla/firefox/profiles.ini', 'user')).exitCode === 0;
   const ticks = (await t.must("head -1 /proc/stat")).split(/\s+/).slice(1, 6).map(Number);
-  return {diagnostic: s.firefox ?? null, jitBytes: s.jitBytes, imageDiskBytes: s.image.diskBytes, imageNetBytes: s.image.netBytes,
-    dataBytes: s.dataBytes, guestNetBytes: net.split(' ').map(Number), wasmBytes: s.wasmBytes, profileExists, cpuTicks: ticks};
+  return {guestNetBytes: net.split(' ').map(Number), profileExists, cpuTicks: ticks};
 }
 
 async function launch(x, t, phase, round) {
   assert.equal((await t.sh('pgrep -x firefox-esr')).exitCode, 1, 'Firefox already runs');
   assert.equal(await t.p.evaluate(painted), false, 'start page already visible');
-  const before = await stats(t), at = await button(t, '');
+  const at = await button(t, '');
   await t.p.evaluate("addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})");
   await t.p.mouse.move(...at);
   await sleep(150);
   if (process.env.FIREFOX_DIAG === '1') console.log('Dock target', at, await t.must('DISPLAY=:0 web-desktop-shell where', 'user'));
+  const before = {...await guestStats(t), ...await vmStats(t)};
   await t.p.mouse.click(...at, {delay: 75});
   const start = await t.p.evaluate('globalThis.firefoxClick');
   assert.ok(Number.isFinite(start));
@@ -120,8 +125,8 @@ async function launch(x, t, phase, round) {
     await sleep(250);
   }
   const ms = Math.round(await now(t) - start);
+  const after = {...await vmStats(t), ...await guestStats(t)};
   assert.match(await t.must('DISPLAY=:0 icesh -f getWindowTitle', 'user'), /Mozilla Firefox/i);
-  const after = await stats(t);
   const rendererMiB = Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own));
   assert.ok(rendererMiB > 0);
   console.log(JSON.stringify({round, phase, ms, before, after, rendererMiB}));
@@ -146,7 +151,7 @@ for (let round = 1; round <= rounds; round++) {
     if (process.env.FIREFOX_DIAG === '1') console.log(await t.must('cat /proc/meminfo | head -3; command -v firefox-esr; dpkg-query -W firefox-esr'));
     const note = await t.sh('DISPLAY=:0 web-desktop-shell where note', 'user');
     if (note.exitCode === 0) await t.p.mouse.click(...await button(t, 'note'));
-    console.log(JSON.stringify({round, desktopMs, build: x.s.site.build, browser: x.b.ctx.browser()?.version(), rendererMiB: Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own))}));
+    console.log(JSON.stringify({round, desktopMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own))}));
     for (const phase of ['first', 'second']) samples[phase].push(await launch(x, t, phase, round));
     await t.p.evaluate('bunix.session.machine.suspend()');
     await x.b.close();

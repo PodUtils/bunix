@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: 0BSD
 # Build the desktop part of the web system.
 #
-#   desktop/build.sh [agent|features|part|lab|all]   (default: all)
+#   desktop/build.sh [agent|features|package|part|lab|all]   (default: all)
 #
 #   agent  the programs of the guest: $OUT/guest/web-desktop-agent.ARCH
 #   features  the features of a system (feature/NAME), ready for a layer build,
 #          with the agent and the look (feature/look/make.sh: it needs docker)
 #          in $OUT/features. ARCH: arm64 (default) or amd64
+#   package  the desktop as one Debian package, from the same files (feature/package.sh):
+#          $OUT/bunix-desktop.deb. It needs dpkg-deb
 #   part   the module for the page (app/, DESKTOP=$OUT/part)
 #   lab    the test page in $OUT/lab: a machine and its desktop, nothing else
 #
@@ -63,6 +65,11 @@ step_features() {
 	[ -z "$links" ] || { echo "build: a layer cannot have these links: $links" >&2; exit 1; }
 }
 
+step_package() {
+	[ -s "$out/features/desktop/packages.debian" ] || step_features
+	sh "$here/feature/package.sh" "$out/features/desktop" "$out/bunix-desktop.deb" "${ARCH:-arm64}"
+}
+
 bundle() {
 	dir=$1
 	shift
@@ -88,7 +95,7 @@ step_lab() {
 }
 
 case "${1:-all}" in
-agent | features | part | lab) "step_$1" ;;
+agent | features | package | part | lab) "step_$1" ;;
 all) step_agent; step_features; step_part; step_lab ;;
-*) sed -n '3,20s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
+*) sed -n '3,22s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
 esac

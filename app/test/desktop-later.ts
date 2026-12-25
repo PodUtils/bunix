@@ -4,7 +4,8 @@
 //   node test/desktop-later.ts [CASE...]
 //   light, dark  what opens looks as setup shows it, on a light page and on a dark one
 //   remove       the desktop goes again: its programs, its files and the room; what the user has chosen stays
-//   cuts         the browser is killed at many moments of the installation: Linux is well, and the installation goes on
+//   cuts, cuts-settings, cuts-end
+//                the browser is killed at many moments of the installation: Linux is well, and the installation goes on
 //   old          the same in a Linux that the version OLD_SITE has made
 //   tab, line, full   as cuts, with a closed tab, a lost line and a full drive in Linux
 //   update       a Linux with the desktop of OLD_SITE (a layer) gets the newer one
@@ -114,14 +115,16 @@ async function remove(x: Bench): Promise<void> {
 
 /** Moments of the installation, by what Linux says at them. */
 const MOMENTS: [string, string][] = [
-	["the download", "/^Get:3/m"], ["the unpacking", "/Unpacking icewm/"], ["the settings", "/Setting up libgtk/"], ["our package, unpacked", "/Unpacking bunix-desktop|Preparing to unpack package.deb/"], ["our package, set up", "/Setting up bunix-desktop/"],
+	["the download", "/^Get:3/m"], ["the unpacking", "/Unpacking icewm/"], ["our package, unpacked", "/Unpacking bunix-desktop|Preparing to unpack .*package\\.deb/"], ["the settings", "/Setting up libgtk/"], ["our package, set up", "/Setting up bunix-desktop/"],
 ];
+/** apt unpacks all before it sets up one, and a new visit finishes what is unpacked. So a moment after that has its own Linux. */
+const EARLY = MOMENTS.slice(0, 3), SETTINGS = [MOMENTS[3]!], END = [MOMENTS[4]!];
 
-async function cuts(x: Bench): Promise<void> {
+const cuts = (moments: [string, string][]) => async (x: Bench): Promise<void> => {
 	let t = await textOnly(x);
 	const good = await t.must(WELL);
 	await begin(x, t, ["desktop"]);
-	for (const [name, re] of MOMENTS) {
+	for (const [name, re] of moments) {
 		for (const end = Date.now() + 15 * 60_000; ; await sleep(20)) {
 			const [is, there] = await t.p.evaluate(`[document.getElementById("setup").dataset.page, ${re}.test(document.querySelector("#setup-say pre")?.textContent ?? "")]`) as [string, boolean];
 			if (there) break;
@@ -146,7 +149,7 @@ async function cuts(x: Bench): Promise<void> {
 	}
 	await finish(x, t);
 	x.eq(await t.must(WELL), good, "Linux is well");
-}
+};
 
 /** The other ways in which an installation is cut. After each one the terminal is there, the files are whole, and "Continue" or "Try again" goes on. */
 type How = "tab" | "line" | "full";
@@ -158,7 +161,7 @@ async function broken(x: Bench, how: How): Promise<void> {
 	const good = await t.must(WELL), whole = good.split("\n").slice(0, 2).join("\n"), files = () => t.must("cat /home/user/file; sha256sum </home/user/big");
 	if (how === "full") await t.must(fill(150 * 1024));
 	await begin(x, t, ["desktop"]);
-	const moments = how === "full" ? [MOMENTS[0]!] : how === "line" ? [MOMENTS[0]!] : MOMENTS;
+	const moments = how === "tab" ? EARLY : [MOMENTS[0]!];
 	for (const [name, re] of moments) {
 		if (how !== "full") for (const end = Date.now() + 15 * 60_000; ; await sleep(20)) {
 			const [is, there] = await t.p.evaluate(`[document.getElementById("setup").dataset.page, ${re}.test(document.querySelector("#setup-say pre")?.textContent ?? "")]`) as [string, boolean];
@@ -331,4 +334,4 @@ async function old(x: Bench): Promise<void> {
 	}
 }
 
-if (process.argv[1]?.endsWith("desktop-later.ts")) await main({ light: { run: looks("light") }, dark: { run: looks("dark") }, remove: { run: remove }, cuts: { run: cuts }, old: { run: old }, tab: { run: (x) => broken(x, "tab") }, line: { run: (x) => broken(x, "line") }, full: { run: (x) => broken(x, "full") }, update: { run: (x) => updated(x, false) }, "update-cut": { run: (x) => updated(x, true) } });
+if (process.argv[1]?.endsWith("desktop-later.ts")) await main({ light: { run: looks("light") }, dark: { run: looks("dark") }, remove: { run: remove }, cuts: { run: cuts(EARLY) }, "cuts-settings": { run: cuts(SETTINGS) }, "cuts-end": { run: cuts(END) }, old: { run: old }, tab: { run: (x) => broken(x, "tab") }, line: { run: (x) => broken(x, "line") }, full: { run: (x) => broken(x, "full") }, update: { run: (x) => updated(x, false) }, "update-cut": { run: (x) => updated(x, true) } });

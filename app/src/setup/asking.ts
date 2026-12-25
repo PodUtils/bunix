@@ -76,13 +76,14 @@ export function asking(show: (x: Trouble | null) => void, line: (s: string) => v
 			if (operation === "command") reason = "The command stopped before setup could mark it as done. It may already have changed files. Try again to run the command again.";
 			else if (full && f.inLinux) reason = t.guestFull;
 			else if (PASSES.includes(f.code)) reason = t.gaveUp;
+			else if (!full && operation === "update the desktop") reason = t.update;
 			else if (!full && id) {
 				if (operation === "remove") reason = f.needed?.length ? t.needed(title, f.needed) : t.notRemoved(title);
 				else if (id === "settings") reason = t.settings(f.steps ?? []);
 				else reason = (f.tested ? t.tested : t.feature)(title);
 			}
 			const buttons = [{ text: t.again, run: end("again") }];
-			if (id && !full) buttons.push({ text: operation === "remove" || f.tested ? t.keep : id === "settings" ? t.skipSettings : t.skip(title), run: end("skip") });
+			if (id && !full) buttons.push({ text: operation === "update the desktop" ? t.leave : operation === "remove" || f.tested ? t.keep : id === "settings" ? t.skipSettings : t.skip(title), run: end("skip") });
 			stop.addEventListener("abort", abort, { once: true });
 			line(`${f.code}: ${f.detail}`);
 			show({ code: f.code, text: reason, buttons });

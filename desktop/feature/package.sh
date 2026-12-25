@@ -67,7 +67,7 @@ set -e
 # What preinst has kept and ours did not change.
 kept=/var/lib/bunix/replaced
 if [ -d $kept ]; then
-	find $kept -type f | while IFS= read -r f; do cmp -s "$f" "${f#"$kept"}" && rm -f "$f"; done
+	find $kept -type f | while IFS= read -r f; do if cmp -s "$f" "${f#"$kept"}"; then rm "$f"; fi; done
 	find $kept -depth -type d -empty -delete
 fi
 # At once: what is installed after it must come into the menu and the dock.

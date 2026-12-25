@@ -74,12 +74,17 @@ jobs:
           sh scripts/setup.sh npm zig
           . ./scripts/cloud-env.sh
           OUT="$RUNNER_TEMP/out" sh desktop/build.sh features
+          # The same files as one package, for a Linux that is there already.
+          OUT="$RUNNER_TEMP/out" sh desktop/build.sh package
           # A tar keeps the modes of the files, an artifact does not.
           tar -C "$RUNNER_TEMP/out/features" -cf features.tar .
+          cp "$RUNNER_TEMP/out/bunix-desktop.deb" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feature-directories
-          path: features.tar
+          path: |
+            features.tar
+            bunix-desktop.deb
           if-no-files-found: error
           retention-days: 7
 
@@ -114,6 +119,9 @@ jobs:
           tar -xf "$RUNNER_TEMP/dl/features.tar" -C "$FEATURES"
           read -ra list <<<"$(echo $SELECTIONS)"
           images/systems/ci.sh "$SYSTEM-features" "${list[@]}"
+          # The package lies beside the layers, from the same files and the
+          # same run: scripts/inputs.mjs takes both.
+          if [ "$SYSTEM" = debian ]; then cp "$RUNNER_TEMP/dl/bunix-desktop.deb" "$PODOS_WORK/out/$SYSTEM-features-arm64/"; fi
           df -h "$RUNNER_TEMP"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -310,6 +310,22 @@ bytes fetched, and time inside the synchronous part of the read call
 returns. A pending read can overlap another read. Do not add these times
 to the pending-read interval or to JIT time to estimate total CPU time.
 
+Use the raw log to make a table of the observed intervals.
+
+```sh
+python3 aot/test/firefox-costs.py firefox-start.log
+```
+
+The table includes completed paints from a partial run. Use the runner exit
+status and its round counts for a full series. Elapsed time uses the page
+clock. The other columns use changes between worker samples. With a toolbar
+sample the table splits the interval at that observation. A stock worker
+gives one interval to page content and reports image bytes. Keep the raw
+rows for guest traffic and profile registration. The offset columns show
+when the page sent each stats request and received its reply, relative
+to the corresponding paint or click. A positive offset is late. Paint
+times are rounded to the nearest millisecond.
+
 ### Compare a saved Firefox window
 
 ```sh

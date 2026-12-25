@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: 0BSD
+"""Show Firefox paint times and worker counters from one launch log."""
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+
+def number(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise ValueError("invalid time or counter")
+    return value
+
+
+def change(first, last, key):
+    return number(number(last[key]) - number(first[key]))
+
+
+def intervals(row):
+    page = number(row["ms"])
+    window = row["windowMs"]
+    before, toolbar, after = row["before"], row["atWindow"], row["after"]
+    if window is not None and number(window) > page:
+        raise ValueError("toolbar came after page content")
+    if toolbar is None:
+        yield "click to page", 0, page, before, after
+    else:
+        if window is None:
+            raise ValueError("toolbar counter sample without a toolbar time")
+        yield "click to toolbar", 0, window, before, toolbar
+        yield "toolbar to page", window, page, toolbar, after
+
+
+def offset(sample, endpoint):
+    sent, received = number(sample["askedAt"]), number(sample["receivedAt"])
+    if sent > received:
+        raise ValueError("worker replied before its request")
+    return f"{sent - endpoint:+.1f} to {received - endpoint:+.1f}"
+
+
+def costs(row):
+    click = number(row["clickAt"])
+    for interval, start, end, first, last in intervals(row):
+        if number(first["receivedAt"]) > number(last["askedAt"]):
+            raise ValueError("worker samples are out of order")
+        a, b = first["diagnostic"], last["diagnostic"]
+        if (a is None) != (b is None):
+            raise ValueError("diagnostic counters missing at one end")
+        counters = ["unmeasured"] * 3 if a is None else [
+            f'{change(a, b, "jitCompileMs"):.1f}',
+            str(change(a, b, "jitCompiled")),
+            f'{change(a, b, "imageReadPendingMs"):.1f}',
+        ]
+        yield [row["trial"], str(row["round"]), row["phase"], interval, str(end - start),
+               offset(first, click + start), offset(last, click + end),
+               *counters, str(change(first, last, "imageDiskBytes")),
+               str(change(first, last, "imageNetBytes"))]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path)
+    args = parser.parse_args()
+    rows = []
+    with args.log.open() as lines:
+        for line in lines:
+            if line.startswith('{"trial":'):
+                sample = json.loads(line)
+                if "phase" in sample:
+                    rows.extend(costs(sample))
+    if not rows:
+        parser.error("no completed launch in the log")
+    print("| Trial | Round | Launch | Interval | Elapsed ms | Start sample offset ms | End sample offset ms | JIT compile ms | JIT modules | Pending image reads ms | Image disk bytes | Image fetch bytes |")
+    print("| --- | ---: | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |")
+    for row in rows:
+        print("| " + " | ".join(row) + " |")
+
+
+if __name__ == "__main__":
+    main()

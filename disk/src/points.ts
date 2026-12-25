@@ -3,8 +3,9 @@
 import { CorruptDiskError, type SyncFile } from "./backend.ts";
 import { loadCkpt, readCkptHead } from "./ckpt.ts";
 import type { SegDisk } from "./disk.ts";
-import { CLUSTER } from "./format.ts";
+import { BLOCK, CLUSTER, popcount } from "./format.ts";
 import { Store } from "./log.ts";
+import { newRefs } from "./map.ts";
 import { gather } from "./moment.ts";
 import { MAX_MAPS, RetainedMap } from "./retained.ts";
 import { Segments } from "./segments.ts";
@@ -59,15 +60,33 @@ export async function sameContents(d: SegDisk, gen: number, key: string): Promis
 	const live = d.seal();
 	k.holds++;
 	try {
-		const now = RetainedMap.copy(k.store.map).parts();
+		const { map } = k.store, refs = newRefs();
 		const a = new Uint8Array(CLUSTER), b = new Uint8Array(CLUSTER);
-		for (const { c, parts } of saved.parts()) {
-			const next = now.next();
-			if (next.done || next.value.c !== c) return false;
-			const mask = await gather(d, c, parts, a);
-			if (mask !== await gather(d, c, next.value.parts, b)) return false;
-			if (!a.every((byte, i) => b[i] === byte)) return false;
+		// Check changed locations first. Read each shared record once before accepting a match.
+		for (const shared of [false, true]) {
+			let cluster = map.next(0);
+			for (const { c, parts } of saved.parts()) {
+				if (cluster !== c) return false;
+				cluster = map.next(c + 1);
+				const n = map.lookup(c, refs);
+				const same = n === parts.length && parts.every(({ loc, len, mask }, i) => {
+					const r = refs[n - 1 - i]!;
+					return r.loc === loc && r.len === len && r.mask === mask;
+				});
+				if (same !== shared) continue;
+				const mask = await gather(d, c, refs.slice(0, n), a);
+				if (shared) continue;
+				// The live cluster passed. Damage in the old copy rules out this save only.
+				try {
+					if (mask !== await gather(d, c, parts, b)) return false;
+				} catch (error) {
+					if (error instanceof CorruptDiskError) return false;
+					throw error;
+				}
+				for (let i = popcount(mask) * BLOCK - 1; i >= 0; i--) if (a[i] !== b[i]) return false;
+			}
+			if (cluster !== -1) return false;
 		}
-		return now.next().done === true && d.point.gen === live.gen && !d.failed;
+		return d.point.gen === live.gen && !d.failed;
 	} finally { k.holds--; }
 }

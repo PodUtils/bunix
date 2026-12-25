@@ -44,7 +44,7 @@ function saving(main) {
 		},
 		async exec(file) {
 			if (file === "/usr/bin/ps") return { stdout: "1 S init\n", exitCode: 0 };
-				state.ran.push(file);
+			state.ran.push(file);
 			return { stdout: "", stderr: "", exitCode: 0 };
 		},
 	} };

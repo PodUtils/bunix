@@ -13,7 +13,11 @@ for (const op of ["sync", "freeze", "exec", "resume", "stop"]) {
 			return true;
 		};
 		const w = await bootWorker(t, d, { kernel: {
-			sync: flush, exec: flush,
+			sync: flush,
+			async exec(file) {
+				if (file === "/usr/bin/ps") return { exitCode: 0, stdout: "1 S init\n" };
+				return flush();
+			},
 			async snapshot() {
 				await flush();
 				throw new DOMException("the save drive is full", "QuotaExceededError");

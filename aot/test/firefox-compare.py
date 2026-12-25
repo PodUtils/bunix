@@ -100,6 +100,16 @@ def measurements(rows, trial, digest=None, selected=False):
     costs = {"Setup (ms)": positive(site, "setupMs", True),
              "Initial desktop open (ms)": positive(site, "initialDesktopMs" if "initialDesktopMs" in site else "desktopMs", True),
              "Renderer before first click (MiB)": positive(site, "rendererMiB")}
+    totals = [r for r in rows if "siteBytesAfterReturn" in r]
+    if totals or "siteBytesBeforeClick" in site:
+        if len(totals) != 1 or "siteBytesBeforeClick" not in site:
+            raise ValueError("incomplete site byte counts")
+        before = positive(site, "siteBytesBeforeClick", True)
+        after = positive(totals[0], "siteBytesAfterReturn", True)
+        if after < before:
+            raise ValueError("site byte count decreased")
+        costs["Site bytes before first click"] = before
+        costs["Site bytes through final close"] = after
     if "readyToClickMs" in site:
         costs["Setup start to first click readiness (ms)"] = positive(site, "readyToClickMs", True)
     if trial in ("network-control", "no-network"):
@@ -161,6 +171,11 @@ def measurements(rows, trial, digest=None, selected=False):
         delivery = only(rows, "pack", digest)
         if delivery["selected"] is not selected:
             raise ValueError("unexpected pack delivery result")
+        for key in ("requests", "bytes"):
+            value = delivery[key]
+            if type(value) is not int or value < 0 or (value > 0) != selected:
+                raise ValueError(f"unexpected candidate pack {key}")
+            costs[f"Candidate pack {key}"] = value
     return LaunchSeries(identity, times, costs)
 
 
@@ -201,7 +216,7 @@ def summary(pairs):
             raise ValueError(f"missing {name} in part of the series")
         base_value = f"{median(base):.2f}" if base else "n/a"
         extra_value = f"{median(extra):.2f}" if extra else "n/a"
-        changes = [100 * (b - a) / a for a, b in zip(base, extra)]
+        changes = [100 * (b - a) / a for a, b in zip(base, extra)] if all(base) else []
         change = f"{median(changes):+.2f}% | {max(changes):+.2f}%" if changes else "n/a | n/a"
         print(f"| {name} | {base_value} | {extra_value} | {change} |")
 

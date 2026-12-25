@@ -379,7 +379,7 @@ for (let round = 1; round <= rounds; round++) {
       console.log(JSON.stringify({trial, round, prepareMs, prepareDesktopMs, snapshotBytes: snapshot.size, saved}));
     }
     const readyToClickMs = Math.round(performance.now() - setupStart);
-    console.log(JSON.stringify({trial, round, setupMs, desktopMs, initialDesktopMs, readyToClickMs, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: rendererMemory(x)}));
+    console.log(JSON.stringify({trial, round, setupMs, desktopMs, initialDesktopMs, readyToClickMs, siteBytesBeforeClick: x.s.bytes, build: x.s.site.build, release: x.s.site.release, guestMiB: await t.p.evaluate('bunix.session.memoryMiB'), browser: x.b.ctx.browser()?.version(), rendererMiB: rendererMemory(x)}));
     for (const phase of ['first', 'second']) {
       const result = ['no-network', 'network-control'].includes(trial) && phase === 'first' ? await networkFirst(x, t, round) :
         await showFirefox(x, t, phase, round, {saved: phase === 'first' ? saved : undefined});
@@ -390,6 +390,7 @@ for (let round = 1; round <= rounds; round++) {
     ({t} = await resumeDesktop(x, round, 'return'));
     samples.return.push(await showFirefox(x, t, 'return', round));
     await closeFirefox(t);
+    console.log(JSON.stringify({trial, round, siteBytesAfterReturn: x.s.bytes}));
     const digest = process.env.FIREFOX_COMPARE_PACK;
     if (digest) {
       assert.match(digest, /^[a-f0-9]{64}$/);

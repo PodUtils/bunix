@@ -484,6 +484,10 @@ Use the stock control to measure the cost against ordinary setup.
 For a pack, the test checks both manifests, the page files and the pack digest.
 The base case must request zero candidate bytes. The extra case must receive the whole pack.
 
+The byte totals cover static response bodies served before the first click and
+through the final Firefox close. They exclude HTTP headers. The pack row counts
+its own requests and bytes. A zero-byte control has no percentage change.
+
 Read the launch medians and paired differences for all three launches. The cost
 table includes setup, the first desktop, memory of the largest renderer, and
 tab open through to the restored taskbar. The setup-to-click readiness clock also

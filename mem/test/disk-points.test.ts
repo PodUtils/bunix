@@ -112,3 +112,34 @@ test("a restored disk set selects its matching retained RAM without disk points"
 	await snap.load(restored, 0);
 	assert.deepEqual(restored, bytes(2));
 });
+
+test("a CPU refusal closes both prepared views without selecting them", async t => {
+	const { a, b, snap, now } = await fixture();
+	t.after(() => snap.close());
+	await assert.rejects(openRecoveryPoint(snap, { ...now, cpus: 2 }), { code: "snapshot-other-cpus" });
+	for (const drive of [a, b]) {
+		assert.ok(drive.events.includes("open"));
+		assert.equal(drive.events.includes("activate"), false);
+		assert.equal(drive.events.filter(e => e === "open").length, drive.events.filter(e => e === "close").length);
+		assert.deepEqual(drive.disk.snapshotState!(), drive.live);
+	}
+});
+
+test("a compatible retained image starts when the newest image uses other CPUs", async t => {
+	const ram = new MemDir();
+	for (const cpus of [2, 4]) {
+		const snap = await SnapFile.open(ram, new Codec(wasm));
+		try {
+			const meta: SnapMeta = { ...profile, cpus, version: 2, savedAt: cpus, host: {}, disks: [] };
+			await snap.save(new Uint8Array(PAGE).fill(cpus), undefined, meta);
+			await snap.prove(snap.current);
+		} finally { snap.close(); }
+	}
+	const snap = await SnapFile.open(ram, new Codec(wasm));
+	t.after(() => snap.close());
+	assert.equal(snap.meta<SnapMeta>()?.cpus, 4);
+	assert.ok((await openRecoveryPoint(snap, { ...profile, cpus: 2, disks: [] })).ok);
+	const bytes = new Uint8Array(PAGE);
+	await snap.load(bytes, 0);
+	assert.deepEqual(bytes, new Uint8Array(PAGE).fill(2));
+});

@@ -73,6 +73,10 @@ export interface VmConfig {
 export interface HostDisk extends BlockDevice {
 	/** Bytes that the disk takes in the storage of the browser. */
 	readonly storedBytes?: number;
+	/** File lengths, including reserved space. */
+	driveFileBytes?(): number;
+	/** Changes can wait, so that the save that the guest came from stays good (disk/src/hold.ts). */
+	readonly hold?: { readonly on: boolean; readonly waits: boolean; begin(): void; end(): void; locked: boolean };
 	close?(): void;
 }
 
@@ -81,9 +85,11 @@ export interface VmHooks {
 	/** Open the writable disk. Default: the OpfsDisk of the SDK. The disk must obey GuardedDisk. */
 	openData?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk>;
 	/** More devices and other options of createKernel. They must be the same at each start, because a snapshot fits only the same devices. */
-	options?(cfg: VmConfig): Partial<CreateKernelOptions>;
+	options?(cfg: VmConfig, restored: boolean, saved?: unknown): Partial<CreateKernelOptions>;
+	/** Asked just before a guest goes on from a save: do its first changes of the disk wait (Vm.use)? */
+	holds?(): boolean;
 	/** The kernel runs: it was booted or restored. */
-	started?(vm: Vm): void;
+	started?(vm: Vm, restored: boolean): void;
 	/** Disks after the writable one. */
 	moreDisks?(cfg: VmConfig, log: (m: string) => void): Promise<HostDisk[]>;
 	/** A layer lacks something, and this much of it is here: in bytes, at each change. */
@@ -121,6 +127,8 @@ export interface FreezeOptions {
 	page?: () => PageState;
 	/** There is little time (SnapFile, SaveOptions). */
 	quick?: boolean;
+	/** The changes that wait go on waiting (disk/src/hold.ts). So the save before this one stays good, also when this one does not come to its end. */
+	held?: boolean;
 }
 
 export interface FreezeReport extends SaveStats {
@@ -145,6 +153,8 @@ export interface VmStats {
 	image: ImageStats | null;
 	/** Bytes that the data disk has in files. */
 	dataBytes: number;
+	/** Bytes in the writable disk, system image and memory snapshots. */
+	driveBytes: number;
 	/** The part of the last second in which the guest ran, 0 to 1. */
 	busy: number;
 	/** performance.timeOrigin based time since when the guest has been quiet, or null. */

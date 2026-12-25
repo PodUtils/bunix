@@ -37,9 +37,17 @@ body[data-view=machine] #top, body:not([data-view=machine]) #bar { display: none
 .machines button { justify-self: end; }
 .machines h2 { font-size: 1.18rem; margin: 0; }
 .machines img { width: 8.5rem; height: 4.6rem; object-fit: contain; }
+/* The same list on the page of a Linux that is off, and in the menu. */
+#off-which { margin: 0 0 .6rem; } #off-name { font: 600 1.45rem/1.3 var(--title); }
+#off-others { margin-top: 2.4rem; }
+#off-others h2, #others h2 { font: 600 var(--text)/1.4 var(--sans); margin: 1.2rem 0 .5rem; }
+:is(#off-others, #others) li { grid-template-columns: minmax(0, 1fr) auto; gap: 0 1.1rem; padding: .7rem 0; }
+:is(#off-others, #others) li:has(> .shot) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.machines h3 { font: 600 1.12rem/1.3 var(--title); margin: 0; }
+.machines a { color: var(--go); font-weight: 500; text-underline-offset: .22em; }
 @media (max-width: 59.99rem) {
 	#bar { gap: 0 1rem; } #bar .space { display: none; }
 	#home { padding-top: calc(25svh + 1rem); }
 	.machine-first { width: 100%; min-height: 0; margin-bottom: 1.5rem; }
-	.machines li { grid-template-columns: 6rem 1fr; } .machines li > p { grid-column: 2; } .machines img { width: 6rem; height: 3.2rem; grid-row: span 2; }
+	#home .machines li { grid-template-columns: 6rem 1fr; } .machines li > p { grid-column: 2; } .machines img { width: 6rem; height: 3.2rem; grid-row: span 2; }
 }

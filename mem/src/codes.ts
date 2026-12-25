@@ -17,7 +17,7 @@ export const CODES = [
 	// Layers that are not whole. The detail is their SHA-256, with a space between two.
 	"layer-missing",
 	// The disk.
-	"disk-in-use", "disk-none", "disk-damaged", "disk-unsupported", "disk-other", "disk-full", "disk-failed",
+	"disk-in-use", "disk-none", "disk-damaged", "disk-unsupported", "disk-other", "disk-full", "disk-failed", "disk-away", "disk-ask", "disk-changed",
 	// The machine.
 	"no-memory", "guest-ended", "guest-fault", "guest-refused", "guest-silent", "fewer-cpus", "worker-failed", "protocol", "release-old", "machine-gone", "state",
 	"unknown",
@@ -47,7 +47,7 @@ export const SDK_STOPPED = "stopped after a snapshot";
 
 const NAMES: Record<string, Code> = {
 	DiskInUseError: "disk-in-use", NoDiskError: "disk-none", CorruptDiskError: "disk-damaged", UnsupportedDiskError: "disk-unsupported",
-	WrongMachineError: "disk-other", DiskExistsError: "state",
+	WrongMachineError: "disk-other", OtherBaseError: "disk-changed", DiskExistsError: "state",
 	QuotaExceededError: "disk-full", AbortError: "save-cancelled",
 };
 /** Messages of the SDK (js/core/kernel.ts, instance.ts) and of V8, in the order of the test. */

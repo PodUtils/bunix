@@ -4,7 +4,7 @@
 // directory; another entry calls serveVm() with its own parts.
 
 import { CodedError, faultOf, SDK_STOPPED, type Fault } from "./codes.ts";
-import { PROTOCOL } from "./protocol.ts";
+import { FAILED, OLDER, PROTOCOL, SAVED, WRITTEN } from "./protocol.ts";
 import { b64, ResumeError, Vm, type FreezeOptions, type VmConfig, type VmHooks, type WakeReason } from "./vm.ts";
 
 /** A program of the guest, as the SDK's exec() takes it. */
@@ -14,25 +14,35 @@ export interface Program {
 	user?: string;
 	/** ms */
 	timeout?: number;
+	/** The page itself asks how the guest is. It is no use of the machine (Vm.use), and its result is worth no save. */
+	look?: boolean;
 }
 
 export interface WorkerHooks extends VmHooks {
 	/** An operation that this file does not know (Machine.ask). */
 	call?(vm: Vm, op: string, arg: unknown): Promise<unknown>;
+	/** Those of them that only look. */
+	looks?: readonly string[];
+	/** Those of them that change a disk beside the guest. A save before their end would not fit that disk. */
+	changes?: readonly string[];
 }
 
 export type ToVm =
-	| { t: "boot"; protocol: number; cfg: VmConfig; port: MessagePort | null }
+	/** `renews`: the page is in use, and only its worker is a new one. `closing`: 1 while the page ends, also when its thread stands still. */
+	| { t: "boot"; protocol: number; cfg: VmConfig; port: MessagePort | null; renews?: boolean; closing?: Int32Array | null }
 	| { t: "write"; data: Uint8Array }
 	| { t: "resize"; cols: number; rows: number }
 	| { t: "call"; id: number; op: string; arg?: unknown }
 	| { t: "cancel" }
 	/** Input waits on the page for a guest that is about to leave the memory. */
 	| { t: "need" }
-	/** The page ends: save now, and put 1 (saved) or 2 (not saved) in `done`. No answer comes, and the guest stands still. */
-	| { t: "save-now"; done: Int32Array; page: PageNote }
+	/** The page ends: save now, and put an End in `done`. No other answer comes, and the guest stands still. */
+	/** `asks`: the browser can ask the user if the page can go. It does so only for somebody who has clicked or typed. */
+	| { t: "save-now"; done: Int32Array; page: PageNote; asks?: boolean }
 	/** The page did not end: the guest goes on. */
-	| { t: "go-on" };
+	| { t: "go-on" }
+	/** The user uses the machine now (Vm.use). */
+	| { t: "use" };
 
 /** What a save keeps for the page: its text, and how many bytes of the console it had then. */
 export interface PageNote {
@@ -63,6 +73,12 @@ const scope = globalThis as unknown as {
 const TAIL = 65536;
 /** A guest that read from the network in this time still loads (ms). */
 const LOADS_MS = 30_000;
+/** The first writes of a guest that came back wait at most so long (ms). The first save after a return comes before that, if nobody types. */
+const HOLD_MS = 3000;
+/** A PC that needed longer than this for the start (ms) also needs too long for a whole save while the page ends. */
+const QUICK_MS = 1000;
+/** These change nothing in the guest. */
+const LOOKS = ["stats", "fetch-rest", "retry", "trace", "packs"];
 const post = (m: FromVm, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 
 /** Tell the page something that is not in FromVm. */
@@ -86,10 +102,20 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 	let ending = false;
 	/** The guest stood not still before that. */
 	let forEnd = false;
+	/** The page goes on, but its save still runs. `late`: input came after that, so the save does not have it. */
+	let staying = false, late = false;
 	/** Identity of the current close or cancellation. */
 	let endWanted = {};
 	/** The check of the file and the end of the guest, when a release is on its way. */
 	let releasing: Promise<unknown> | null = null;
+	/** Orders that change a disk now (WorkerHooks.changes). */
+	const changing = new Set<Promise<unknown>>();
+	/** Somebody used the machine before it was there. */
+	let used = false;
+	/** The page was in use before this worker. */
+	let renewed = false;
+	/** Orders wait here while the page ends: what they did would be in no save. */
+	let going: PromiseWithResolvers<void> | null = null;
 	/** The save of the guest that stands still did not pass its check. */
 	let refused = false;
 	/** The save that runs now, or the start: a page can end in that moment too. */
@@ -101,7 +127,8 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		return p;
 	};
 
-	async function boot(cfg: VmConfig, port: MessagePort | null): Promise<void> {
+	async function boot({ cfg, port, renews = false, closing }: ToVm & { t: "boot" }): Promise<void> {
+		renewed = renews;
 		const started = Promise.withResolvers<void>();
 		saving = started.promise;
 		try {
@@ -109,7 +136,11 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 				const data = b.slice();
 				keepTail(data);
 				post({ t: "out", data }, [data.buffer]);
-			}, hooks);
+			// After a return, what the guest writes by itself waits for its first use.
+			}, { ...hooks, holds: () => true });
+			// A page that only renews its worker has users who wait for their programs. So there it goes on waiting only when the page ends in this
+			// moment. The order for that can still be on its way, because the thread that sends it stands still.
+			if (used || renews && !(closing && Atomics.load(closing, 0) === 1)) vm.use();
 		} catch (e) {
 			return post({ t: "boot", ok: false, resume: e instanceof ResumeError, error: faultOf(e) });
 		} finally {
@@ -117,6 +148,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		}
 		vm.onWake = (why) => post({ t: "woke", why });
 		post({ t: "boot", ok: true, report: vm.report });
+		setTimeout(() => vm?.use(), HOLD_MS);
 		void vm.kernel.exited.then((x) => {
 			const saved = x.reason === SDK_STOPPED;
 			if (!saved) vm!.close();
@@ -136,9 +168,12 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 
 	async function call(op: string, arg: unknown): Promise<unknown> {
 		if (!vm) throw new CodedError("state", "the machine did not start");
+		if (going && !["freeze", "thaw", "release", ...LOOKS, ...hooks.looks ?? []].includes(op)) await going.promise;
 		switch (op) {
 			case "stats": return vm.stats();
-			case "freeze": return freeze(arg as Parameters<typeof freeze>[0]);
+			case "freeze":
+				if (ending) throw new CodedError("state", "the page ends");
+				return freeze(arg as Parameters<typeof freeze>[0]);
 			case "thaw":
 				if (ending) throw new CodedError("state", "the page ends");
 				return vm.thaw();
@@ -148,17 +183,28 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					refused = vm!.frozen;
 					throw e;
 				}).finally(() => (releasing = null));
-			case "sync": return vm.kernel.sync();
+			case "sync":
+				vm.use();
+				return vm.kernel.sync();
 			case "fetch-rest": return vm.fetchRest();
 			case "retry": return vm.images.forEach((im) => im.retry());
 			case "trace": return vm.image?.trace;
 			case "packs": return vm.kernel.addPacks(arg as WebAssembly.Module[]);
 			case "exec": {
 				const { kernel } = vm, p: Program = typeof arg === "string" ? { file: "/bin/sh", args: ["-c", arg] } : arg as Program;
+				if (!p.look) vm.use();
 				return vm.session(() => kernel.exec(p.file, p.args ?? [], { user: p.user ?? "root", timeout: p.timeout }));
 			}
 		}
-		if (hooks.call) return hooks.call(vm, op, arg);
+		if (hooks.call) {
+			if (!hooks.looks?.includes(op)) vm.use();
+			const work = hooks.call(vm, op, arg);
+			if (hooks.changes?.includes(op)) {
+				const all = work.catch(() => {}).finally(() => changing.delete(all));
+				changing.add(all);
+			}
+			return work;
+		}
 		throw new CodedError("protocol", `unknown call ${op}`);
 	}
 
@@ -166,8 +212,14 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 		switch (m.t) {
 			case "boot":
 				if (m.protocol !== PROTOCOL) return post({ t: "boot", ok: false, resume: false, error: { code: "protocol", detail: `the page speaks ${m.protocol}, this release ${PROTOCOL}` } });
-				return void boot(m.cfg, m.port);
-			case "write": return vm?.kernel.write(m.data);
+				return void boot(m);
+			case "write":
+				vm?.use();
+				late ||= staying;
+				return vm?.kernel.write(m.data);
+			case "use":
+				used = true;
+				return vm?.use();
 			case "resize": return vm?.kernel.resize(m.cols, m.rows);
 			case "need": return vm?.need();
 			case "cancel": return cancel.abort(new CodedError("save-cancelled", "the page asked for the machine"));
@@ -177,36 +229,63 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					Atomics.notify(m.done, 0);
 				};
 				const mine = endWanted = {};
+				// From here on no new order begins, also while this waits for a save or for an order that runs.
+				going ??= Promise.withResolvers<void>();
+				const stop = () => (ending = vm!.ending = true);
 				return void saving.then(async () => {
-					if (!vm || mine !== endWanted) return end(2);
+					if (!vm || mine !== endWanted) return end(FAILED);
 					// The guest ends, and its save is good. Or the save is damaged: then the page must not hear that it is there.
-					if (releasing) return await releasing.then(() => end(1), () => end(2));
+					if (releasing) return await releasing.then(() => end(SAVED), () => end(FAILED));
+					await Promise.all(changing);
+					if (mine !== endWanted) return end(FAILED);
+					if (late && forEnd && vm.frozen) vm.thaw();
+					late = false;
+					// The guest came back a moment ago, and nobody has used it. Its changes go on waiting, so the save that it came from stays good
+					// whatever happens to the new one: a page that ends in the middle of this loses only what programs did by themselves since then.
+					// On a quick PC a whole save is there before the browser would ask, so then nothing waits and nobody is asked.
+					const old = !vm.frozen && vm.untouched && !(m.asks && vm.report.ms < QUICK_MS);
+					if (old) stop();
 					// Always a new save, and the guest stands still after it: what it did after an older one would be lost.
 					if (!vm.frozen) {
 						refused = false;
-						await freeze({ page: m.page, quick: true });
+						try {
+							await freeze({ page: m.page, quick: true, held: old });
+						} catch (e) {
+							// One of its changes waits, so it cannot stand still.
+							if (old) return end(await vm.fromGood() && mine === endWanted ? OLDER : FAILED);
+							throw e;
+						}
 						forEnd = true;
 						// It is in the file, and the next visit checks it. What follows is the proof.
-						if (mine === endWanted) Atomics.store(m.done, 0, 3);
-					} else if (refused) return end(2);
-					if (mine !== endWanted) return end(2);
+						if (mine === endWanted) Atomics.store(m.done, 0, WRITTEN);
+					} else if (refused) return end(FAILED);
+					if (mine !== endWanted) return end(FAILED);
 					// A parked guest does not wake while the page ends.
-					ending = vm.ending = true;
+					stop();
 					await vm.prove();
-					end(mine === endWanted && vm.frozen ? 1 : 2);
-				}).catch(() => end(2));
+					end(mine === endWanted && vm.frozen ? SAVED : FAILED);
+				}).catch(() => end(FAILED));
 			}
 			// Only the stop for the end of the page: sleep and a hand-over have their own.
 			case "go-on": {
 				const mine = endWanted = {};
-				ending = false;
+				ending = false; staying = true;
+				// The save of this close can wait for a program that waits for the disk. So the changes stop waiting now, and not after the save.
+				if (vm && !vm.frozen) {
+					vm.ending = false;
+					if (going) vm.use();
+				}
 				return void saving.then(() => {
+					staying = false;
 					// The page ends again, and the guest stands still for that.
 					if (mine !== endWanted) return;
 					ending = false;
 					if (vm) vm.ending = false;
 					if (forEnd && vm?.frozen) vm.thaw();
 					forEnd = false;
+					if (renewed) vm?.use();
+					going?.resolve();
+					going = null;
 				});
 			}
 			case "call":

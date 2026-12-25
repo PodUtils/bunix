@@ -87,7 +87,7 @@ test("the line about the rest of the system never says that all is here and some
 
 test("a key that the browser needs now does not go to Linux", async (t) => {
 	const on = new Map<string, (e: object) => void>(), body = { dataset: { view: "steps" } as { view?: string } }, page = { marked: "", focus: body as object, dialog: null as object | null };
-	const world = { document: { body, documentElement: {}, get activeElement() { return page.focus; }, querySelector: () => page.dialog }, getSelection: () => page.marked, addEventListener: (n: string, f: (e: object) => void) => on.set(n, f) };
+	const world = { location: { pathname: "/" }, document: { body, documentElement: {}, get activeElement() { return page.focus; }, querySelector: () => page.dialog }, getSelection: () => page.marked, addEventListener: (n: string, f: (e: object) => void) => on.set(n, f) };
 	const old = Object.fromEntries(Object.keys(world).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
 	for (const [k, value] of Object.entries(world)) Object.defineProperty(globalThis, k, { configurable: true, value });
 	t.after(() => { for (const [k, d] of Object.entries(old)) if (d) Object.defineProperty(globalThis, k, d); else delete (globalThis as Record<string, unknown>)[k]; });

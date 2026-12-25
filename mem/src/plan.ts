@@ -12,10 +12,10 @@ import type { VmStats } from "./vm-config.ts";
 export const SAVES = {
 	/** Hidden for this long: give the memory back too. */
 	sleepAfter: 10 * 60_000,
-	/** Quiet for this long before the guest stands still. The first save after a start is the most important one. */
+	/** Quiet for this long before the guest stands still. The user can type on after a short pause, so `quietVisible` comes after input. With no input since the last save, and before the first one, a short quiet moment is enough. */
 	quietFirst: 500, quietHidden: 1000, quietVisible: 4000,
-	/** A guest that works all the time after its boot gets its first save after this time. */
-	firstBusy: 5000,
+	/** A guest that works all the time after its boot gets its first save after this time. That stops it for up to 0.4 s, so a command of the user gets `firstJob` before it, but no more than `firstLate` after the boot in all. */
+	firstBusy: 5000, firstJob: 20_000, firstLate: 60_000,
 	/** A guest with work of the user goes on after each save, and is saved this often. */
 	keepEvery: 2 * 60_000,
 	/** A new worker costs a whole load, so it comes this often at most. */
@@ -41,7 +41,7 @@ export interface Facts {
 	now: number;
 	/** 0: the user sees the machine. */
 	hiddenSince: number;
-	/** The last input of the user. */
+	/** The last input of the user. 0: none yet. */
 	typedAt: number;
 	/** The boot has ended, and the guest has answered. Without it: not yet. */
 	readyAt?: number;
@@ -90,14 +90,14 @@ export class SavePlan {
 		// A guest that works is not stopped, and the answer about its jobs comes soon.
 		const since = s.networkSince ?? s.quietSince;
 		// Work keeps it awake, but puts off no first save.
-		if (since === null && !s.sessions && !this.#saved && readyAt && now - readyAt >= t.firstBusy && now - typedAt >= t.quietFirst && this.#left >= 0 && now >= this.#retryAt) return "keep";
+		if (since === null && !s.sessions && !this.#saved && readyAt && now - readyAt >= t.firstBusy && (!typedAt || now - typedAt >= (now - readyAt < t.firstLate ? t.firstJob : t.quietFirst)) && this.#left >= 0 && now >= this.#retryAt) return "keep";
 		if (s.sessions || since === null || (!network && s.jobs === undefined)) return null;
 		const quiet = now - Math.max(since, typedAt);
 		if (long && quiet >= Math.min(t.sleepAfter, 5000)) {
 			this.#sleepTry = now;
 			return "sleep";
 		}
-		if (quiet < (hiddenSince ? t.quietHidden : this.#stood ? t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
+		if (quiet < (this.#stood && typedAt > this.#savedAt ? hiddenSince ? t.quietHidden : t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
 		if (works) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
 		const gain = s.peakUsed - s.needed;
 		// The first save after a start is the most important one, so nothing comes before it.

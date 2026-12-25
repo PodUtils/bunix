@@ -13,7 +13,7 @@ import type { SessionState } from "./session-options.ts";
 
 /** ms between two orders to the guest to write all that it has. */
 const CHECK_MS = 5 * 60_000;
-/** ms between two looks at a machine that has a save. */
+/** ms between two looks at a machine that stands still. */
 const LOOK_MS = 2000;
 /** After this time a guest looks at its network again: the PC slept, or it is in another place. */
 const LONG_PARK = 5 * 60_000, SETTLE_MS = 3000;
@@ -103,7 +103,7 @@ export class Saver {
 		const { machine: m, state, host } = this.#s;
 		// One look at a time, with the save that comes of it.
 		if (!m || this.#looking || this.#held || state !== "running" || !["running", "parked"].includes(m.state) || m.ending) return null;
-		if (this.#stood && host.now() - this.#lookedAt < LOOK_MS) return null;
+		if (m.state === "parked" && host.now() - this.#lookedAt < LOOK_MS) return null;
 		this.#lookedAt = host.now();
 		this.#looking = true;
 		try {

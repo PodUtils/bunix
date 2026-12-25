@@ -243,3 +243,50 @@ Each profile supplied to the translator must contain executed instructions
 or observed entries. A good boot profile cannot cover an empty jobs
 profile. A count row needs a page offset and an instruction count for
 each block. The translator rejects a trailing offset.
+
+## Measure the first Firefox window
+
+Build the site with the release kernel, base pack, Debian image, and the
+`desktop` and `browser` selection. Set `OUT`, `TEST_WORK`, `WORK`, `CHROME`
+and `NODE_PATH_DIR` as for `app/test/desktop.ts`. Use the same release and
+CPU allocation for each comparison.
+
+```sh
+node aot/test/firefox-start.mjs 9
+```
+
+Each round starts with a new host browser profile. Setup installs the two
+layers. The clock starts at the pointer event on the Firefox button. The
+test waits for painted content on the guest screen. It accepts the Firefox
+mark on New Tab and the blue Search button on the local Start page. It checks the Firefox title. It closes Firefox and waits for its
+process to end before the next launch. For the third launch it saves the
+machine, closes the browser, and verifies that the new browser resumes it.
+
+Each launch prints the elapsed milliseconds and the counters on both sides
+of the click-to-paint interval. Guest network bytes and image fetch bytes
+measure different interfaces. The JIT byte count measures generated code.
+The largest renderer uses anonymous memory on Linux and private working
+set on Windows. Compare memory within the same OS. The last table requires
+three completed launches in every round. `FIREFOX_DIAG=1` also lists guest
+windows during a long launch. Use that mode for diagnosis only.
+
+For a separate diagnostic run, use a disposable site build. In its build
+shell, after `app/build.sh page`, run the commands below. Set `DESKTOP` to
+the same desktop part that the site used. Point `OUT` at a separate test
+site. Keep the ordinary site for the timing gate.
+
+```sh
+"$NODE_PATH_DIR/.bin/esbuild" aot/test/firefox-worker.mjs --bundle --minify \
+  --platform=browser --format=esm --target=chrome137 --external:node:* \
+  --alias:unkernel-sdk="$WORK/sdk/js" --outfile="$WORK/page/vm-worker.js"
+node app/pack.ts
+node aot/test/firefox-start.mjs 1
+```
+
+Subtract the two `diagnostic` records in each row. `jitCompileMs` comes
+from the SDK's compile call. It includes module creation and installation.
+`imageReadPendingMs` counts time with one or more asynchronous reads of
+an image outstanding. This can overlap CPU work. `packInsns` counts guest
+instructions in all active packs. These counters do not partition the
+elapsed time. Profile creation and other guest work still need controlled
+trials. Do not publish this worker or use its times for the speed gate.

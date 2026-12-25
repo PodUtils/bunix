@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: 0BSD
+// Measure the Firefox button in a new Linux, in the same visit, and after a return.
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { Bench } from '../../app/test/case.ts';
+import { open, own, page, ready } from '../../app/test/setup-steps.ts';
+import { sleep } from '../../app/test/site.ts';
+import { drop } from '../../mem/test/leftovers.ts';
+
+const rounds = Number(process.argv[2] ?? 9);
+assert.ok(Number.isSafeInteger(rounds) && rounds > 0, 'give a positive round count');
+const screen = 'document.querySelector("#desktop canvas")';
+const now = t => t.p.evaluate('performance.now()');
+
+async function setup(x) {
+  const t = await open(x);
+  await own(t, 'use');
+  await t.p.click('#use-desktop');
+  await t.p.click('#setup button.main');
+  assert.equal(await page(t), 'features');
+  // Use the same two layers on every PC. Other choices can require apt.
+  for (const id of await t.p.evaluate(`[...document.querySelectorAll('.feature input:checked')].map(e => e.id)`)) {
+    if (!['feature-desktop', 'feature-browser'].includes(id)) await t.p.click(`#${id}`);
+  }
+  if (!await t.p.evaluate("document.getElementById('feature-browser').checked")) await t.p.click('#feature-browser');
+  for (const expected of ['features', 'pc', 'summary']) {
+    assert.equal(await page(t), expected);
+    await t.p.click('#setup button.main');
+  }
+  await ready(x, t);
+  await t.p.click('#setup button.main');
+  await t.waitRunning();
+  assert.deepEqual((await t.p.evaluate('bunix.record.features')).sort(), ['browser', 'desktop']);
+  return t;
+}
+
+async function desktop(t) {
+  const start = await now(t);
+  await t.p.click('#m-desktop');
+  await t.waitFor(`!document.getElementById('desktop').hidden && ${screen}?.style.visibility === 'visible' && [...document.querySelectorAll('#desktop .dw-cover')].every(c => getComputedStyle(c).display === 'none')`, 180000);
+  for (let tries = 0; tries < 60; tries++) {
+    const bar = await t.sh('DISPLAY=:0 web-desktop-shell where', 'user');
+    if (bar.exitCode === 0) return Math.round(await now(t) - start);
+    await sleep(500);
+  }
+  throw Error('desktop taskbar did not open');
+}
+
+async function button(t, name) {
+  const box = (await t.must(`DISPLAY=:0 web-desktop-shell where ${name}`, 'user')).split(/\s+/).map(Number);
+  assert.equal(box.length, 4);
+  const [x, y, w, h] = box;
+  // The default dock has the start button, file manager, then Firefox.
+  return t.p.evaluate(`(() => { const c = ${screen}, r = c.getBoundingClientRect(); return [r.left + ${x + w * (name ? 0.5 : 2.5)} * r.width / c.width, r.top + ${y + h / 2} * Math.min(r.width / c.width, r.height / c.height)]; })()`);
+}
+
+// The release can open New Tab or its packaged Start page. Look for the
+// large Firefox mark inside the page or the blue Search button. Keep the
+// left desktop icons, title bar and dock outside the sample.
+const painted = `(() => {
+  const c = ${screen}, w = Math.ceil(c.width / 2), h = Math.ceil(c.height / 2);
+  const ctx = new OffscreenCanvas(w, h).getContext('2d');
+  ctx.drawImage(c, 0, 0, w, h);
+  const data = ctx.getImageData(0, 0, w, h).data;
+  let blueRows = 0;
+  for (let y = Math.floor(h * .18); y < h * .86; y++) {
+    let run = 0, pink = 0, gold = 0;
+    for (let x = Math.floor(w * .16); x < w * .94; x++) {
+      const i = 4 * (y * w + x), r = data[i], g = data[i+1], b = data[i+2];
+      if (Math.abs(r-43) <= 4 && Math.abs(g-87) <= 4 && Math.abs(b-154) <= 4) {
+        if (++run === 18) blueRows++;
+      } else run = 0;
+      if (r > 210 && g < 105 && b > 55 && b < 150) pink++;
+      if (r > 245 && g > 125 && g < 225 && b < 100) gold++;
+    }
+    if (blueRows >= 3 || (gold >= 4 && pink >= 4)) return true;
+  }
+  return false;
+})()`;
+
+async function stats(t) {
+  const s = await t.p.evaluate(`bunix.session.machine.ask('stats')`);
+  if (s.firefox) {
+    for (const value of Object.values(s.firefox)) assert.ok(Number.isFinite(value) && value >= 0, 'invalid worker counter');
+  }
+  const net = await t.must("awk -F '[: ]+' '/:/ && $2 != \"lo\" {rx+=$(NF-15); tx+=$(NF-7)} END{print rx+0, tx+0}' /proc/net/dev", 'user');
+  const profileExists = (await t.sh('test -s ~/.mozilla/firefox/profiles.ini', 'user')).exitCode === 0;
+  const ticks = (await t.must("head -1 /proc/stat")).split(/\s+/).slice(1, 6).map(Number);
+  return {diagnostic: s.firefox ?? null, jitBytes: s.jitBytes, imageDiskBytes: s.image.diskBytes, imageNetBytes: s.image.netBytes,
+    dataBytes: s.dataBytes, guestNetBytes: net.split(' ').map(Number), wasmBytes: s.wasmBytes, profileExists, cpuTicks: ticks};
+}
+
+async function launch(x, t, phase, round) {
+  assert.equal((await t.sh('pgrep -x firefox-esr')).exitCode, 1, 'Firefox already runs');
+  assert.equal(await t.p.evaluate(painted), false, 'start page already visible');
+  const before = await stats(t), at = await button(t, '');
+  await t.p.evaluate("addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})");
+  await t.p.mouse.move(...at);
+  await sleep(150);
+  if (process.env.FIREFOX_DIAG === '1') console.log('Dock target', at, await t.must('DISPLAY=:0 web-desktop-shell where', 'user'));
+  await t.p.mouse.click(...at, {delay: 75});
+  const start = await t.p.evaluate('globalThis.firefoxClick');
+  assert.ok(Number.isFinite(start));
+  const deadline = Date.now() + 360000;
+  let inspectAt = Date.now() + 15000;
+  while (!await t.p.evaluate(painted)) {
+    if (Date.now() >= deadline) {
+      console.log(await t.must("journalctl -b --no-pager -n 200 | grep -iE 'firefox|oom-kill|segfault' | tail -10"));
+      console.log(await t.sh('firefox-esr --version', 'user', 10000));
+      const title = await t.sh('DISPLAY=:0 timeout 3 icesh -f getWindowTitle', 'user');
+      throw Error(`Firefox did not paint its start page. Active title: ${title.stdout.trim()}`);
+    }
+    if (process.env.FIREFOX_DIAG === '1' && Date.now() >= inspectAt) {
+      inspectAt += 30000;
+      const titles = await t.sh('DISPLAY=:0 timeout 3 icesh list', 'user');
+      console.log(`Guest windows during ${phase}: ${titles.stdout.trim()}`);
+      console.log(await t.must("pgrep -cx firefox-esr; free -m; dmesg | grep -E 'Out of memory|Killed process|segfault' | tail -3"));
+      if (process.env.PICTURES) await t.p.screenshot({path: join(process.env.PICTURES, `firefox-${phase}.png`)});
+    }
+    await sleep(250);
+  }
+  const ms = Math.round(await now(t) - start);
+  assert.match(await t.must('DISPLAY=:0 icesh -f getWindowTitle', 'user'), /Mozilla Firefox/i);
+  const after = await stats(t);
+  const rendererMiB = Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own));
+  assert.ok(rendererMiB > 0);
+  console.log(JSON.stringify({round, phase, ms, before, after, rendererMiB}));
+  await t.p.keyboard.press('Alt+F4');
+  for (let stop = Date.now() + 60000; ; await sleep(300)) {
+    const p = await t.sh('pgrep -x firefox-esr');
+    if (p.exitCode === 1) break;
+    assert.equal(p.exitCode, 0);
+    assert.ok(Date.now() < stop, 'Firefox did not exit');
+  }
+  return ms;
+}
+
+const samples = {first: [], second: [], return: []};
+for (let round = 1; round <= rounds; round++) {
+  const x = new Bench('firefox-start');
+  await x.s.start();
+  try {
+    await x.browser();
+    let t = await setup(x);
+    const desktopMs = await desktop(t);
+    if (process.env.FIREFOX_DIAG === '1') console.log(await t.must('cat /proc/meminfo | head -3; command -v firefox-esr; dpkg-query -W firefox-esr'));
+    const note = await t.sh('DISPLAY=:0 web-desktop-shell where note', 'user');
+    if (note.exitCode === 0) await t.p.mouse.click(...await button(t, 'note'));
+    console.log(JSON.stringify({round, desktopMs, build: x.s.site.build, browser: x.b.ctx.browser()?.version(), rendererMiB: Math.max(...x.b.processes().filter(p => p.type === 'renderer').map(p => p.own))}));
+    for (const phase of ['first', 'second']) samples[phase].push(await launch(x, t, phase, round));
+    await t.p.evaluate('bunix.session.machine.suspend()');
+    await x.b.close();
+    await x.browser();
+    t = await x.tab();
+    assert.equal((await t.waitRunning()).how, 'resumed');
+    await desktop(t);
+    samples.return.push(await launch(x, t, 'return', round));
+  } catch (error) {
+    const p = x.b?.ctx.pages().at(-1);
+    if (p && process.env.PICTURES) await p.screenshot({path: join(process.env.PICTURES, 'firefox-start-failure.png')}).catch(() => {});
+    throw error;
+  } finally {
+    await x.b?.close();
+    await x.s.stop();
+    drop(x.dir);
+  }
+}
+
+console.log('| Launch | Runs | Minimum ms | Median ms | Maximum ms |');
+console.log('| --- | ---: | ---: | ---: | ---: |');
+for (const [phase, times] of Object.entries(samples)) {
+  assert.equal(times.length, rounds);
+  times.sort((a, b) => a - b);
+  const middle = Math.floor(rounds / 2);
+  const median = rounds % 2 ? times[middle] : (times[middle - 1] + times[middle]) / 2;
+  console.log(`| ${phase} | ${rounds} | ${times[0]} | ${median} | ${times.at(-1)} |`);
+}

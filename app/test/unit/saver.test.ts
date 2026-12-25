@@ -315,3 +315,58 @@ test("Linux works without a pause after its boot: the first save comes all the s
 	await w.host.pass(2500);
 	assert.deepEqual([saves(m), m.state], [["freeze", "resume"], "running"]);
 });
+
+test("a busy return waits for a pause in input and has a deadline", async () => {
+	for (const pause of [false, true]) {
+		const w = await world({ how: ["resumed"] });
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		Object.assign(m.stats, { quietSince: null, jobs: undefined });
+		for (let i = 0; i < 7; i++) {
+			w.s.write("x");
+			await w.host.pass(1000);
+		}
+		assert.deepEqual(saves(m), [], "input still comes each second");
+		for (let i = 0; i < (pause ? 2 : 3); i++) {
+			if (!pause) w.s.write("x");
+			await w.host.pass(1000);
+		}
+		assert.deepEqual(saves(m), ["freeze", "resume"]);
+	}
+});
+
+test("a background wake is saved within one second of the work ending", async () => {
+	for (const why of ["event", "network"]) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		await calm(w, 8000);
+		m.wake(why);
+		m.stats.sessions = 1;
+		await w.host.pass(500);
+		assert.equal(m.state, "running", "the page still uses Linux");
+		m.stats.sessions = 0;
+		Object.assign(m.stats, { quietSince: null, jobs: undefined });
+		await w.host.pass(500);
+		assert.equal(m.state, "parked", "park checks the current jobs");
+		w.s.write("more");
+		await calm(w, 1000);
+		assert.equal(m.state, "running", "the user woke Linux");
+	}
+});
+
+test("a job or network traffic that started at a wake can go on", async () => {
+	for (const stats of [{ jobs: ["make"] }, { networkSince: 1_000_000 }, { jobs: null }]) {
+		const w = await world();
+		await w.s.start();
+		await settle();
+		const m = w.made[0]!;
+		await calm(w, 8000);
+		m.wake("network");
+		Object.assign(m.stats, stats);
+		await w.host.pass(1000);
+		assert.equal(m.state, "running");
+	}
+});

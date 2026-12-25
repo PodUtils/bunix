@@ -45,6 +45,10 @@ export interface Facts {
 	typedAt: number;
 	/** The boot has ended, and the guest has answered. Without it: not yet. */
 	readyAt?: number;
+	/** This start used a saved machine. */
+	resumed?: boolean;
+	/** The guest woke after a park with no new input. */
+	backgroundWake?: boolean;
 	/** `fresh`: the machine stands still already. */
 	stats: Pick<VmStats, "sessions" | "networkSince" | "quietSince" | "fresh" | "peakUsed" | "needed" | "jobs">;
 }
@@ -74,7 +78,7 @@ export class SavePlan {
 		this.#saved = this.#stood = false;
 	}
 
-	next({ now, hiddenSince, typedAt, readyAt, stats: s }: Facts): Step {
+	next({ now, hiddenSince, typedAt, readyAt, resumed, backgroundWake, stats: s }: Facts): Step {
 		const { t } = this;
 		if (this.#at) this.#left = Math.min(t.burst, this.#left + (now - this.#at) / 3600_000 * t.hour);
 		this.#at = now;
@@ -89,15 +93,23 @@ export class SavePlan {
 		}
 		// A guest that works is not stopped, and the answer about its jobs comes soon.
 		const since = s.networkSince ?? s.quietSince;
-		// Work keeps it awake, but puts off no first save.
-		if (since === null && !s.sessions && !this.#saved && readyAt && now - readyAt >= t.firstBusy && now - typedAt >= t.quietFirst && this.#left >= 0 && now >= this.#retryAt) return "keep";
+		const canSave = this.#left >= 0 && now >= this.#retryAt;
+		// Machine.park asks the guest for its current jobs before it stops the guest.
+		if (backgroundWake && !s.sessions && !works && canSave) return "park";
+		if (since === null && !s.sessions && !this.#saved && readyAt && canSave) {
+			const age = now - readyAt;
+			// On a return, give short commands time to finish. Even continuous input has a deadline.
+			if (resumed && !hiddenSince && age >= 2 * t.firstBusy) return "keep";
+			const pause = resumed && !hiddenSince ? 2000 : t.quietFirst;
+			if (age >= t.firstBusy && now - typedAt >= pause) return "keep";
+		}
 		if (s.sessions || since === null || (!network && s.jobs === undefined)) return null;
 		const quiet = now - Math.max(since, typedAt);
 		if (long && quiet >= Math.min(t.sleepAfter, 5000)) {
 			this.#sleepTry = now;
 			return "sleep";
 		}
-		if (quiet < (hiddenSince ? t.quietHidden : this.#stood ? t.quietVisible : t.quietFirst) || this.#left < 0 || now < this.#retryAt) return null;
+		if (quiet < (hiddenSince ? t.quietHidden : this.#stood ? t.quietVisible : t.quietFirst) || !canSave) return null;
 		if (works) return now - this.#savedAt >= t.keepEvery ? "keep" : null;
 		const gain = s.peakUsed - s.needed;
 		// The first save after a start is the most important one, so nothing comes before it.

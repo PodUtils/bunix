@@ -125,7 +125,7 @@ if (process.argv[2] === "--desktop-first") {
 	process.exit(0);
 }
 
-if (process.argv[2] === "--compare") {
+if (process.argv[2] === "--compare" || process.argv[2] === "--plain-bytes") {
 	const old = process.argv[3], now = process.env.OUT, rounds = Number(process.argv[4] ?? 3);
 	if (!old || !now || !Number.isSafeInteger(rounds) || rounds < 1) throw new Error("use OUT and --compare BASELINE ROUNDS");
 	for (let i = 0; i < rounds; i++) {
@@ -135,6 +135,10 @@ if (process.argv[2] === "--compare") {
 		const [base, current] = pair as [Awaited<ReturnType<typeof plain>>, Awaited<ReturnType<typeof plain>>];
 		for (const [name, { files, guest, ...metrics }] of [["base", base], ["current", current]] as const)
 			console.log(name, JSON.stringify({ ...metrics, files: files.length }));
+		if (process.argv[2] === "--plain-bytes") {
+			assert.equal(current.imageBytes, base.imageBytes, "base image transfer to the first shell answer");
+			assert.equal(current.bytes, base.bytes, "total transfer to the first shell answer");
+		}
 		assert.deepEqual(current.files, base.files, "the file names in the storage bucket after a save");
 		assert.equal(current.guest, base.guest, "the saved guest file");
 	}

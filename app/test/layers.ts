@@ -131,6 +131,35 @@ if (process.argv[2] === "--guest") {
 	process.exit(0);
 }
 
+// This case needs the real desktop selection and both approved goldens.
+if (process.argv[2] === "golden-setup") {
+	await main({ "golden-setup": { async run(x) {
+		const t = await x.tab();
+		await t.waitFor("!!globalThis.bunix?.newest");
+		const system = x.s.release.system, choices = x.s.main.selections ?? [];
+		const selected = choices.find((s) => s.features.join("+") === "desktop");
+		x.ok(selected?.golden, "the desktop selection has a golden");
+		await t.p.evaluate(`{
+			const begin = bunix.begin.bind(bunix);
+			globalThis.setupStarts = [];
+			bunix.begin = (...args) => {
+				const session = begin(...args);
+				session.addEventListener("proven", () => setupStarts.push(session.how), { once: true });
+				return session;
+			};
+			void bunix.setup.install(bunix.newest, { format: 1, system: ${JSON.stringify(system)}, features: ["desktop"],
+				settings: { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null } });
+		}`);
+		await ready(x, t);
+		x.eq((await t.p.evaluate("setupStarts") as string[])[0], "source", "the first guest used the desktop golden");
+		x.ok(x.s.sentOf(selected!.golden!) > 0, "setup fetched the selected golden");
+		x.eq(x.s.sentOf(x.s.main.golden!), 0, "setup skipped the plain golden");
+		await t.p.click("#setup button.main");
+		await t.waitRunning();
+		await t.must("test -s /var/lib/podos/web-menu && icewm --version");
+	} } });
+}
+
 /** What the initramfs has mounted: the id of each layer, and its words about the safe mode, if there are any. */
 const IDS = "cat /usr/lib/kw-layer/id-* 2>/dev/null; grep -v '^kw-data: grew ' /run/kw-overlay.msg 2>/dev/null; true";
 const NO_PICKER = "delete globalThis.showSaveFilePicker; delete globalThis.showDirectoryPicker;";

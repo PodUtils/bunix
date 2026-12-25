@@ -45,6 +45,7 @@ export class Saver {
 	#savedInput = 0;
 	#checkedAt = -Infinity;
 	#parkedAt = 0;
+	#networkDue: Machine | null = null;
 	/** The last look, and whether there is a save since the start. Until then a short quiet moment counts. */
 	#lookedAt = -Infinity;
 	#saved = false;
@@ -62,6 +63,7 @@ export class Saver {
 
 	/** Another worker, or another start of the guest. The first save comes at the first quiet moment, and it writes what the guest has by itself. */
 	started(): void {
+		this.#networkDue = null;
 		this.#frames = undefined;
 		this.#framesAt = -Infinity;
 		this.#checkedAt = this.#s.host.now();
@@ -187,13 +189,25 @@ export class Saver {
 
 	/** A parked guest goes on. */
 	woke(m: Machine, why: string): void {
-		const { host, serial, log } = this.#s, ms = host.now() - this.#parkedAt;
+		const { host, log } = this.#s, ms = host.now() - this.#parkedAt;
+		if (this.#networkDue === m) return this.#checkNetwork(m);
 		if (ms < LONG_PARK) return;
 		log(`goes on after ${Math.round(ms / 60_000)} minutes: ${why}`);
 		const once = host.every(SETTLE_MS, () => {
 			once();
-			if (this.#s.machine === m && this.#s.state === "running") void serial(() => this.#s.ops.resume()).catch((e) => log((e as Error).message));
+			if (this.#s.machine !== m) return;
+			this.#networkDue = m;
+			this.#checkNetwork(m);
 		});
+	}
+
+	#checkNetwork(m: Machine): void {
+		void this.#s.serial(async () => {
+			// A save ahead of this check can have parked the guest again.
+			if (this.#networkDue !== m || this.#s.machine !== m || this.#s.state !== "running" || m.state !== "running" || m.ending) return;
+			this.#networkDue = null;
+			await this.#s.ops.resume();
+		}).catch((e) => this.#s.log((e as Error).message));
 	}
 
 	/**

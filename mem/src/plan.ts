@@ -103,7 +103,8 @@ export class SavePlan {
 		// A command can finish while background work keeps the quiet timer at zero.
 		const inputDue = pending && now - typedAt >= t.quietVisible;
 		// The first idle sample can precede the job list. Park checks the live guest.
-		const canAsk = typedAt === this.#sessionInput || this.#parkSoon && s.quietSince != null && s.jobs === undefined;
+		const wokeBusy = !this.#parkSoon && s.quietSince == null;
+		const canAsk = typedAt === this.#sessionInput || s.jobs === undefined && (wokeBusy || this.#parkSoon && s.quietSince != null);
 		const early = pending && !inputDue && typedAt !== this.#probedInput && canAsk && quietLink;
 		const stale = staleInput && this.#checkStale && quietLink && now - this.#savedAt >= t.quietFirst;
 		if ((early || stale) && now - typedAt >= t.quietFirst && s.jobs !== null && !s.jobs?.length &&

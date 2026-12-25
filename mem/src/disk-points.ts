@@ -1,22 +1,33 @@
 // SPDX-License-Identifier: 0BSD
 import { codeOf, CodedError } from "./codes.ts";
-import { disksDiffer, profileMatches, type DiskPointView, type GuardedDisk, type MachineNow, type Match, type SnapMeta } from "./guard.ts";
+import { disksDiffer, profileMatches, snapshotMatches, type DiskPointView, type GuardedDisk, type MachineNow, type Match, type SnapMeta } from "./guard.ts";
 import type { SnapFile } from "./snapfile.ts";
-import { checkSnapshot } from "./vm-snapshot.ts";
 
 /** Before guest I/O, choose one RAM image and the exact disk views it names. */
 export async function openRecoveryPoint(snap: SnapFile, now: MachineNow, fresh?: boolean): Promise<Match> {
-	const match = checkSnapshot(snap, now, fresh);
-	if (match.ok || (match.code !== "snapshot-old" && match.code !== "snapshot-other-disk")) return match;
+	if (fresh) return { ok: false, code: "snapshot-unwanted", detail: "" };
+	const match = snapshotMatches(snap, now);
+	if (match.ok) return match;
+	if (match.code === "disk-failed") throw new CodedError(match.code, match.detail);
+	if (!["snapshot-other-cpus", "snapshot-old", "snapshot-other-disk"].includes(match.code)) return match;
+	let refusal = match.code === "snapshot-other-cpus" ? new CodedError(match.code, match.detail) : undefined;
 	const found = await snap.findRecovery(async () => {
 		const meta = snap.meta<SnapMeta>();
-		if (!meta || meta.version !== 2 || !profileMatches(meta, now).ok || meta.disks.length !== now.disks.length) return null;
-		return await prepare(snap, meta, now) ? meta : null;
+		if (!meta || meta.version !== 2 || meta.disks.length !== now.disks.length) return null;
+		const profile = profileMatches(meta, now);
+		if (!profile.ok && profile.code !== "snapshot-other-cpus") return null;
+		if (!await prepare(snap, meta, now, profile.ok)) return null;
+		if (profile.ok) return meta;
+		// Keep searching. Another complete pair can fit the requested profile.
+		refusal ??= new CodedError(profile.code, profile.detail);
+		return null;
 	});
-	return found ? { ok: true, meta: found } : match;
+	if (found) return { ok: true, meta: found };
+	if (refusal) throw refusal;
+	return match;
 }
 
-async function prepare(snap: SnapFile, meta: SnapMeta, now: MachineNow): Promise<boolean> {
+async function prepare(snap: SnapFile, meta: SnapMeta, now: MachineNow, activate: boolean): Promise<boolean> {
 	const views: DiskPointView[] = [];
 	try {
 		for (const [index, saved] of meta.disks.entries()) {
@@ -37,6 +48,7 @@ async function prepare(snap: SnapFile, meta: SnapMeta, now: MachineNow): Promise
 			if (codeOf(error) !== "snapshot-damaged") throw error;
 			return false;
 		}
+		if (!activate) return true;
 		for (const view of views) view.activate();
 		const wrong = disksDiffer(meta.disks, now.disks);
 		if (wrong) throw new CodedError("disk-failed", wrong.detail);

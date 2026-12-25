@@ -33,7 +33,8 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 		beforeGuest: (_op: string) => {},
 		refuse: "",
 		answer: (_code: string, _id: string | null, _needed?: string[]): "again" | "skip" => "skip",
-		go: (change: Change) => runChange({
+		go: (change: Change, desktop?: Feature) => runChange({
+			desktop,
 			system, record: () => record, machine: () => machine as Machine, stop: stop.signal, pause: async () => {},
 			set: async (x: Partial<MachineRecord>) => {
 				w.beforeWrite(x);
@@ -49,6 +50,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 				can: () => true,
 				install: async (f) => (await w.run("install", f.packages)).packages!,
 				order: async (program) => void did.push(program.join(" ")),
+				update: async () => void (await w.run("install", ["update"])),
 				present: async (names) => names.filter((n) => there.has(n)),
 				run: (op, args) => w.run(op, args),
 			},
@@ -192,4 +194,16 @@ test("a switch counts as off only when its test fails", async () => {
 	off.refuse = "try";
 	assert.deepEqual(await off.go({ add: [], remove: ["switch"] }), { left: [], failed: [] });
 	assert.deepEqual(off.record.features, []);
+});
+
+test("an update of the desktop is kept in the record until it is done, and a refusal leaves the old one", async () => {
+	const pack = { group: "desktop", needs: [], packages: ["bunix-desktop"], bytes: 1, space: 1, seconds: 1, layer: null, packs: [], own: { part: "", brings: [], version: "2+b", size: 1, space: 1 } };
+	for (const [refuse, left] of [["", []], ["install", ["desktop"]]] as const) {
+		const w = world({ has: ["desktop"] });
+		w.refuse = refuse;
+		assert.deepEqual((await w.go({ add: [], remove: [], update: true }, pack)).left, left);
+		assert.equal(w.writes[0]!.change?.update, true);
+		assert.equal(w.record.change, undefined);
+		assert.deepEqual(w.record.features, ["desktop"]);
+	}
 });

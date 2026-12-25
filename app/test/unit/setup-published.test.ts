@@ -54,7 +54,7 @@ test("a desktop supplied by a layer or the base image stays when a package becom
 	for (const saved of [
 		{ ...plain, layered: ["desktop"] },
 		{ ...plain, layered: ["desktop"], features: { desktop: {
-			...desktop(["bunix-desktop"]), own: { part: "a".repeat(64), brings: [] },
+			...desktop(["bunix-desktop"]), own: { part: "a".repeat(64), brings: [], version: "2+b", size: 1, space: 1 },
 		} } },
 		{ ...plain, features: { desktop: { ...plain.features!.desktop!, onBase: true as const } } },
 	]) {
@@ -78,7 +78,7 @@ test("the archived trial supplies the package file after the site changes its im
 	const current = await release({ image: "another image" }, hasDesktop([]));
 	const bytes = new TextEncoder().encode("package file from the older release");
 	const digest = await digestOf(bytes), file = "bunix-desktop.deb";
-	tried.release.systems.test!.features!.desktop!.own = { part: digest, brings: [] };
+	tried.release.systems.test!.features!.desktop!.own = { part: digest, brings: [], version: "2+b", size: 1, space: 1 };
 	tried.release.parts[digest] = { role: "package", need: "demand", bytes: bytes.length, files: [file] };
 	const manifest = new TextEncoder().encode(JSON.stringify(tried.release)), name = await digestOf(manifest);
 	const saved = old.release.systems.test!, sent: string[] = [];
@@ -92,4 +92,20 @@ test("the archived trial supplies the package file after the site changes its im
 	assert.equal(sent.some((url) => url.endsWith(file)), false);
 	assert.ok(here.packageRelease);
 	assert.deepEqual(await packageFile(content, here.packageRelease, digest), bytes);
+});
+
+test("a Linux with an older desktop is offered the newer one, with the switches that came with it", async () => {
+	const pack: Feature = { ...desktop(["bunix-desktop"]), own: { part: "a".repeat(64), brings: [], version: "2+b", size: 1, space: 1 } };
+	const reader: Feature = { ...desktop(["orca"]), needs: ["desktop"] };
+	const old = await release({}, hasDesktop([])), tried = await release({}, (s) => { s.features = { desktop: pack, "screen-reader": reader }; });
+	const saved = { ...old.release.systems.test!, layered: ["desktop"] };
+	const see = (version: string | null) => look(saved, ["desktop"], tried.release, async () => [], undefined, async () => version);
+	const before = await see("0");
+	assert.equal(before.desktop?.newer, true);
+	assert.deepEqual(before.has, ["desktop"]);
+	assert.equal(before.all["screen-reader"], undefined, "the scripts of the old desktop cannot switch it on");
+	const after = await see("2+b");
+	assert.equal(after.desktop?.newer, false);
+	assert.deepEqual(after.all["screen-reader"]?.packages, ["orca"]);
+	assert.equal((await see(null)).desktop?.newer, false, "Linux did not say");
 });

@@ -48,7 +48,7 @@ async function interrupted(x: Bench, fault: "full" | "line"): Promise<void> {
 	if (fault === "full") await tab.must(`mount -t tmpfs -o size=512k tmpfs ${DEST} && dd if=/dev/zero of=${DEST}/reserve bs=1024 count=384 status=none`);
 	const part = createHash("sha256").update(bytes).digest("hex"), file = "space-test.deb";
 	const feature: Feature = { group: "desktop", needs: [], packages: ["bunix-space-test"], layer: null,
-		packs: [], bytes: bytes.length, space: 256 * 1024, seconds: 1, own: { part, brings: ["dash"] } };
+		packs: [], bytes: bytes.length, space: 256 * 1024, seconds: 1, own: { part, brings: ["dash"], version: "1+a", size: bytes.length, space: 256 * 1024 } };
 	let sever: (() => void) | undefined, block = fault === "line", requests = 0;
 	x.s.options.first = (_, res, path) => {
 		if (path !== `/c/${part}/${file}`) return false;

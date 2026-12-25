@@ -27,14 +27,19 @@
 # layer of the web browser, a slow login, a dark and a light PC, the look of the desktop point by point, and that a
 # way which is switched off is offered to nobody.
 # OWN_SLOT is a command in front of each step ("slot 1").
-# CHROME names the browser. Exit codes: 0 all steps are good, 1 one is not, 64
-# usage.
+# CHROME names the browser. The gate begins with OWN_GATE_FREE GB of free disk
+# (12) and ends itself below OWN_GATE_FLOOR GB (6), with OUT/STOPPED.
+# Exit codes: 0 all steps are good, 1 one is not or it ended itself, 2 too
+# little disk to begin, 64 usage.
 set -uo pipefail
-[ "$#" -ge 2 ] && [ -s "$1/site.json" ] || { sed -n '3,35s/^# \{0,1\}//p' "$0" >&2; exit 64; }
+[ "$#" -ge 2 ] && [ -s "$1/site.json" ] || { sed -n '3,37s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 root=$(cd "$(dirname "$0")/.." && pwd) site=$(cd "$1" && pwd)
 mkdir -p "$2"; out=$(cd "$2" && pwd); shift 2
 [ "$#" -gt 0 ] || set -- parts setup typing close look desktop programs later silent copies speed score
 cd "$root" || exit 1
+free_gb() { df -Pk "$root" | awk 'NR == 2 { print int($4 / 1048576) }'; }
+[ "$(free_gb)" -ge "${OWN_GATE_FREE:=12}" ] || { echo "own-gate: only $(free_gb) GB of disk are free, and the gate begins with $OWN_GATE_FREE" >&2; exit 2; }
+rm -f "$out/STOPPED"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "own-gate: this checkout has changes" >&2; exit 64; }
 commit=$(git rev-parse HEAD) hash=$(node tools/site-hash.mjs "$site") began=$(date -u +%Y-%m-%dT%H:%MZ)
 read -ra slot <<<"${OWN_SLOT:-}"
@@ -43,6 +48,11 @@ layers=$(node -p 'Object.keys(JSON.parse(require("fs").readFileSync("inputs.lock
 mkdir -p "$out/look"
 # The words of site.yml decide which setup cases a person must have.
 cases=$(sed -n 's/^ *node app\/test\/setup\.ts //p' .github/workflows/site.yml | head -n 1)
+# The site for one step. Its content (c/) is 1 GB with the layers of the desktop, and no test writes there, so these files are links; the end of the gate
+# proves that they did not change. The files at the top are copies: some tests write releases.json again.
+take() {
+	mkdir -p "$OUT" && (cd "$site" && tar --exclude=./c -cf - .) | tar -xf - -C "$OUT" && { cp -al "$site/c" "$OUT/c" 2>/dev/null || { rm -rf "$OUT/c"; cp -r "$site/c" "$OUT/c"; }; }
+}
 work() {
 	. ./scripts/cloud-env.sh
 	export WORK=$PWD/app/.work OUT=$PWD/app/dist TEST_WORK=$PWD/.work/test
@@ -52,19 +62,19 @@ work() {
 		sh scripts/setup.sh unkernel zig podrelay && . ./scripts/cloud-env.sh
 		sh scripts/test.sh types && sh scripts/test.sh unit && sh scripts/test.sh sim && sh scripts/test.sh browser ;;
 	setup)
-		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" || return 1
+		take && node app/relay-file.ts "$OUT/relay.json" || return 1
 		# shellcheck disable=SC2086
 		node app/test/setup.ts $cases ;;
-	look) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && PICTURES=$out/look node app/test/look.ts pages ;;
+	look) take && node app/relay-file.ts "$OUT/relay.json" && PICTURES=$out/look node app/test/look.ts pages ;;
 	desktop)
 		[ "$layers" = yes ] || { echo "desktop: inputs.lock.json names no layers, so this site offers no desktop"; return 0; }
-		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && SHOT=$out/look node app/test/desktop.ts desktop && PICTURES=$out/look node app/test/look.ts desktop dark ;;
+		take && node app/relay-file.ts "$OUT/relay.json" && SHOT=$out/look node app/test/desktop.ts desktop && PICTURES=$out/look node app/test/look.ts desktop dark ;;
 	programs)
 		[ "$layers" = yes ] || { echo "programs: inputs.lock.json names no layers"; return 0; }
-		cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/own.ts offer && node app/test/setup.ts everything login-slow dark && node app/test/layers.ts real &&
+		take && node app/relay-file.ts "$OUT/relay.json" && node app/test/own.ts offer && node app/test/setup.ts everything login-slow dark && node app/test/layers.ts real &&
 			SHOT=$out/look node app/test/desktop.ts picture picture-dark ;;
-	typing) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/typing.ts ;;
-	close) cp -r "$site" "$OUT" && node app/relay-file.ts "$OUT/relay.json" && node app/test/cold-close.ts start setup ;;
+	typing) take && node app/relay-file.ts "$OUT/relay.json" && node app/test/typing.ts ;;
+	close) take && node app/relay-file.ts "$OUT/relay.json" && node app/test/cold-close.ts start setup ;;
 	score) node scripts/score-site.mjs "$site" ;;
 	*) node scripts/compare-site.mjs "$1" "$site" ;;
 	esac
@@ -76,7 +86,7 @@ one() {
 	# Two of these at the same moment can disturb each other.
 	flock "$root/.git" git worktree add -q --detach "$dir" "$commit" && ln -s "$root/node_modules" "$dir/node_modules" || { echo 99 >"$out/$s.code"; return; }
 	t0=$(date +%s)
-	(cd "$dir" && export -f work && export site cases out layers && "${slot[@]}" bash -c "work $s") >"$out/$s.log" 2>&1 </dev/null
+	(cd "$dir" && export -f work take && export site cases out layers && "${slot[@]}" bash -c "work $s") >"$out/$s.log" 2>&1 </dev/null
 	code=$?
 	[ "$s" != score ] || cp "$dir/.work/score.json" "$out/" 2>/dev/null
 	echo "$code $(($(date +%s) - t0)) $commit" >"$out/$s.code"
@@ -88,9 +98,33 @@ one() {
 if [ -s "$out/gate.json" ] && node -e 'const g = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.exit(g.site === process.argv[2] ? 0 : 1);' "$out/gate.json" "$hash"; then
 	for s in "$@"; do rm -f "$out/$s.code"; [ ! -s "$out/$s.log" ] || mv "$out/$s.log" "$out/$s-before-$(date +%H%M).log"; done
 else rm -f "$out"/*.code; fi
-for s in "$@"; do case "$s" in speed | score) ;; *) one "$s" & ;; esac; done
-wait
-for s in "$@"; do case "$s" in speed | score) one "$s" ;; esac; done
+# Each step is a group of processes of its own, so that the watch can end all of them and nothing else.
+set -m
+groups=$(mktemp)
+watch() {
+	while sleep 10; do
+		[ "$(free_gb)" -lt "${OWN_GATE_FLOOR:-6}" ] || continue
+		echo "only $(free_gb) GB of disk were free at $(date -u +%H:%M)Z" >"$out/STOPPED"
+		for sig in TERM KILL; do while read -r g; do kill -"$sig" -- "-$g" 2>/dev/null; done <"$groups"; sleep 8; done
+		return
+	done
+}
+watch &
+guard=$!
+for s in "$@"; do case "$s" in speed | score) ;; *) one "$s" & echo $! >>"$groups" ;; esac; done
+while read -r g; do wait "$g"; done <"$groups"
+for s in "$@"; do case "$s" in speed | score) [ -e "$out/STOPPED" ] || { one "$s" & echo $! >>"$groups"; wait $!; } ;; esac; done
+if [ -e "$out/STOPPED" ]; then
+	wait "$guard"
+	rm -rf "$root/.work/own" "$groups"
+	git worktree prune
+	echo "own-gate: ENDED ITSELF: $(cat "$out/STOPPED")"
+	exit 1
+fi
+kill -- "-$guard" 2>/dev/null
+wait "$guard" 2>/dev/null
+rm -f "$groups"
+[ "$(node tools/site-hash.mjs "$site")" = "$hash" ] || { echo "own-gate: a step changed a file of the site, so no result counts"; rm -f "$out"/*.code "$out/gate.json"; exit 1; }
 # shellcheck disable=SC2046
 node -e '
 const { readFileSync, writeFileSync } = require("fs"), [out, commit, site, began, ...steps] = process.argv.slice(1), os = require("os");

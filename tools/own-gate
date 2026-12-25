@@ -19,7 +19,7 @@
 # the steps of setup into OUT/look: somebody must look at them, and say so in
 # OUT/look/SEEN, before scripts/own-record.mjs takes the record. `desktop` does
 # as a person does: setup with the desktop, "Start desktop", a program, and each
-# way back, and it puts the picture that setup shows of the desktop beside the
+# way back, where the desktop opens by itself, and it puts the picture that setup shows of the desktop beside the
 # one that a person gets; it is only for a site with layers. `close` ends the
 # page soon after a start from the disk: the next visit has the program again.
 # `programs`, also only with layers: each program of setup, a start without the
@@ -70,7 +70,7 @@ work() {
 	look) take && node app/relay-file.ts "$OUT/relay.json" && PICTURES=$out/look node app/test/look.ts pages ;;
 	desktop)
 		[ "$layers" = yes ] || { echo "desktop: inputs.lock.json names no layers, so this site offers no desktop"; return 0; }
-		take && node app/relay-file.ts "$OUT/relay.json" && SHOT=$out/look node app/test/desktop.ts desktop && PICTURES=$out/look node app/test/look.ts desktop dark ;;
+		take && node app/relay-file.ts "$OUT/relay.json" && SHOT=$out/look node app/test/desktop.ts desktop back back-fails && PICTURES=$out/look node app/test/look.ts desktop dark ;;
 	programs)
 		[ "$layers" = yes ] || { echo "programs: inputs.lock.json names no layers"; return 0; }
 		take && node app/relay-file.ts "$OUT/relay.json" && node app/test/own.ts offer && node app/test/setup.ts everything login-slow dark && node app/test/layers.ts real &&

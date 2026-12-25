@@ -94,6 +94,10 @@ async function firstGolden(desktop: boolean): Promise<number> {
 		await tab.p.evaluate("void bunix.first()");
 		const report = await tab.waitRunning(300_000);
 		const ms = await answer(tab, start);
+		const phases = await tab.p.evaluate(`(({ openMs, ms, load }) => ({
+			openMs, vmMs: ms, memoryMs: load?.ms
+		}))(bunix.session.machine.report)`);
+		console.log(JSON.stringify({ machine: desktop ? "desktop" : "plain", answerMs: ms, readyMs: report.readyMs, phases }));
 		assert.equal(report.how, "source", "the fresh machine must use its golden");
 		assert.ok(site.sentOf(plan.golden) > 0, "the selected golden was transferred");
 		for (const d of selection?.layers ?? []) assert.ok(site.sentOf(d) > 0, "the desktop layer was transferred");

@@ -25,7 +25,7 @@ import type { Site } from "./src/site.ts";
 import { memoryFor } from "./src/setup/catalog.ts";
 import { snapshotLayers } from "./systems/snapshot-layers.ts";
 import { abiOf, sameList, withSelection } from "./systems/layers.ts";
-import { canBeGolden, featuresOf, packages, selectionHash, selectionInputs } from "./systems.ts";
+import { canBeGolden, featuresOf, packages, publishedSelections } from "./systems.ts";
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const here = import.meta.dirname, work = env("WORK"), out = env("OUT");
@@ -183,8 +183,7 @@ for (const p of all) {
 	const { golden, needs } = target ? { golden: null, needs: parts[image]!.first! } : await goldenFor(gdir, [], memoryMiB);
 	const packs = about ? await packsOf(p.id, packAbi) : [];
 	const selections: Selection[] = [], written = new Map<string, Digest>();
-	for (const { selection, files } of selectionInputs(p, process.env.LAYERS)) {
-		if (process.env.FEATURES !== "all" && p.tried?.selections?.[selection.features.join("+")] !== selectionHash(p, selection)) continue;
+	for (const { selection, files } of publishedSelections(p)) {
 		const key = selection.features.join("+");
 		if (target && key !== target) continue;
 		let previous = "";
@@ -198,7 +197,7 @@ for (const p of all) {
 			if (of.length) parts[d]!.of = of;
 			written.set(file, d);
 		}
-		const memory = Math.max(memoryMiB, ...selection.features.map((id) => p.features[id]!.memoryMiB ?? 0), selection.features.includes("desktop") ? desktop?.memoryMiB ?? 0 : 0);
+		const memory = memoryFor({ memoryMiB, desktop, features: p.features }, selection.features);
 		const { golden } = await goldenFor(target ? gdir : join(gdir, key), selection.layers, memory, !!target);
 		selections.push({ ...selection, golden });
 		if (!desktop && selection.features.includes("desktop")) throw new Error(`${p.id}: setup offers a desktop, and the page has no part to open it. Set DESKTOP`);

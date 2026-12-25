@@ -51,12 +51,20 @@ step_sdk() {
 bundle() {
 	dir=$1
 	shift
-	if [ -n "${LAYERS:-}" ] && [ "$dir" = "$work/page" ] && [ "$1" = "app=$here/src/main.ts" ]; then
-		NODE_PATH="$NODE_PATH_DIR" node "$here/systems/bundle-goldens.ts" "$dir" "$@"
-		return
-	fi
 	NODE_PATH="$NODE_PATH_DIR" "$esb" "$@" --bundle --format=esm --target=chrome137 --platform=browser --minify --legal-comments=eof \
 		"--external:node:*" "--alias:unkernel-sdk=$work/sdk/js" --outdir="$dir" --entry-names='[name]' --log-level=warning
+}
+
+# Only a site with a published, built selection golden needs its setup code.
+page_scripts() {
+	if [ -n "${LAYERS:-}" ]; then
+		golden_page=$(node "$here/systems/goldens.ts" --page)
+		if [ "$golden_page" = yes ]; then
+			NODE_PATH="$NODE_PATH_DIR" node "$here/systems/bundle-goldens.ts" "$work/page" "$@"
+			return
+		fi
+	fi
+	bundle "$work/page" "$@"
 }
 
 step_page() {
@@ -64,7 +72,7 @@ step_page() {
 	export UNKERNEL_WASM IMAGE
 	rm -rf "$work/page"
 	mkdir -p "$work/page"
-	bundle "$work/page" "app=$here/src/main.ts" "keys-early=$here/src/keys-early.ts" "vm-worker=$here/src/vm-worker.ts" "net-worker=$here/src/net-worker.ts" \
+	page_scripts "app=$here/src/main.ts" "keys-early=$here/src/keys-early.ts" "vm-worker=$here/src/vm-worker.ts" "net-worker=$here/src/net-worker.ts" \
 		"files-worker=$here/src/files-worker.ts" "load-worker=$here/src/setup/load-worker.ts" "probe-worker=$here/src/probe.ts" "cpu-worker=$work/sdk/js/web/web-cpu-entry.ts"
 	# The look (design/): its style sheets, its fonts, and real pictures of the systems. The CSS and the code name them beside themselves.
 	look=$here/../design

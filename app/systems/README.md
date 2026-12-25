@@ -38,3 +38,23 @@ image, the feature definitions and the ordered layer hashes against
 `tried.json`. A trial on a different set of disks cannot enable a selection.
 A kernel takes at most 16 block devices. The base image and data disk leave
 room for 14 layers.
+
+## Golden machines for selections
+
+Run `sh app/build.sh all` with the release inputs and `LAYERS`. For each
+published selection, the build starts a fresh guest at the default RAM size
+for those programs. It runs the template and copy checks on that guest.
+The checked copy goes under `WORK/golden/SYSTEM/FEATURES`. The feature names
+use the same order and plus signs as the selection in the release catalogue.
+The header identifies the base image and the layer hashes in mount order.
+
+On a fresh setup the page streams the matching copy. A custom disk size
+or RAM size uses a cold start. To remove a copy from a site, remove its
+selection directory under `WORK/golden` and rebuild the page. This does not
+change a user's disk.
+
+For a site with the desktop-only selection, run
+`node app/test/layers.ts golden-setup` to check the installer and IceWM.
+Run `node app/test/visits.ts --desktop-first 5` to measure five pairs of
+first starts. Each start has a new profile. The clock runs until a shell
+command answers. The limit is 1,000 ms for the median paired difference.

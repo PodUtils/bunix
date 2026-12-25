@@ -34,7 +34,8 @@ export function early({ role, first, bytes, piece = bytes }: Named): number {
 }
 
 /** The memory in MiB that a machine with these programs gets when the user does not choose. */
-export const memoryFor = (p: System, features: string[]): number =>
+type MemorySizes = Pick<System, "memoryMiB" | "desktop"> & { features?: Record<string, { memoryMiB?: number }> };
+export const memoryFor = (p: MemorySizes, features: string[]): number =>
 	Math.max(p.memoryMiB, features.includes("desktop") ? p.desktop?.memoryMiB ?? 0 : 0, ...features.map((id) => p.features?.[id]?.memoryMiB ?? 0));
 
 /** The last part of the name of a machine: what it is good for. */

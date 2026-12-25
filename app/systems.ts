@@ -121,6 +121,12 @@ export function selectionInputs(p: Package, root?: string): { selection: Selecti
 	return out;
 }
 
+/** The same selections feed the catalogue, the page build and the golden trials. */
+export function publishedSelections(p: Package) {
+	return selectionInputs(p, process.env.LAYERS).filter(({ selection }) =>
+		process.env.FEATURES === "all" || p.tried?.selections?.[selection.features.join("+")] === selectionHash(p, selection));
+}
+
 /**
  * What setup offers with a system: the features that the build has installed,
  * started and checked with this very image (make-features.ts). FEATURES=all

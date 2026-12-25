@@ -78,7 +78,7 @@ export class Vm {
 	readonly #from: string | undefined;
 	/** Ends the save of a guest that is on its way to be parked. */
 	#parking: AbortController | null = null;
-	#heldAt = 0;
+	#heldAt = 0; /** The time of the last whole save without its check (ms). After a return: of the one before the save that is loaded. */ saveMs = Infinity;
 	/** A freeze is on its way, so nobody asks the guest anything. */
 	#freezing = false;
 	/** Undefined: nobody has asked since the guest had something to do. */
@@ -93,7 +93,7 @@ export class Vm {
 		this.#snap = parts.snap; this.images = parts.images; this.#from = parts.snap.current;
 		this.#data = parts.data;
 		this.#more = parts.more; this.#disks = parts.disks;
-		this.#savedMeta = parts.saved; this.#others = parts.others;
+		this.#savedMeta = parts.saved; this.saveMs = parts.saved?.tookMs ?? Infinity; this.#others = parts.others;
 		this.#link = parts.link;
 		if (this.#link) this.#link.onWant = () => this.#need("network");
 		kernel.kernel.onHeldIrq = () => this.#need("event");
@@ -411,13 +411,13 @@ export class Vm {
 					const { memory, freeMap, freeBytes: _, load: _l, input, ...host } = s;
 					const meta: SnapMeta = {
 						version: 2, kernelId: this.#cfg.kernelId, abi: this.#cfg.abi, cpus: this.#cfg.boot.cpus ?? 1, memoryBytes: memory.byteLength,
-						savedAt: Date.now(), disks: s.disks, hooks: await this.onParked?.(), host: { ...host, input: b64(input) }, page: page?.(),
+						savedAt: Date.now(), tookMs: this.saveMs, disks: s.disks, hooks: await this.onParked?.(), host: { ...host, input: b64(input) }, page: page?.(),
 					};
 					const stop = signal ? AbortSignal.any([given, signal]) : given;
 					const saved = await this.#snap.save(memory, freeMap, meta, { signal: stop, quick });
 					this.#savedMeta = meta;
 					this.#frozenAs = this.#snap.current;
-					report = { ...saved, parkMs, tries };
+					report = { ...saved, parkMs, tries }; this.saveMs = parkMs + saved.ms - saved.verifyMs;
 				},
 				hold: () => new Promise<"stop" | "continue" | "continue-still">((r) => {
 					this.#hold = r;

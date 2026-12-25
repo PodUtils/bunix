@@ -53,7 +53,7 @@ async function memoryOf(w) {
 	try {
 		const bytes = new Uint8Array(1048576);
 		await again.load(bytes, bytes.length);
-		return { first: bytes[0], gen: again.meta().disks[0].gen };
+		return { first: bytes[0], gen: again.meta().disks[0].gen, tookMs: again.meta().tookMs };
 	} finally {
 		again.close();
 	}
@@ -66,7 +66,7 @@ test("a quiet guest gets a real save, and the one before it stays good meanwhile
 	assert.equal(await w.closeAnswer(), SAVED);
 	assert.equal(main.snapshotState().gen, w.states[0].gen, "nothing has reached the disk, so both saves fit it");
 	w.vm.close();
-	assert.deepEqual(await memoryOf(w), { first: 93, gen: w.states[0].gen });
+	{ const { first, gen } = await memoryOf(w); assert.deepEqual({ first, gen }, { first: 93, gen: w.states[0].gen }); }
 });
 
 test("a guest whose write waits cannot stand still: the save of before stays, and the page hears that", { timeout: 10_000 }, async (t) => {
@@ -93,7 +93,7 @@ test("a guest with changes that no disk has yet gets a real save too", { timeout
 	assert.equal(await w.closeAnswer(), SAVED);
 	assert.equal(main.snapshotState().gen, w.states[0].gen, "nothing has reached the disk");
 	w.vm.close();
-	assert.deepEqual(await memoryOf(w), { first: 93, gen: w.states[0].gen });
+	{ const { first, gen } = await memoryOf(w); assert.deepEqual({ first, gen }, { first: 93, gen: w.states[0].gen }); }
 });
 
 test("the user stays while the save of the close still runs: Linux goes on at once", { timeout: 10_000 }, async (t) => {
@@ -147,9 +147,10 @@ for (const [types, name] of [[true, "input that comes after the page went on is 
 	});
 
 test("where the browser can ask, a quick PC makes a whole save, and a slow one keeps the save of before", { timeout: 10_000 }, async (t) => {
-	for (const [ms, answer] of [[400, SAVED], [2500, OLDER]]) await t.test(`a start in ${ms} ms`, async (t) => {
+	for (const [ms, answer] of [[400, SAVED], [2500, OLDER], [Infinity, OLDER]]) await t.test(`the save before took ${ms} ms`, async (t) => {
 		const main = await savedDisk("main"), { state, kernel } = saving(main), w = await bootWorker(t, main, { kernel });
-		w.vm.report.ms = ms;
+		assert.equal(w.vm.saveMs, Infinity, "nobody knows it after the first save of all");
+		w.vm.saveMs = ms;
 		state.memory[0] = 93;
 		// A program has written, and that waits.
 		const waits = Promise.resolve(main.write(0, [block]));
@@ -157,7 +158,10 @@ test("where the browser can ask, a quick PC makes a whole save, and a slow one k
 		w.send({ t: "go-on" });
 		await waits;
 		w.vm.close();
-		if (answer === SAVED) assert.equal((await memoryOf(w)).first, 93, "all of the guest is in the new save");
+		if (answer !== SAVED) return;
+		const { first, tookMs } = await memoryOf(w);
+		assert.deepEqual([first, tookMs], [93, ms], "all of the guest is in the new save, and the next visit knows the time of the one before");
+		assert.ok(w.vm.saveMs < 5000 && w.vm.saveMs !== ms, `and this one was timed too: ${w.vm.saveMs}`);
 	});
 });
 

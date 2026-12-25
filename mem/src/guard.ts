@@ -55,6 +55,8 @@ export interface SnapMeta {
 	cpus: number;
 	memoryBytes: number;
 	savedAt: number;
+	/** How long the save before this one took (ms). After a return it says what a whole save costs on this PC. */
+	tookMs?: number | null;
 	disks: DiskState[];
 	/** The SDK's host state: clock, console, devices, terminal sessions. */
 	host: Record<string, unknown>;

@@ -75,8 +75,8 @@ const TAIL = 65536;
 const LOADS_MS = 30_000;
 /** The first writes of a guest that came back wait at most so long (ms). The first save after a return comes before that, if nobody types. */
 const HOLD_MS = 3000;
-/** A PC that needed longer than this for the start (ms) also needs too long for a whole save while the page ends. */
-const QUICK_MS = 1000;
+/** If the last whole save took longer than this (ms), the next one is not there before the browser would ask. */
+const QUICK_MS = 700;
 /** These change nothing in the guest. */
 const LOOKS = ["stats", "fetch-rest", "retry", "trace", "packs"];
 const post = (m: FromVm, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
@@ -243,7 +243,7 @@ export function serveVm(hooks: WorkerHooks = {}): void {
 					// The guest came back a moment ago, and nobody has used it. Its changes go on waiting, so the save that it came from stays good
 					// whatever happens to the new one: a page that ends in the middle of this loses only what programs did by themselves since then.
 					// On a quick PC a whole save is there before the browser would ask, so then nothing waits and nobody is asked.
-					const old = !vm.frozen && vm.untouched && !(m.asks && vm.report.ms < QUICK_MS);
+					const old = !vm.frozen && vm.untouched && !(m.asks && vm.saveMs < QUICK_MS);
 					if (old) stop();
 					// Always a new save, and the guest stands still after it: what it did after an older one would be lost.
 					if (!vm.frozen) {

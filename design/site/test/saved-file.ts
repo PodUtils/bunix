@@ -3,8 +3,8 @@
 
 import type { Source } from "../../../disk/src/moment.ts";
 import { BLOCK } from "../../../disk/src/format.ts";
-import { writeEnvelope, type About } from "../../src/envelope.ts";
-import { imageText } from "../../src/machines.ts";
+import { writeEnvelope, type About } from "../../../app/src/envelope.ts";
+import { imageText } from "../../../app/src/machines.ts";
 
 export async function savedFile(value: number, name = "linux.bunix"): Promise<File> {
 	const about: About = {

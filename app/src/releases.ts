@@ -11,7 +11,6 @@ import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { CodedError } from "../../mem/src/codes.ts";
 import type { Content } from "./content.ts";
 import type { About } from "./envelope.ts";
-import type { Machines } from "./machines.ts";
 import { isDigest, onImage, partsOf, pieceName, type Digest, type Named, type Release, type System } from "./release.ts";
 
 /** releases.json. The build writes the first one, and each publishing adds to it (deploy/). */
@@ -28,12 +27,7 @@ export interface Published {
 }
 
 /** What a machine from outside says that it needs. */
-export type Wanted = Pick<About, "image" | "layers" | "system">;
-export const sameWanted = (a: Wanted, b: Wanted): boolean => a.system === b.system && a.image === b.image && sameList(a.layers ?? [], b.layers ?? []);
-
-/** Whether releaseWith() can start this one, although the site does not know its image with exactly these layers. */
-export const suppliedBy = (newest: Release, { image, layers = [], system }: Wanted): boolean =>
-	Object.hasOwn(newest.systems, system) && newest.systems[system]!.protocol === PROTOCOL && [image, ...layers].every((d, i) => (newest.parts[d]?.role ?? (i ? "layer" : "image")) === (i ? "layer" : "image"));
+type Wanted = Pick<About, "image" | "layers" | "system">;
 
 /** The release of a machine that comes from outside, and its system in it. */
 export interface Fit {
@@ -63,35 +57,14 @@ async function listed({ image, layers = [] }: Wanted, content: Content): Promise
 /** The kernel of the site under this system. Null: the page cannot run it. */
 const usable = (f: Fit): Fit | null => (f.release.systems[f.system]!.protocol === PROTOCOL ? f : null);
 
-/**
- * The newest release whose image and layers this disk lies on, with the kernel of the site now. A published one comes first. A small import can
- * also use what a ready machine of this browser has (`machines`). Null: nobody here knows them.
- */
-export async function releaseFor(about: Wanted, newest: Release, content: Content, machines?: Pick<Machines, "list" | "release">): Promise<Fit | null> {
+/** The newest release whose image and layers this disk lies on, with the kernel of the site now. Null: the site does not know them. */
+export async function releaseFor(about: Wanted, newest: Release, content: Content): Promise<Fit | null> {
 	const now = systemOf(newest, about);
 	if (now) return usable(now);
 	const name = await listed(about, content);
-	let failure: unknown;
-	if (name) {
-		try {
-			const old = systemOf(await content.release(name), about);
-			if (old) return usable({ ...old, release: onImage(newest, old.release, old.system) });
-		} catch (e) {
-			if (!machines) throw e;
-			failure = e;
-		}
-	}
-	if (machines) for (const record of await machines.list()) {
-		const local = await machines.release(record.id).catch(() => null), s = local?.systems[record.system];
-		if (!local || !s || s.image !== about.image || !sameList(s.layers ?? [], about.layers ?? [])) continue;
-		const own = [s.image, ...s.layers ?? []].map((d, i) => ({ digest: d, ...local.parts[d]!, fits: local.parts[d]?.role === (i ? "layer" : "image") }));
-		if (!own.every((p) => p.fits && p.chunks && isDigest(p.tree))) continue;
-		// Only the description of the image and its layers comes from this machine. The current site supplies the programs.
-		const [image, ...layers] = own.map(({ digest, bytes, chunks, tree }) => ({ digest, bytes, chunks, tree }));
-		return releaseWith(image!, about, newest, layers);
-	}
-	if (failure) throw failure;
-	return null;
+	if (!name) return null;
+	const old = systemOf(await content.release(name), about);
+	return old && usable({ ...old, release: onImage(newest, old.release, old.system) });
 }
 
 /** Bytes of a piece in the names of the files. The site does not have these files. */
@@ -119,6 +92,3 @@ export function releaseWith(image: Own, about: Pick<About, "system">, newest: Re
 	const s: System = { ...base, desktop: screenFor(newest.systems[system]!, layers.length ? ["desktop"] : []), image: image.digest, golden: null, packs: [], ...(layers.length ? { layers: layers.map((l) => l.digest), layered: [] } : {}) };
 	return usable({ release: { ...newest, system, systems: { [system]: s }, parts: Object.fromEntries(partsOf(s).map((d) => [d, own[d] ?? newest.parts[d]!])) }, system });
 }
-
-/** The cache with the small files of a build, without the number of the build. Registrations on one origin share the storage of caches. */
-export const shellCache = (scope: string): string => `bunix-site:${encodeURIComponent(scope)}:`;

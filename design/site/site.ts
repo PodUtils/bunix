@@ -165,7 +165,7 @@ for(const slug of ordered){
 	page.body=fill(page.body,s=>s)
 	pages.set(slug,page)
 }
-for(const id of [...Object.keys(words.codes),...Object.keys(words.storage.codes),...checkIds,"unknown"]){
+for(const id of [...Object.keys(words.codes),...checkIds,"unknown"]){
 	if(!Object.hasOwn(en.faults,id))throw Error("Missing fault page: "+id)
 }
 for(const code of faultKeys){

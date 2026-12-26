@@ -46,7 +46,7 @@ function welcome(w: Wizard): View {
 		main: { text: t.main, run: () => w.quick() },
 		side: [...(pc.another ? [plain(text.home.back, () => location.assign("?home"), "setup-home")] : []),
 			...(light && less ? [plain(t.text(size(less.parts + less.packages), sooner === null ? null : time(sooner)), () => w.quick(light), "setup-text")] : []),
-			...(light && less && onlyNow(w, light.system) ? [h("p", { className: "quiet", id: "setup-text-note" }, t.textNote)] : []), plain(t.own, () => w.next(), "setup-own"), plain(t.open, () => w.owner.openSaved(), "setup-open"), ...(w.owner.openFolder ? [plain(t.folder, w.owner.openFolder, "setup-folder")] : [])],
+			...(light && less && onlyNow(w, light.system) ? [h("p", { className: "quiet", id: "setup-text-note" }, t.textNote)] : []), plain(t.own, () => w.next(), "setup-own"), plain(t.open, () => w.owner.openSaved(), "setup-open")],
 		after: [
 			// One line when all is good. It is open when the user must do something.
 			h("details", { className: "pc-check", id: "setup-check", open: !good }, h("summary", { "data-is": good ? "ok" : "look" }, good ? t.allGood : t.check), h("ul", { className: "checks" },

@@ -63,7 +63,7 @@ test("help uses the same mark as the Linux page", () => {
 
 test("every runtime message and startup check has a fault page with a file answer first", () => {
 	const checks = readFileSync(join(root, "app/src/checks.ts"), "utf8");
-	const ids = new Set([...Object.keys(words.codes), ...Object.keys(words.storage.codes), "unknown"]);
+	const ids = new Set([...Object.keys(words.codes), "unknown"]);
 	for (const match of checks.matchAll(/\b(?:warn|stop)\("([^"]+)"/g)) ids.add(match[1]!);
 	const directory = read("help/faults/index.html");
 	for (const id of ids) {
@@ -303,13 +303,13 @@ test("the space check explains what happens to an existing Linux disk", () => {
 
 test("the memory and desktop guides use the button names on the Linux page", () => {
 	const app = readFileSync(join(root, "app/page/index.html"), "utf8");
-	for (const [slug, label] of [["speed", "Change memory and storage limits"], ["first-steps", "Start desktop"]]) {
+	for (const [slug, label] of [["speed", "Change memory limit"], ["first-steps", "Start desktop"]]) {
 		assert.ok(app.includes(`>${label}</button>`), label);
 		assert.ok(read(`help/${slug}/index.html`).includes(`“${label}”`), `${slug}: ${label}`);
 	}
 	const limits = read("help/speed/index.html");
-	assert.match(limits, /space limit/i);
-	assert.match(limits, /files in (?:your )?Linux/i);
+	assert.match(limits, /drive on the PC fills up/i);
+	assert.match(limits, /keep the tab open/i);
 });
 
 test("storage notices open the guide for the action that needs attention", () => {
@@ -322,10 +322,11 @@ test("storage notices open the guide for the action that needs attention", () =>
 	}
 });
 
-test("the file guides explain the controls for shared folders and file-backed disks", () => {
+test("the file guides give the transfer actions available on the public page", () => {
 	const files = read("help/windows-files/index.html"), save = read("help/saving/index.html");
-	for (const label of ["Folders and copies", "Add a folder", "~/PC", "Connect"]) assert.ok(files.includes(label), label);
-	for (const term of ["original .bunix file", "changes", "browser"]) assert.ok(save.includes(term), term);
+	assert.match(files, /Drag the file from File Explorer/);
+	assert.match(save, /Open saved copy/);
+	assert.doesNotMatch(files + save, /Folders and copies|Run it from the file/);
 });
 
 test("the small-copy instructions explain what the other PC needs in everyday words", () => {
@@ -389,11 +390,8 @@ test("installed-app help explains the shortcuts and how to open a saved file", (
 
 test("saved-copy dialogs explain network access and the requirements on the other PC", () => {
 	const page = readFileSync(join(root, "app/page/index.html"), "utf8");
-	const folder = page.split('<dialog id="d-copy"')[1]!.split("</dialog>")[0]!;
-	for (const warning of [words.openWarning, folder]) {
-		assert.doesNotMatch(warning, /can't reach this PC/i);
-		assert.match(warning, /password/i);
-	}
+	assert.doesNotMatch(words.openWarning, /can't reach this PC/i);
+	assert.match(words.openWarning, /password/i);
 	assert.match(words.openRelay, /relay can reach/i);
 	const save = page.split('<dialog id="d-save"')[1]!.split("</dialog>")[0]!;
 	assert.doesNotMatch(save, /even when this version is long gone/);

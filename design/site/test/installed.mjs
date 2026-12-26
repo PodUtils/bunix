@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { listen, siteServer } from "../../../app/serve.ts";
-import { savedFile } from "../../../app/test/storage/base-file.ts";
+import { savedFile } from "./saved-file.ts";
 
 const out = process.argv[2] || process.env.OUT;
 if (!out) throw Error("Pass the packed site directory.");
@@ -111,14 +111,14 @@ try {
 	const launch = await session.send("PWA.launchFilesInApp", { manifestId, files: [path] });
 	assert.equal(launch.targetIds.length, 1);
 	const file = await opened(fileAction);
-	await file.locator("#d-open[open]").waitFor({ timeout: 60000 });
-	assert.ok(await file.locator("#open-copy").isChecked());
-	assert.ok((await file.locator("#d-open").innerText()).includes("work.bunix"), "the reader can identify the file before consenting");
+	await file.locator("#d-ask[open]").waitFor({ timeout: 60000 });
+	assert.equal(await file.locator("#ask-yes").innerText(), "Open saved copy");
+	assert.ok((await file.locator("#d-ask").innerText()).includes("work.bunix"), "the reader can identify the file before consenting");
 	if (process.env.PICTURES) {
 		await mkdir(process.env.PICTURES, { recursive: true });
 		await file.screenshot({ path: join(process.env.PICTURES, "installed-file.png") });
 	}
-	await file.locator("#d-open button[value=close]").click();
+	await file.locator("#d-ask button[value=close]").click();
 	assert.equal(await file.evaluate(async () => (await window.bunix.machines.list()).length), 0);
 	await file.close();
 	await guide.close();

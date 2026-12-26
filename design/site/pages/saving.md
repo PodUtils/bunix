@@ -20,26 +20,6 @@ If bunix says the newest changes could not be written, those changes may be miss
 1. Select the file. Read the question and choose “Open saved copy”. The page checks the copy and adds it as another computer.
 1. Open a document in that computer to check it arrived. Keep the original and the downloaded copy until you have what you need.
 
-## If Linux asks for its original .bunix file
-
-If you chose “Run it from the file”, Linux still needs the original .bunix file. This browser keeps the changes you make. Keep both until you’ve opened a new copy and checked your documents.
-
-If the drive was unplugged, reconnect it. If you moved the file, use “Choose the file” when offered and select the original. Another file with the same name can contain a different disk.
-
-!fault disk-ask
-
-!fault disk-away
-
-!fault disk-changed
-
-## If you keep a copy in a folder
-
-Open “More”, then “Folders and copies”. Under “A copy of your Linux in a folder”, check which folder the page is copying to. Keep using the original Linux while the first copy is in progress.
-
-If a copy fails, check that the drive is connected and has room. If bunix finds files it did not create there, choose an empty folder. Keep the backup folder together. Use Windows to eject its drive before unplugging it.
-
-To check the copy on another PC, choose “Open a copy in a folder” when offered. Open a recent document and check its contents before you erase the original Linux.
-
 ## If open programs closed when you returned
 
 If the tab closed before bunix could save the session, Linux starts again from its disk. Open your program again and find the file you saved in it.

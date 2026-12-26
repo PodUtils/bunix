@@ -2,17 +2,6 @@
 
 To move one document, use the Linux desktop. To move a computer with its programs and files, [save a .bunix copy](/help/saving/).
 
-## Open a Windows folder in Linux
-
-1. Choose “More” in the bar below Linux, then “Folders and copies”.
-1. If you only want Linux to read the files, tick “Let your Linux read the next folder you add without changing its files”.
-1. Choose “Add a folder”. Pick the Windows folder and allow access when the browser asks.
-1. In Debian, open the PC folder in your Linux home folder (`~/PC`). Inside it, open the folder you chose.
-
-With write access, saving a document here changes the file on Windows. Close the document in one program before editing it in the other. Back up the Windows folder separately. “Save to a file” keeps the Linux disk and leaves shared folders out.
-
-If a folder stops opening, check that its drive is connected. Open “Folders and copies” and choose “Connect” if the browser asks for permission again. If a save fails, keep the document open and save a copy in your Linux home folder.
-
 ## Copy a Windows file into Linux
 
 1. Open the Linux desktop in bunix. Open File Explorer on Windows.

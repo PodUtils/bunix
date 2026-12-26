@@ -12,13 +12,11 @@ Close other tabs or programs after saving your work. Then choose “Try again”
 
 ## Choose a memory limit
 
-In a running Linux, choose “More”, then “Change memory and storage limits”. A higher memory limit lets large programs use more memory. Leave enough for Windows and your other programs.
+In a running Linux, choose “More”, then “Change memory limit”. A higher memory limit lets large programs use more memory. Leave enough for Windows and your other programs.
 
 Changing the limit restarts Linux. Save open documents first. Open programs close and files on the Linux disk stay.
 
-## If Linux reaches its drive space limit
-
-Read the message in the bar. If Linux has reached the space limit you set, remove files in your Linux that you no longer need, or choose “Change the limit”. If the PC’s drive itself is full, make room on the PC. Raising a limit cannot create space on the drive.
+## If the drive on the PC fills up
 
 If programs are waiting to save, keep the tab open while you make room. Choose “Try again” when it appears. If a program already said “no space left”, keep the document open and save it again in that program after making room.
 

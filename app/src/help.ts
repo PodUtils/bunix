@@ -5,7 +5,7 @@ import { scene } from "./scene.ts";
 import { checkIds, words } from "./words.ts";
 
 export function faultGuide(id: string): string {
-	const known = Object.hasOwn(words.codes, id) || Object.hasOwn(words.storage.codes, id) || checkIds.some(check => check === id);
+	const known = Object.hasOwn(words.codes, id) || checkIds.some(check => check === id);
 	return `faults/${known ? id : "unknown"}`;
 }
 

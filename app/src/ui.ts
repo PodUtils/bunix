@@ -173,12 +173,13 @@ export function dialog(id: string): HTMLDialogElement {
 }
 
 /** A question with one action. True: the user wants it. */
-export function ask(title: string, text: string, yes: string, danger = false, no = "Cancel"): Promise<boolean> {
+export function ask(title: string, text: string, yes: string, danger = false): Promise<boolean> {
 	const d = dialog("d-ask");
 	el("ask-title").textContent = title;
+	const source = el("open-source");
+	source.hidden = title !== words.openTitle || !source.textContent;
 	el("ask-text").textContent = text;
 	const b = el<HTMLButtonElement>("ask-yes");
-	el("ask-no").textContent = no;
 	b.textContent = yes;
 	b.className = danger ? "danger" : "main";
 	return new Promise((resolve) => {

@@ -4,9 +4,8 @@
 // repairs it. A problem that stops the start comes first.
 
 import { storageRoot } from "../../mem/src/files.ts";
-import type { CheckId } from "./words.ts";
+import { words, type CheckId } from "./words.ts";
 import type { Browser } from "./browser.ts";
-import { words } from "./words.ts";
 import { BUCKET } from "./content.ts";
 import { SPEED_INTERPRETER, type Probe } from "./probe.ts";
 
@@ -78,7 +77,7 @@ export function judge(f: Facts): Problem[] {
 			`Open ${b.name === "Edge" ? "edge://settings/content/cookies" : "chrome://settings/content/siteData"}.`, `Allow ${f.host} to save data on this device.`, "If this is a private window, open the page in a normal one.",
 		]);
 	} else if (!f.hasDisk && f.free !== null && f.free < NEEDS) {
-		stop("space", `Linux needs ${gb(NEEDS)} to start, and this browser can only give it ${gb(f.free)}.`, words.spaceSteps);
+		stop("space", `Linux needs ${gb(NEEDS)} to start, and this browser can only give it ${gb(f.free)}.`, ["Free up space on the drive of this PC.", "If this is a private window, open the page in a normal one.", "Reload this page."]);
 	} else if (f.free !== null && f.free < LOW) warn("low", `This browser only has ${gb(f.free)} left for Linux.`, ["Free up space on the drive of this PC before you install large programs."]);
 	if (!f.isolated) warn("isolated", "The server of this site leaves out two settings (the isolation headers), so Linux can only use one processor.", []);
 
@@ -122,8 +121,7 @@ export const MUCH = 4e9;
  * knows. Chromium answers estimate() with the same number on each PC (10 GB,
  * seen with 161), so that no site can know a PC by its drive. But a file cannot get a size for which
  * there is no room: that is the truth, it takes some milliseconds, and nothing
- * is written. It must be one file: several small ones are all empty, so each
- * of them fits a full drive, and only the quota of the site adds them up.
+ * is written.
  */
 export async function freeSpace(most = MUCH): Promise<number | null> {
 	const e = await navigator.storage?.estimate?.().catch(() => null), said = e?.quota === undefined ? null : Math.max(0, e.quota - (e.usage ?? 0));

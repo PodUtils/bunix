@@ -10,7 +10,7 @@ import { buildSync } from "esbuild";
 import { chromium, type Page } from "playwright-core";
 import { listen, siteServer } from "../../app/serve.ts";
 import { words } from "../../app/src/words.ts";
-import { savedFile } from "../../app/test/storage/base-file.ts";
+import { savedFile } from "../site/test/saved-file.ts";
 
 // The browser suite runs the same packer without starting a guest.
 function buildFixture(dir: string): string {
@@ -200,8 +200,8 @@ try {
 		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), code);
 	}
 
-	// Keep the latest two earlier builds. An open guide can identify the build it still uses.
-	const prefix = `bunix-site:${encodeURIComponent(origin + "/")}:`;
+	// Keep the latest two earlier builds. Check the production worker while a guide is open.
+	const prefix = "bunix-shell-";
 	const earlier = ["000000000001", "000000000002", "000000000003"];
 	await page.evaluate(async ({ prefix, earlier }) => {
 		for (const [i, build] of earlier.entries()) {
@@ -346,8 +346,6 @@ try {
 	}), 0);
 	const saved = Buffer.from(await (await savedFile(42)).arrayBuffer()).toString("base64");
 	await launched.evaluate(async bytes => {
-		const app = (window as unknown as { bunix: import("../../app/src/main.ts").App }).bunix;
-		app.offered.place = true;
 		const root = await navigator.storage.getDirectory();
 		const handle = await root.getFileHandle("work.bunix", { create: true });
 		const writer = await handle.createWritable();
@@ -355,10 +353,10 @@ try {
 		await writer.close();
 		window.dispatchEvent(new CustomEvent("test-file-launch", { detail: handle }));
 	}, saved);
-	await launched.locator("#d-open[open]").waitFor();
-	assert.ok(await launched.locator("#open-place").isVisible(), "a file opened with the app offers the same storage choices as a picked file");
-	assert.ok(await launched.locator("#open-copy").isChecked(), "copying into this browser stays the default");
-	await launched.locator("#d-open button[value=close]").click();
+	await launched.locator("#d-ask[open]").waitFor();
+	assert.equal(await launched.locator("#open-source").innerText(), "work.bunix");
+	assert.equal(await launched.locator("#ask-yes").innerText(), words.openYes);
+	await launched.locator("#d-ask button[value=close]").click();
 	assert.equal(await launched.evaluate(async () => {
 		const app = (window as unknown as { bunix: import("../../app/src/main.ts").App }).bunix;
 		return (await app.machines.list()).length;

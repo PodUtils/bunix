@@ -233,7 +233,7 @@ await main({
 		try {
 			await show.to(other);
 			const t = await elsewhere(x), original = readSite(now), tree = original.release.parts[original.system.image]!.tree!;
-			const bytes = () => t.p.evaluate<number>(`(async () => {
+			const bytes = () => t.p.evaluate<number, void>(`(async () => {
 				const bucket = await navigator.storageBuckets?.open("web-disk");
 				const root = await (bucket ?? navigator.storage).getDirectory();
 				async function total(dir) {

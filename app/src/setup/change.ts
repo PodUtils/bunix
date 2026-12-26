@@ -104,8 +104,16 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		return (!names.length || await changeGuest("remove", id, async () => {
 			const before = await ops.present(names);
 			if (resumed && id === change.remove[0] && ops.resumeRemoval) {
-				const allowed = pending.removing ?? [...names, ...repairPackages(system, [id]).filter((p) =>
-					!has().some((other) => other !== id && all[other]?.packages.includes(p)) && !o.record().recipe?.packages?.includes(p))];
+				let allowed = pending.removing;
+				if (!allowed) {
+					// Old records hold the program ID only. Include only its marked packages.
+					const owned = new Set(repairPackages(system, [id]));
+					const stay = new Set([...has().filter((x) => x !== id), ...pending.add].flatMap((x) => all[x]?.packages ?? []).concat(o.record().recipe?.packages ?? []));
+					const marked = (await ops.unfinished()).filter((p) => /^r[iHU]$/.test(p.status) && owned.has(p.name) && !stay.has(p.name) && !stay.has(p.name.split(":")[0]!));
+					allowed = [...new Set([...names, ...marked.map((p) => p.name)])];
+					pending = { ...pending, removing: allowed, audit: [...new Set([...pending.audit, ...allowed])] };
+					await keep({ change: pending });
+				}
 				await ops.resumeRemoval(names, allowed, part);
 			} else {
 				if (ops.removePlan) {

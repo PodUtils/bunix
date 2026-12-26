@@ -11,6 +11,7 @@ import type { Note } from "../disks.ts";
 import type { GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
 import { finish, unfinished, type Finish } from "./left.ts";
+import { RESUME } from "./resume.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -117,14 +118,11 @@ printf '%s\\n' "$plan" | awk '$1 == "Remv" {print $2}'`;
 	}
 
 	async resumeRemoval(names: string[], allowed: string[], part: (n: number) => void): Promise<void> {
-		const half = await this.unfinished();
-		const scope = new Set(allowed);
-		const marked = half.filter((p) => p.removal && (scope.has(p.name) || scope.has(p.name.split(":")[0]!)));
-		const args = [...new Set([...names, ...marked.map((p) => p.name)])];
-		const plan = await this.removePlan(args);
-		const extra = plan.filter((p) => !scope.has(p) && !scope.has(p.split(":")[0]!) && !scope.has(marked.find((x) => x.name.split(":")[0] === p)?.name ?? ""));
-		if (extra.length) throw new CodedError("guest-refused", `Linux also wants to remove: ${extra.join(", ")}`);
-		await this.run("remove", args, part);
+		if (![...allowed, ...names].every(packageName)) throw new CodedError("guest-refused", "Invalid name in the saved removal.");
+		const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", RESUME, "sh", ...names, "--", ...allowed], timeout: 300_000 });
+		if (r.exitCode !== 0) throw new CodedError("guest-refused", r.stderr.slice(-900));
+		if (r.stdout.trim() === "other") await this.run("remove", names, part);
+		else if (r.stdout.trim() !== "removed") throw new CodedError("guest-silent", "Linux did not confirm the removal.");
 	}
 
 	/** A manual package list can be much longer than a progress line. Read the complete result. */
@@ -151,7 +149,7 @@ printf '%s\\n' "$plan" | awk '$1 == "Remv" {print $2}'`;
 		return finish(this.#machine(), how);
 	}
 
-	unfinished(): Promise<{ name: string; removal: boolean }[]> {
+	unfinished(): ReturnType<typeof unfinished> {
 		return unfinished(this.#machine());
 	}
 

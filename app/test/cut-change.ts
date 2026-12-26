@@ -55,7 +55,7 @@ async function removing(t: Tab, k: number): Promise<void> {
 	const seen = new Set<string>();
 	for (const end = Date.now() + 10 * 60_000; seen.size < k; await sleep(10)) {
 		for (const l of await t.p.evaluate("(document.querySelector('#setup-say pre')?.textContent ?? '').split('\\n').filter(l => /^Removing /.test(l))") as string[]) seen.add(l);
-		if (await page(t) === "ready" || Date.now() > end) throw new Error(`no cut: ${seen.size} lines`);
+		if (await page(t) === "ready" || Date.now() > end || await t.p.locator("#setup .trouble:not([hidden]) button").count()) throw new Error(`no cut: ${seen.size} lines. ${await text(t)}`);
 	}
 }
 
@@ -73,7 +73,8 @@ async function killed(x: Bench): Promise<Tab> {
 async function goOn(x: Bench, t: Tab): Promise<void> {
 	await until(t, "the notice", "!document.getElementById('notice').hidden && /still changing/.test(document.getElementById('notice').innerText)", 10 * 60_000);
 	await t.p.click("#notice-buttons button:text-is('Continue')");
-	await until(t, "the end", "document.getElementById('setup').dataset.page === 'ready'", 15 * 60_000);
+	await until(t, "the end or a refusal", "document.getElementById('setup').dataset.page === 'ready' || !!document.querySelector('#setup .trouble:not([hidden]) button')", 15 * 60_000);
+	x.note(String(await t.p.evaluate("bunix.log.slice(-8).join('\\n')")));
 	x.match(await text(t), /Program changes finished/);
 	await gone(x, t, "after Continue");
 }

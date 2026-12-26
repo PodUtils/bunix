@@ -135,9 +135,19 @@ export async function checkOwnStart(app: Pick<App, "base" | "content">, record: 
 			}, 0);
 			status.textContent = result === "saved" ? "The data disk was saved." : result === "download" ? "Check your downloads for the data disk." : "";
 		} catch (e) {
-			status.textContent = codeOf(e) === "disk-full" ? "There is too little space to save the data disk. Free space and try again."
-				: "The data disk could not be saved. Your original disk is still in this browser.";
-		} finally { busy(false); }
+			const code = codeOf(e);
+			if (code === "disk-none") {
+				detail.textContent = reason;
+				save.hidden = explain.hidden = true;
+				status.textContent = "There is no complete data disk to save.";
+			} else {
+				status.textContent = code === "disk-full" ? "There is too little space to save the data disk. Free space and try again."
+					: "The data disk could not be saved.";
+			}
+		} finally {
+			busy(false);
+			if (save.hidden) choose.focus();
+		}
 	};
 	const home = h("a", { href: "?home" }, "Back to my machines");
 	const dialog = h("dialog", { "aria-labelledby": title.id }, title, detail, canExport && explain, status, h("div", { className: "row" }, choose, canExport && save, home), input);

@@ -427,7 +427,49 @@ async function incompleteDialog(x) {
 	x.eq(await panel.count(), 0, "the dialog closed when the claim ended");
 }
 
+// Setup can leave a disk pointer before its first disk is complete.
+async function unfinishedExport(x) {
+	const tab = await x.tab("delete globalThis.showDirectoryPicker");
+	await tab.waitView("setup");
+	await tab.p.evaluate(async () => {
+		const { checkOwnStart, lockName } = await import("/review-dialog.js");
+		const release = structuredClone(bunix.newest), system = release.system;
+		const part = release.parts[release.systems[system].image];
+		part.own = true;
+		part.tree = "e".repeat(64);
+		const record = { id: "b".repeat(32), system, own: "debian", title: "My Linux" };
+		const root = await (await navigator.storageBuckets.open("web-disk")).getDirectory();
+		await root.getDirectoryHandle("imports", { create: true });
+		let dir = root;
+		for (const name of ["machines-2", record.id, "disks", "main"]) dir = await dir.getDirectoryHandle(name, { create: true });
+		await dir.getFileHandle("current", { create: true });
+		await dir.getDirectoryHandle("c".repeat(32), { create: true });
+		const stop = new AbortController();
+		globalThis.closeReview = () => stop.abort();
+		globalThis.reviewDone = navigator.locks.request(lockName(record.id), () =>
+			checkOwnStart(bunix, record, release, stop.signal)
+				.catch(e => { if (e !== stop.signal.reason) throw e; }));
+	});
+	const panel = tab.p.getByRole("dialog", { name: "Repair My Linux" });
+	const save = panel.getByRole("button", { name: "Save my data disk" });
+	const before = await diskSnapshot(tab, "b".repeat(32));
+	let downloads = 0;
+	tab.p.on("download", () => downloads++);
+	await save.click();
+	await tab.p.waitForFunction(() => !document.querySelector("dialog[open] button.main").disabled);
+	const status = await panel.getByRole("status").innerText();
+	x.note(status);
+	await picture(tab, "own-unfinished-export");
+	x.match(status, /no complete data disk to save/i, "explain why export stopped");
+	x.eq(await save.count(), 0, "no second export is offered");
+	x.eq(downloads, 0, "no download started");
+	x.eq(await diskSnapshot(tab, "b".repeat(32)), before, "the source and temporary directories match");
+	x.ok(await panel.getByRole("button", { name: "Choose a whole copy" }).isEnabled(), "repair is available");
+	await tab.p.evaluate(async () => { closeReview(); await reviewDone; });
+}
+
 await main({
+	"unfinished-export": { options: dialogSite, run: unfinishedExport },
 	"incomplete-dialog": { options: dialogSite, run: incompleteDialog },
 	"unfinished-page": { run: x => unfinishedDisk(x, true) },
 	"unfinished-disk": { options: dialogSite, run: unfinishedDisk },

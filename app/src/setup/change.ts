@@ -50,7 +50,7 @@ export interface ChangeOptions {
 	};
 	stop: AbortSignal;
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present"> & Pick<SetupOps, "unfinished" | "finish"> & Partial<Pick<SetupOps, "removePlan" | "resumeRemoval">>;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "unfinished" | "finish"> & Partial<Pick<SetupOps, "removePlan" | "resumeRemoval">>;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -145,7 +145,11 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		const installed = has();
 		let features = installed;
 		// Of a resumed removal, the record can have lost what Linux still has a part of.
-		const some = () => patient("look at a program", async () => (await ops.present(all[id]!.packages)).length > 0, id);
+		const some = () => patient("look at a program", async () => {
+			if (pending.removing?.length || (await ops.present(all[id]!.packages)).length) return true;
+			const scope = new Set(repairPackages(system, [id]));
+			return (await ops.unfinished()).some((p) => /^r[iHU]$/.test(p.status) && scope.has(p.name));
+		}, id);
 		if (all[id] && (installed.includes(id) || resumed && await some()) && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
 			show(id, "remove");
 			if (await off(id)) features = installed.filter((x) => x !== id);

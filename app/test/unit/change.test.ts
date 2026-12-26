@@ -233,3 +233,11 @@ test("a failed final package query keeps the change for the next visit", async (
 	await w.go({ add: ["code"], remove: [] }).catch(() => {});
 	assert.ok(w.record.change, "a failed query did not confirm that the change finished");
 });
+
+test("a saved removal still runs when dpkg has only a half-installed package", async () => {
+	const change = { add: [], remove: ["python"] };
+	const w = world({ has: [], change, half: [{ name: "python3", removal: true, status: "rH" }] });
+	await w.go(change);
+	assert.ok(w.did.includes("remove python3 git"));
+	assert.ok(w.record.change);
+});

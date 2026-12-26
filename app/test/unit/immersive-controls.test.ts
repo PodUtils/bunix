@@ -150,6 +150,20 @@ test("leave full screen inside a guest dialog that takes the keyboard", { skip: 
 	});
 });
 
+test("discard a shortcut selected for a previous Linux session", { skip: !process.env.CHROME }, async () => {
+	await controls({}, async p => {
+		await p.evaluate("app.typed = { input: keys => received.push(keys) }; mode.settings()");
+		await p.selectOption("#send-keys-list", "Ctrl+Alt+Del");
+		await p.evaluate("app.session = {}");
+		await p.click("#send-keys-row button");
+		assert.deepEqual(await p.evaluate("received"), []);
+		await p.evaluate("mode.settings()");
+		await p.selectOption("#send-keys-list", "Ctrl+Alt+Del");
+		await p.click("#send-keys-row button");
+		assert.deepEqual(await p.evaluate("received"), ["\x1b[3;7~"]);
+	});
+});
+
 test("send only the text the user confirms to the same Linux session", { skip: !process.env.CHROME }, async () => {
 	await controls({}, async p => {
 		const field = p.getByRole("textbox", { name: "Text to send to Linux" });

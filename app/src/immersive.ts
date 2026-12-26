@@ -253,7 +253,7 @@ export class Immersive {
 	}
 
 	#guestKeys(d: HTMLDialogElement): void {
-		const desktop = !el("desktop").hidden;
+		const desktop = !el("desktop").hidden, session = this.#app.session;
 		let row = d.querySelector<HTMLElement>("#send-keys-row");
 		if (!row) {
 			row = document.createElement("p");
@@ -272,6 +272,10 @@ export class Immersive {
 		send.onclick = () => {
 			const chord = GUEST_SHORTCUTS.get(list.value);
 			if (!chord || document.body.dataset.view !== "machine") return;
+			if (!session || session !== this.#app.session) {
+				d.close();
+				return notice("keys", "Select the Linux window, then send the shortcut again.");
+			}
 			d.close();
 			this.#app.desktop.focus();
 			if (el("desktop").hidden && !desktop && chord.terminal !== undefined) {

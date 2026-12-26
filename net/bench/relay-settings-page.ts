@@ -26,6 +26,8 @@ async function restartWith(tab: Tab, relay: string): Promise<void> {
 	await tab.p.evaluate("window.previousMachine = bunix.session.machine");
 	await tab.p.click("#ask-yes");
 	await tab.waitFor("bunix.session?.machine && bunix.session.machine !== window.previousMachine && bunix.session.state === 'running'", 100_000);
+	const visibleNotice = await tab.p.evaluate<string, void>("document.getElementById('notice').hidden ? '' : document.getElementById('notice-text').textContent");
+	assert.doesNotMatch(visibleNotice, /Your Linux is restarting/, "the restart notice clears when the machine runs");
 }
 
 let siteFileReads = 0;

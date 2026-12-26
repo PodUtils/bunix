@@ -95,9 +95,7 @@ export class App {
 		const { relay, file } = relayChoice(readRelay(), this.config);
 		return relay.length > 0 || !!file;
 	}
-	get relay(): string[] {
-		return relayChoice(readRelay(), this.config).relay;
-	}
+	get relay(): string[] { return relayChoice(readRelay(), this.config).relay; }
 	/** The site has a mirror of the Debian archive that a page can read. */
 	get hasMirror(): boolean {
 		return "deb.debian.org" in (this.config.hosts ?? {});
@@ -387,7 +385,8 @@ export class App {
 			if (this.setup.busy) return this.screen?.clear();
 			this.screen?.clear();
 			if (code === "guest-ended") return this.menu.off(words.off);
-			notice("again", code === "guest-fault" ? words.fault : words.restart);
+			if (code === "guest-fault") notice("guest-fault", words.fault);
+			else notice("again", words.restart);
 		});
 		on<Code>("went-back", () => notice("back", words.wentBack));
 		on<Fault>("fail", (f) => { if (!this.setup.busy) this.fail(f); });
@@ -452,6 +451,7 @@ export class App {
 	}
 
 	#state(s: Session, x: string): void {
+		if (x !== "starting") dropNotice("again");
 		if (this.setup.busy) return;
 		if (x === "asleep") cover(words.asleep);
 		else if (x === "saving") cover(words.saving);

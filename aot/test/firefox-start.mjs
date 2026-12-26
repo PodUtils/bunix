@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { prepareProfile, checkPreparedProfile, emptyInitializedProfile, checkProfileBeforeClick } from './firefox-profile.mjs';
 import { dismissWelcome } from './firefox-welcome.mjs';
 import { packRetirement } from './firefox-retirement.mjs';
+import { startWorkerProfile, workerSamples } from './firefox-worker-profile.mjs';
 import { boxCpuSample } from './firefox-box-cpu.mjs';
 import { rendererSample, rendererInterval } from './firefox-renderer-cpu.mjs';
 import { toolbarVisible } from './firefox-toolbar.mjs';
@@ -184,6 +185,13 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     ? await x.b.ctx.browser().newBrowserCDPSession() : null;
   const cpuBefore = cpuSession && await rendererSample(cpuSession, t.p, sampleBox);
   let cpuToolbar;
+  let finishProfile, profileStart;
+  if (process.env.FIREFOX_WORKER_PROFILE === '1') {
+    const workers = t.p.workers().filter(w => new URL(w.url()).pathname.endsWith('/vm-worker.js'));
+    assert.equal(workers.length, 1, 'expected one VM worker in the Firefox tab');
+    profileStart = await now(t);
+    finishProfile = await startWorkerProfile(x.b.ctx.browser(), workers[0].url());
+  }
   if (beforeClick) await beforeClick();
   await t.p.mouse.click(...at, {delay: 75});
   const start = await t.p.evaluate('globalThis.firefoxClick');
@@ -199,6 +207,13 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     })()`);
     windowAt ??= sample.chrome;
     contentAt = sample.content;
+    if (sample.chrome !== null && finishProfile) {
+      const profile = await finishProfile();
+      const stop = await now(t);
+      console.log(JSON.stringify({trial, round, workerProfile: phase,
+        startBoundMs: profileStart - start, stopBoundMs: stop - windowAt, ...workerSamples(profile)}));
+      finishProfile = null;
+    }
     if (sample.chrome !== null && cpuSession) cpuToolbar = await rendererSample(cpuSession, t.p, sampleBox);
     if (sample.chrome !== null && atToolbar) await atToolbar(sample.chrome);
     if (sample.chrome !== null && sampleDir && sampleUntil === 'toolbar') {
@@ -222,6 +237,10 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
       if (process.env.PICTURES) await t.p.screenshot({path: join(process.env.PICTURES, `firefox-${phase}.png`)});
     }
     await sleep(250);
+  }
+  if (finishProfile) {
+    await finishProfile();
+    throw Error('the VM worker profile has no toolbar endpoint');
   }
   if (cpuSession) {
     await cpuSession.detach();

@@ -640,3 +640,13 @@ and the final exit status.
 Use `firefox_baseline.py --visits 3` with the same build, release, base pack
 and expected CPU percentage to check the returned main log. The default
 verifies nine visits.
+
+For a separate diagnostic on the pinned public site, set
+`FIREFOX_WORKER_PROFILE=1` and run `node aot/test/firefox-start.mjs 1 stock`.
+Chromium samples the VM worker at a requested interval of 2 ms from before
+the click until the first observed toolbar. The result gives the number of
+samples with a Wasm frame named `z_erofs_zstd_decompress` on the stack,
+including its callees. It also lists the most frequent leaf functions.
+The clock bounds include profiler setup and collection. Counts describe
+the sampled stacks. Scheduling and profiler overhead prevent a conversion
+to exact elapsed seconds. The scored runs disable worker profiling.

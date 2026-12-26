@@ -33,7 +33,7 @@ const FAULTS: [string, string, string, string, string][] = [
 	["layer", "an open accepts any file", "layer.ts", "if (base.id !== d.#head.base && base.id !== d.#head.next) throw", "if (false) throw"],
 	["layer", "a record is not checked", "pack-file.ts", "|| !checkRecord(k, p, r, this.#seed)) throw damaged(`the data", ") throw damaged(`the data"],
 	["layer", "an old program opens the changes alone", "layer.ts", "segment: spec.segment, refuse: LAYER,", "segment: spec.segment,"],
-	["folder-copy", "an update does not make the checkpoint durable", "folder-copy.ts", "		d.keeper.secure();\n", ""],
+	["folder-copy", "an update does not make the checkpoint durable", "ckpt.ts", "writeFully(f, header, 0);\n\tf.flush();", "writeFully(f, header, 0);"],
 	["folder-copy", "the collector can empty segments during an update", "folder-copy.ts", "	const made: string[] = []", "	f.end();\n	const made: string[] = []"],
 	["folder-copy", "a step back of the disk is not seen", "disk.ts", "if (heads.length === 2 && !fallback && h.line) s.line = h.line;", "s.line = h.line;"],
 	["folder-copy", "a segment that was emptied is the same as before", "segments.ts", "			this.used[s] = this.total[s] = this.deadAt[s] = 0;\n			this.born[s] = this.nextCkpt;\n", "			this.used[s] = this.total[s] = this.deadAt[s] = 0;\n			this.born[s] = 1;\n"],

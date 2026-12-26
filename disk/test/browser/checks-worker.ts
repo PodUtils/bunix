@@ -12,6 +12,7 @@ import { exportDisk, importDisk } from "../../src/image.ts";
 import { openFiles, opfsFiles, opfsHome } from "../../src/opfs.ts";
 import { diskDir, diskHome, listMachines, removeMachine } from "../../src/place.ts";
 import { seglogDisk } from "../../src/unkernel.ts";
+import { plantCopy } from "../checkpoint-copy.ts";
 import { BLOCK, changesIn, dataOf } from "../history.ts";
 
 const MIB = 1048576;
@@ -204,6 +205,23 @@ const checks: Record<string, () => Promise<unknown>> = {
 		must(full - empty < stored + 12 * MIB, `usage grew by ${full - empty} for ${stored} bytes`);
 		must(after - empty <= 8 * MIB, `usage is ${after - empty} more than for an empty disk`);
 		return { emptyMiB: (empty - before) / MIB, fullMiB: (full - before) / MIB, afterMiB: (after - before) / MIB };
+	},
+
+	async "export with a stale checkpoint copy"() {
+		const d = await fresh("stale-copy", 32 * BLOCK);
+		try {
+			const injected = await plantCopy(d, "older");
+			const reader = exportDisk(d).getReader();
+			const first = await reader.read().then(() => "sent data", e => (e as Error).name);
+			must(injected(), "the stale read did not run");
+			must(first === "CorruptDiskError", first);
+			const got = new Uint8Array(BLOCK);
+			await d.read(0, [got]);
+			must(got.every(x => x === 4), "the source block changed");
+			return { error: first, bytesSent: 0, sourceByte: got[0] };
+		} finally {
+			d.close();
+		}
 	},
 
 	async "export and import through the page's channel"() {

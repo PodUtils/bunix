@@ -12,7 +12,7 @@
 // deadAt, state), then 12 bytes for each reference of the map (cluster,
 // location, size in units, mask).
 
-import { readFully, writeFully, type SyncFile } from "./backend.ts";
+import { CorruptDiskError, readFully, writeFully, type SyncFile } from "./backend.ts";
 import type { Codec } from "./codec.ts";
 import { CLUSTER, MAX_SLOTS, UNIT_BITS } from "./format.ts";
 import { IO_BUF, type Store } from "./log.ts";
@@ -106,7 +106,7 @@ class Writer {
 
 const mix = (a: number, b: number): number => Math.imul(a ^ b, 0x9e3779b1) + (a >>> 15) >>> 0;
 
-/** Write checkpoint `id`, without a flush of its file. The log must be in its files and durable. The result is the size. */
+/** Write the new header only after the map on disk matches the live map. */
 export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	const { c, segs, map } = s, dv = c.dv, w = new Writer(s, f, id), refs = newRefs();
 	// Without the free segments at the end whose names are perhaps not durable: then each program, also an older one, sees new files at its start.
@@ -138,8 +138,19 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 	];
 	words.forEach((v, i) => dv.setUint32(p + 4 * i, v, true));
 	dv.setUint32(p, c.hash(p + 4, HEAD - 4, s.seed), true);
-	writeFully(f, c.u8.subarray(p, p + HEAD), 0);
+	const header = c.u8.slice(p, p + HEAD);
 	if (f.getSize() > w.at + 1048576) f.truncate(w.at);
+	f.flush();
+	s.stats.fileFlushes++;
+	const h = parseHead(c, p, s.seed, s.super.uid);
+	if (!h || !decode(s, f, h, true)) throw new CorruptDiskError("the saved checkpoint does not match the live disk");
+	writeFully(f, header, 0);
+	f.flush();
+	s.stats.fileFlushes++;
+	const saved = c.u8.subarray(p, p + HEAD);
+	if (readFully(f, saved, 0) !== HEAD || !header.every((v, i) => v === saved[i])) {
+		throw new CorruptDiskError("cannot read the new checkpoint header");
+	}
 	s.stats.checkpoints++;
 	s.stats.ckptBytes += w.at;
 	s.stats.fileBytes += w.at;
@@ -148,8 +159,12 @@ export function writeCkpt(s: Store, f: SyncFile, id: number): number {
 
 /** The header of a checkpoint file, or null if it is not correct. The caller must look at the version. The buffer at `io` is used. */
 export function readCkptHead(c: Codec, io: number, f: SyncFile, seed: number, uid: string): CkptHead | null {
-	const dv = c.dv, w = (i: number) => dv.getUint32(io + 4 * i, true);
 	if (readFully(f, c.u8.subarray(io, io + HEAD), 0) !== HEAD) return null;
+	return parseHead(c, io, seed, uid);
+}
+
+function parseHead(c: Codec, io: number, seed: number, uid: string): CkptHead | null {
+	const dv = c.dv, w = (i: number) => dv.getUint32(io + 4 * i, true);
 	if (w(1) !== MAGIC || w(6) !== parseInt(uid.slice(8, 16), 16)) return null;
 	if (w(0) !== c.hash(io + 4, HEAD - 4, seed)) return null;
 	return {
@@ -164,12 +179,24 @@ export class CkptRefs {
 	readonly #bytes: Uint8Array;
 	readonly #head: CkptHead;
 
-	/** The checkpoint must be correct: the caller wrote it just now. */
-	constructor(s: Store, f: SyncFile) {
+	/** Check the private copy before the first byte of the export. */
+	constructor(s: Store, f: SyncFile, checkpoint: { size: number; id: number }) {
 		this.s = s;
-		this.#head = readCkptHead(s.c, s.io, f, s.seed, s.super.uid)!;
-		this.#bytes = new Uint8Array(this.#head.bytes);
-		readFully(f, this.#bytes, 0);
+		const bytes = this.#bytes = new Uint8Array(checkpoint.size);
+		if (readFully(f, bytes, 0) !== bytes.length) throw new CorruptDiskError("short checkpoint copy");
+		s.c.u8.set(bytes.subarray(0, HEAD), s.io);
+		const h = parseHead(s.c, s.io, s.seed, s.super.uid);
+		const copy = {
+			read(buf: Uint8Array, { at }: { at: number }): number {
+				const part = bytes.subarray(at, at + buf.length);
+				buf.set(part);
+				return part.length;
+			},
+		};
+		if (!h || h.id !== checkpoint.id || h.bytes !== bytes.length || !decode(s, copy, h, true)) {
+			throw new CorruptDiskError("the checkpoint copy does not match the saved disk");
+		}
+		this.#head = h;
 	}
 
 	*refs(): Generator<{ c: number; loc: number; len: number; mask: number }> {
@@ -198,16 +225,26 @@ export class CkptRefs {
  * usable, and the caller starts again with a new one.
  */
 export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
+	return decode(s, f, h, false);
+}
+
+function decode(s: Store, f: Pick<SyncFile, "read">, h: CkptHead, verify: boolean): boolean {
 	const { c, segs, map, io, inBuf } = s, dv = c.dv, seed = (s.seed ^ h.id) >>> 0;
 	let at = HEAD, have = 0, pos = 0, chain = 0, slot = 0, refs = 0;
-	segs.count = Math.max(segs.count, h.slots);
-	segs.nextCkpt = h.id + 1;
+	const live = newRefs();
+	let cluster = -1, left = 0;
+	if (!verify) {
+		segs.count = Math.max(segs.count, h.slots);
+		segs.nextCkpt = h.id + 1;
+	}
 	for (let i = 0; i < h.chunks; i++) {
 		if (have - pos < CHUNK_HEAD + CHUNK) {
 			c.u8.copyWithin(io, io + pos, io + have);
 			have -= pos;
 			pos = 0;
-			const n = readFully(f, c.u8.subarray(io + have, io + IO_BUF), at);
+			const count = Math.min(IO_BUF - have, h.bytes - at);
+			if (count < 0) return false;
+			const n = readFully(f, c.u8.subarray(io + have, io + have + count), at);
 			at += n;
 			have += n;
 		}
@@ -221,7 +258,13 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 		let q = inBuf;
 		const end = inBuf + n;
 		for (; q < end && slot < h.slots; q += SLOT_BYTES, slot++) {
-			if (slot >= MAX_SLOTS) return false;
+			if (q + SLOT_BYTES > end || slot >= MAX_SLOTS) return false;
+			if (verify) {
+				const word = segs.state[slot] ? segs.born[slot]! * 2 + 1 : segs.absent.has(slot) ? UNSURE : 0;
+				if (dv.getUint32(q, true) !== segs.used[slot] || dv.getUint32(q + 4, true) !== segs.total[slot] ||
+					dv.getUint32(q + 8, true) !== segs.deadAt[slot] || dv.getUint32(q + 12, true) !== word) return false;
+				continue;
+			}
 			segs.used[slot] = dv.getUint32(q, true);
 			segs.total[slot] = dv.getUint32(q + 4, true);
 			segs.deadAt[slot] = dv.getUint32(q + 8, true);
@@ -232,9 +275,19 @@ export function loadCkpt(s: Store, f: SyncFile, h: CkptHead): boolean {
 		}
 		for (; q < end; q += REF_BYTES, refs++) {
 			const k = dv.getUint32(q, true), loc = dv.getUint32(q + 4, true);
-			if (k >= map.clusters || loc >>> UNIT_BITS >= h.slots) return false;
-			map.set(k, dv.getUint16(q + 10, true), loc, dv.getUint16(q + 8, true));
+			if (q + REF_BYTES > end || k >= map.clusters || loc >>> UNIT_BITS >= h.slots) return false;
+			const len = dv.getUint16(q + 8, true), mask = dv.getUint16(q + 10, true);
+			if (verify) {
+				if (!left) {
+					cluster = map.next(cluster + 1);
+					if (cluster < 0) return false;
+					left = map.lookup(cluster, live);
+				}
+				const r = live[--left];
+				if (!r || k !== cluster || loc !== r.loc || len !== r.len || mask !== r.mask) return false;
+			} else map.set(k, mask, loc, len);
 		}
 	}
-	return chain === h.chain && slot === h.slots && refs === h.refs;
+	return chain === h.chain && slot === h.slots && refs === h.refs &&
+		(!verify || !left && map.next(cluster + 1) === -1 && at - have + pos === h.bytes);
 }

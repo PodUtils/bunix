@@ -118,8 +118,7 @@ export class Keeper {
 		if (id >= 2 ** 31 - 1 || s.seq >= 2 ** 48 - 2 ** 32) throw new Error("the disk has no more numbers for checkpoints or records: export it, and import it as a new one");
 		s.flushLog();
 		s.flushCold();
-		// This destroys the older checkpoint, so the newer one must be durable. Its flush is only
-		// now, when the host has written it long ago: until then a cut costs a longer replay, no data.
+		// Keep one durable checkpoint while the other slot changes.
 		this.secure();
 		for (const i of this.collector.dead()) segs.deadAt[i] ||= id;
 		this.reader.forgetWindow();
@@ -127,7 +126,7 @@ export class Keeper {
 		segs.nextCkpt = id + 1;
 		ckpt.id = id;
 		ckpt.slot = slot;
-		ckpt.safe = false;
+		ckpt.safe = true;
 		segs.confirmed = false;
 		this.#ready = false;
 		s.sinceCkpt = 0;
@@ -358,11 +357,11 @@ export class Keeper {
 		return this.#work ??= this.#maintain(idle, pause).finally(() => { this.#work = null; });
 	}
 
-	async #maintain(idle: boolean, pause?: () => Promise<void>): Promise<boolean> {
+	async #maintain(idle: boolean, pause?: () => Promise<void>, retry = true): Promise<boolean> {
 		if (this.closed || this.#making) return false;
 		const s = this.store, seg = s.segBytes, dead = this.holds ? 0 : this.collector.dead().length;
 		// The rest of the reserve is enough to empty one segment, not some of them at the same time.
-		const full = this.space !== "ok";
+		const full = this.space !== "ok", skipped = this.collector.bad.size;
 		const limits: CollectLimits = full ? { ...ONE, segmentPart: idle ? ONE.segmentPart : 0.2 } : idle
 			? { garbageBytes: seg, garbagePart: 0.1, segmentPart: 0.2, victims: 8, ...this.#o.idle }
 			: { garbageBytes: 16 * seg, garbagePart: 0.5, segmentPart: 0.5, victims: 4, ...this.#o.busy };
@@ -379,7 +378,14 @@ export class Keeper {
 			if (isFull(e) || this.closed) return false;
 			if (errorName(e) !== "CorruptDiskError") throw e;
 			this.emit({ type: "error", error: e as Error });
-			return true;
+			// The next step can collect another segment after this one was set aside.
+			if (this.collector.bad.size > skipped) return true;
+			if (!idle || !retry) return false;
+			const seq = s.seq;
+			await (this.#o.delay ?? sleep)(300);
+			// New writes or space recovery take priority over the idle retry.
+			if (s.seq !== seq) return false;
+			return this.#maintain(idle, pause, false);
 		}
 	}
 

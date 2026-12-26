@@ -14,6 +14,8 @@ const WAIT_MS = 4000;
 export interface DohOptions {
 	servers?: readonly string[];
 	fetch?: typeof fetch;
+	/** Ends all lookups for a retired network card. */
+	signal?: AbortSignal;
 }
 
 /** `resolve` of a transport, over HTTPS. The server that answered last is asked first. */
@@ -21,6 +23,7 @@ export function doh(options: DohOptions = {}): Transport["resolve"] {
 	const servers = options.servers ?? RESOLVERS, doFetch = options.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
 	let first = 0;
 	return async (name, family) => {
+		options.signal?.throwIfAborted();
 		const text = btoa(String.fromCharCode(...question(name, family)));
 		const query = text.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 		let last: unknown;
@@ -28,16 +31,20 @@ export function doh(options: DohOptions = {}): Transport["resolve"] {
 			const at = (first + i) % servers.length;
 			let answer: Answer;
 			try {
+				const timeout = AbortSignal.timeout(WAIT_MS);
+				const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 				const response = await doFetch(`${servers[at]}?dns=${query}`, {
-					credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(WAIT_MS),
+					credentials: "omit", referrerPolicy: "no-referrer", signal,
 				});
 				if (!response.ok) throw new Error(`status ${response.status}`);
 				answer = addresses(new Uint8Array(await response.arrayBuffer()), family);
 			} catch (error) {
+				options.signal?.throwIfAborted();
 				if ((error as NetError).code === "ENOTFOUND") throw error;
 				last = error;
 				continue;
 			}
+			options.signal?.throwIfAborted();
 			first = at;
 			return answer;
 		}

@@ -8,3 +8,7 @@ The new machine starts with a new network card. The worker discards frames queue
 If the browser cannot read the relay setting, Linux starts without a relay.
 The page shows a notice. Open the internet settings to save an address or
 clear the field. A cleared setting selects the site relay at the next start.
+
+When Linux starts with a new network card, the worker cancels DNS requests
+from the old card. Saving a relay setting or waking the same card lets its
+current requests finish. A lookup on the new card can start at once.

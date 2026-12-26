@@ -11,7 +11,7 @@ import { wispBackend } from "unkernel-sdk/core/net-wisp.ts";
 import { NetStack } from "unkernel-sdk/core/net.ts";
 import { HostLink } from "../../mem/src/netlink.ts";
 import type { ToNet } from "../../mem/src/net-worker.ts";
-import { canForward, directFetch, doh, forward, guestNet, OPEN_HOSTS, relayTokens, uplinks, wisp, type GuestNet, type Transport, type Uplink, type UplinkState } from "../../net/src/index.ts";
+import { canForward, directFetch, doh, forward, guestNet, NetError, OPEN_HOSTS, relayTokens, uplinks, wisp, type GuestNet, type Transport, type Uplink, type UplinkState } from "../../net/src/index.ts";
 import { noRelay, type Refused } from "./no-relay.ts";
 
 /** Beside ToNet of mem/: the page sets the way out, for the next start of Linux. */
@@ -56,7 +56,8 @@ let direct: ReturnType<typeof directFetch> | null = null, wake: (() => void) | u
 let refused: Refused | null = null, names: boolean | null = null;
 let received = 0, sent = 0, last = "";
 
-let epoch = 0, pending = false;
+let dns: AbortController | undefined;
+let pending = false;
 
 function changed(): void {
 	if (pending) return;
@@ -64,8 +65,8 @@ function changed(): void {
 	setTimeout(() => { pending = false; report(); }, 500);
 }
 
-function resolver(road: number): Transport["resolve"] {
-	const lookup = doh();
+function resolver(signal: AbortSignal): Transport["resolve"] {
+	const lookup = doh({ signal });
 	return async (name, family) => {
 		let works = true;
 		try {
@@ -74,7 +75,7 @@ function resolver(road: number): Transport["resolve"] {
 			works = (e as { code?: string }).code === "ENOTFOUND";
 			throw e;
 		} finally {
-			if (road === epoch && names !== works) { names = works; changed(); }
+			if (!signal.aborted && names !== works) { names = works; changed(); }
 		}
 	};
 }
@@ -96,7 +97,9 @@ function openRoad(r: Road): void {
 	const s = net?.stats();
 	received += (s?.received ?? 0) + (direct?.direct.bytes ?? 0);
 	sent += s?.sent ?? 0;
-	const resolve = resolver(++epoch);
+	dns?.abort(new NetError("ECONNRESET", "the network is closed", "closed"));
+	dns = new AbortController();
+	const resolve = resolver(dns.signal);
 	// NetStack.close() leaves its backend usable. End it while the old card can still send resets.
 	direct?.close?.();
 	peer?.close();

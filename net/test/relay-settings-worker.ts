@@ -21,7 +21,7 @@ const worker = await build({
 
 type Report = { relay: string; sent: number; open: number };
 
-export function routeWorker(relay?: (server: string) => NetBackend, stack = NetStack) {
+export function routeWorker(relay?: (server: string) => NetBackend, stack = NetStack, fetch?: typeof globalThis.fetch) {
 	const connections: { server: string; received: string[] }[] = [];
 	const pending: NetConnectionEvents[] = [];
 	const reports: Report[] = [];
@@ -37,7 +37,7 @@ export function routeWorker(relay?: (server: string) => NetBackend, stack = NetS
 	const scope = {
 		onmessage: (_event: { data: object }) => {},
 		NetStack: ObservedCard, Date, setTimeout, clearTimeout, URL, TextEncoder, TextDecoder, AbortController,
-		AbortSignal, performance, queueMicrotask, Uint8Array, ArrayBuffer, DataView,
+		AbortSignal, btoa, fetch, performance, queueMicrotask, Uint8Array, ArrayBuffer, DataView,
 		clearInterval(timer: ReturnType<typeof setInterval>) { clearInterval(timer); timers.delete(timer); },
 		setInterval(fn: () => void, ms: number) {
 			const timer = setInterval(fn, ms);

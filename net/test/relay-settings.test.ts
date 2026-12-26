@@ -201,3 +201,37 @@ test("wake reports the unconfirmed connection before another timer runs", { time
 	await t.waitFor(() => assert.equal(w.reports.at(-1)?.relay, "on"));
 	assert.equal(w.connections.length, 1);
 });
+
+test("a new network cancels pending DNS while save and wake keep it", { timeout: 5000 }, async t => {
+	const requests: AbortSignal[] = [];
+	const w = routeWorker(undefined, undefined, async (url, init) => {
+		const signal = init!.signal!;
+		requests.push(signal);
+		if (requests.length === 1) {
+			await new Promise<void>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+		}
+		const reply = Buffer.from(new URL(String(url)).searchParams.get("dns")!, "base64url");
+		reply.writeUInt16BE(0x8180, 2);
+		reply.writeUInt16BE(1, 6);
+		const address = Buffer.from("c00c000100010000003c0004c0000201", "hex");
+		return new Response(Buffer.concat([reply, address]));
+	});
+	t.after(() => w.close());
+	w.route(first);
+	w.open();
+	const old = w.card;
+	const pending = old.lookup("old.example");
+	const ended = assert.rejects(pending, { code: "ECONNRESET" });
+	await Promise.resolve();
+	assert.equal(requests.length, 1);
+	w.route(next);
+	w.wake();
+	assert.equal(requests[0]!.aborted, false);
+	w.open();
+	await ended;
+	assert.equal(requests[0]!.aborted, true);
+	await assert.rejects(old.lookup("another.example"), { code: "ECONNRESET" });
+	assert.equal(requests.length, 1, "the old resolver made no more requests");
+	assert.deepEqual(Array.from(await w.card.lookup("fresh.example")), ["192.0.2.1"]);
+	assert.equal(requests.length, 2, "the new resolver answered independently");
+});

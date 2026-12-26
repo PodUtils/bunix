@@ -52,3 +52,28 @@ test("over HTTPS: the next server when one fails, and that one first from then o
 	const missing = doh({ servers: ["https://a.example/", "https://b.example/"], fetch: async () => new Response(hex(`0000 8183 0001 0000 0000 0000 ${ASKED}`)) });
 	await assert.rejects(missing("a.example", 4), { code: "ENOTFOUND" });
 });
+
+test("retiring a resolver cancels a reply whose body is still arriving", async () => {
+	const card = new AbortController();
+	const reading = Promise.withResolvers<void>();
+	let attempts = 0;
+	const lookup = doh({
+		signal: card.signal,
+		fetch: async (_url, init) => {
+			attempts++;
+			const signal = init!.signal!;
+			return new Response(new ReadableStream({
+				pull(controller) {
+					reading.resolve();
+					signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+				},
+			}));
+		},
+	});
+	const reason = new Error("card closed");
+	const ended = assert.rejects(lookup("a.example", 4), err => err === reason);
+	await reading.promise;
+	card.abort(reason);
+	await ended;
+	assert.equal(attempts, 1);
+});

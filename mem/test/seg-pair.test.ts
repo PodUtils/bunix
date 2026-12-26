@@ -42,10 +42,10 @@ async function machine(seed = 23, before?: (disk: number, op: string) => void) {
 	return {
 		get disks() { return disks; },
 		ram, close,
-		async save(n: number, log: (message: string) => void = assert.fail) {
+		async save(n: number, log: (message: string) => void = assert.fail, host = {}) {
 			const seals = disks.map(d => d.snapshotSeal());
 			await Promise.all(seals.map(s => s.done));
-			const meta: SnapMeta = { ...profile, version: 2, savedAt: n, disks: seals.map(s => s.state), host: {} };
+			const meta: SnapMeta = { ...profile, version: 2, savedAt: n, disks: seals.map(s => s.state), host };
 			await retainDiskPoints(file, disks, meta, log);
 			for (const state of meta.disks) assert.ok(state.point);
 			await file.save(data(n), undefined, meta);
@@ -280,4 +280,31 @@ for (const confirmed of [false, true]) test("interrupt both disk checkpoints and
 		t.diagnostic(fault + " " + n + " " + JSON.stringify(counts));
 		counts.previous = counts.next = counts.cold = 0;
 	}
+});
+
+test("a full rotation can retire interrupted disk points after reusing a delta file", async t => {
+	const m = await machine();
+	t.after(m.close);
+	const change = async (i: number) => {
+		for (const d of m.disks) await d.write(0, [data(i)]);
+	};
+	for (let i = 1; i <= 4; i++) {
+		await change(i);
+		// The larger replacement overwrites the metadata of the old delta.
+		await m.save(i, assert.fail, i === 4 ? { text: "x".repeat(PAGE) } : {});
+		// Leave two slots in the first file. Save twice without loading a delta base.
+		if (i >= 2) await m.cut();
+	}
+	assert.equal(await m.recover(), 4);
+	for (let i = 5; i <= 12; i++) {
+		await change(4);
+		m.ram.before = e => { if (e.op === "write") throw noSpace; };
+		await assert.rejects(m.save(i), e => e === noSpace);
+		m.ram.before = undefined;
+		await m.cut();
+		assert.equal(await m.recover(), 4);
+	}
+	await m.save(13);
+	await m.cut();
+	assert.equal(await m.recover(), 13);
 });

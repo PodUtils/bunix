@@ -47,7 +47,18 @@ await main({
 		await until("the explicit HTTP request", async () =>
 			(await t.sh(`grep -Fq 'uri=http://127.0.0.1:18080/navigation-check' ${log}*`)).exitCode === 0, 120_000);
 		console.log("Observed the explicit loopback request.");
+		// A quiet interval alone can also occur with the old layer.
+		const defaults = await t.sh("cat /etc/firefox-esr/web-desktop.js");
+		const lines = defaults.stdout.split("\n").map(line => line.trim());
+		const required = [
+			'pref("browser.region.network.url", "");',
+			'pref("network.captive-portal-service.enabled", false);',
+			'pref("network.connectivity-service.enabled", false);',
+		];
+		const missing = required.filter(line => !lines.includes(line));
+		console.log("Installed startup defaults:", required.length - missing.length, "of", required.length);
 		const unwanted = ["detectportal.firefox.com", "location.services.mozilla.com"];
-		x.eq(background.filter((host) => unwanted.includes(host)), [], "unsolicited portal and region checks");
+		x.eq({ missing, hosts: background.filter(host => unwanted.includes(host)) },
+			{ missing: [], hosts: [] }, "installed Firefox defaults and unsolicited requests");
 	} },
 });

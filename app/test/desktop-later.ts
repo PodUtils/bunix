@@ -88,6 +88,10 @@ const looks = (theme: Theme) => (x: Bench) => asInSetup(x, theme, async () => {
 
 async function remove(x: Bench, readd = false): Promise<void> {
 	const t = await textOnly(x), room = async () => Number(await t.must("apt-get clean; sync; df -Pm / | awk 'NR == 2 { print $3 }'"));
+	const desktop = x.s.main.features!.desktop!;
+	x.eq(x.s.sentOf(desktop.own!.part), 0, "a text-only install downloads no desktop package");
+	if (desktop.layer) x.eq(x.s.sentOf(desktop.layer), 0, "a text-only install downloads no desktop layer");
+	x.eq(await t.must("ps -e -o comm= | grep -Ex 'icewm|pcmanfm|Xorg|Xvfb' || true"), "", "no desktop processes in the text Linux");
 	// A program that the desktop needs too, but the user wanted it before. And one that they install by hand.
 	await t.must("apt-get update -q >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends fonts-dejavu-core sl >/dev/null 2>&1; apt-get clean");
 	await t.must("mkdir -p /var/lib/bunix /usr/share/icons/bunix-local; echo mine >/var/lib/bunix/keep; echo custom >/usr/share/icons/bunix-local/icon-theme.cache");

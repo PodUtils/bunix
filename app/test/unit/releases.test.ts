@@ -3,8 +3,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Content } from "../../src/content.ts";
 import { digestOf, parseRelease, type Digest, type Release } from "../../src/release.ts";
-import { Machines } from "../../src/machines.ts";
-import { describe } from "../../src/image-hash.ts";
 import { releaseFor, releaseWith } from "../../src/releases.ts";
 import { withSelection } from "../../systems/layers.ts";
 import { asRoot, MemCaches, MemDir, release, site } from "./fakes.ts";
@@ -33,25 +31,6 @@ test("what the site does not publish is not found, whatever the list looks like"
 	// The list names a release whose bytes are others.
 	const c = content([now], { ...listed(now), releases: ["e".repeat(64)], images: { [image]: "e".repeat(64) } });
 	await assert.rejects(releaseFor({ image, system: "test" }, now.release, c), { code: "content-missing" });
-});
-
-test("a small backup can use a ready local machine's image on a site that never published it", async () => {
-	const first = await release({ kernel: "first kernel", runtime: "first runtime" }, s => { s.cmdline = "first command line"; });
-	const now = await release({ kernel: "current kernel", runtime: "current runtime" }, s => { s.cmdline = "current command line"; });
-	const current = now.release.systems.test!, data = await describe(new Blob(["local image"])), wanted = { image: data.digest, system: "test" };
-	const machines = new Machines(asRoot(new MemDir())), c = content([now], listed(now));
-	const find = () => releaseFor(wanted, now.release, c, machines);
-	assert.equal(await find(), null, "a small backup cannot supply an unknown image");
-	const whole = releaseWith(data, wanted, first.release)!;
-	const record = await machines.create({ release: whole.release, system: whole.system });
-	assert.equal(await find(), null, "an unfinished import cannot supply the image");
-	await machines.made(record);
-	const found = await find();
-	assert.ok(found, "the whole import left a local image description");
-	const s = found.release.systems[found.system]!, p = found.release.parts[s.image]!;
-	assert.deepEqual([s.image, p.bytes, p.tree, p.chunks], [data.digest, data.bytes, data.tree, data.chunks]);
-	assert.deepEqual([s.kernel, s.runtime, s.cmdline, s.agent], [current.kernel, current.runtime, current.cmdline, current.agent]);
-	assert.equal(await releaseFor(wanted, now.release, c), null, "the site's release list still lacks this image");
 });
 
 test("a release for another version of the page is not used", async () => {

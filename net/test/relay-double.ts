@@ -31,7 +31,6 @@ export class Socket {
 	left: number | null = null;
 	/** The relay takes no more bytes of the page until go(). */
 	stuck = false;
-	rejectWrites = false;
 	#go: (() => void) | null = null;
 	#out!: ReadableStreamDefaultController<ArrayBuffer | string>;
 	#pull: (() => void) | null = null;
@@ -45,10 +44,7 @@ export class Socket {
 		this.closed.catch(() => {});
 		Socket.most = Math.max(Socket.most, ++Socket.pending);
 		if (Socket.frozen || Socket.silent.has(this.url.pathname.split("/")[2]!)) {
-			this.opened = new Promise((_, reject) => options?.signal?.addEventListener("abort", () => {
-				Socket.pending--;
-				reject(new Error("AbortError"));
-			}, { once: true }));
+			this.opened = new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("AbortError"))));
 			this.opened.catch(() => {});
 			return;
 		}
@@ -64,7 +60,6 @@ export class Socket {
 			}, { highWaterMark: 0 });
 			if (Socket.endFrame && this.url.searchParams.get("end") === "frame") this.#out.enqueue('{"type":"hello","end":"frame"}');
 			return { readable, writable: new WritableStream<Uint8Array | string>({ write: async (m) => {
-				if (this.rejectWrites) throw new Error("write failed");
 				if (this.stuck) await new Promise<void>((r) => { this.#go = r; });
 				if (typeof m === "string") this.texts.push(m);
 				else this.got += Buffer.from(m).toString();
@@ -84,10 +79,6 @@ export class Socket {
 			this.#out.enqueue(new Uint8Array(1000).fill(i).buffer);
 		}
 	}
-	/** Frames already at the browser when the relay closes. */
-	frame(data: ArrayBuffer | string): void { this.#out.enqueue(data); }
-	get queuedFrames(): number { return Math.max(0, -(this.#out.desiredSize ?? 0)); }
-
 	/** The link ends with no Close. `half`: the readable side does not say so. */
 	lose(half = false): void {
 		this.#lost(new Error("WebSocketError"));

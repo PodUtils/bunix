@@ -13,11 +13,10 @@ const MACHINE = "lab", NAME = "root";
 
 serveVm({
 	...desktopHooks,
-	options(...args) {
-		const [cfg] = args;
+	options(cfg) {
 		const { profile, record } = cfg.extra as { profile?: boolean; record?: boolean };
 		// To record the code for a pack (web/aot), only the interpreter runs.
-		return { ...desktopHooks.options(...args), profile, ...(record ? { jit: false, packs: { record: true } } : {}) };
+		return { ...desktopHooks.options(cfg), profile, ...(record ? { jit: false, packs: { record: true } } : {}) };
 	},
 	async openData(cfg) {
 		const { dir } = await diskDir({ machine: MACHINE, disk: NAME }, { create: true }), disk = await SegDisk.open(opfsFiles(dir), { name: NAME, machine: MACHINE, create: true });

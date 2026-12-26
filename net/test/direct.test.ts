@@ -112,9 +112,7 @@ test("a body that stops in the middle goes on from its offset", async () => {
 					if (part.length) c.enqueue(new Uint8Array(part)); else c.close();
 				},
 			});
-			const headers = new Headers({ "content-length": String(all.length - from), etag: '"1"' });
-			if (range) headers.set("content-range", `bytes ${from}-${all.length - 1}/${all.length}`);
-			return new Response(body, { status: range ? 206 : 200, headers });
+			return new Response(body, { status: range ? 206 : 200, headers: { "content-length": String(all.length - from), etag: '"1"' } });
 		},
 	});
 	const [ip] = await net.lookup("pkg.example"), guest = new Guest();
@@ -170,8 +168,7 @@ async function stopped(first: Record<string, string>, now: Record<string, string
 					c.enqueue(new Uint8Array(10_000).fill(range ? 66 : 65));
 				},
 			});
-			const headers = { "content-length": String(60_000 - from), ...(range ? { "content-range": `bytes ${from}-59999/60000`, ...now } : first) };
-			const response = new Response(body, { status: range ? 206 : 200, headers });
+			const response = new Response(body, { status: range ? 206 : 200, headers: { "content-length": String(60_000 - from), ...(range ? now : first) } });
 			return Object.defineProperty(response, "url", { value: urls[range ? 1 : 0] });
 		},
 	});
@@ -191,7 +188,7 @@ test("a file that changed during a stop does not become a mix of two files", asy
 		assert.ok(guest.error, JSON.stringify([first, now]));
 		assert.ok(!guest.text.endsWith("0\r\n\r\n"));
 	}
-	for (const same of [{ etag: '"1"' }, { "last-modified": old, date: "Wed, 01 Jan 2025 00:02:00 GMT" }] as Record<string, string>[]) {
+	for (const same of [{ etag: '"1"' }, { "last-modified": old }] as Record<string, string>[]) {
 		const { guest } = await stopped(same, same);
 		assert.deepEqual([guest.error, unchunk(guest.text.slice(guest.text.indexOf("\r\n\r\n") + 4)).length], [null, 60_000]);
 	}
@@ -273,7 +270,7 @@ test("no datagram and no ping goes to an address that this page did not give", a
 
 test("a date proves nothing when the first answer came in the minute of the change", async () => {
 	mock.timers.enable({ apis: ["Date"], now: Date.parse("Wed, 01 Jan 2025 00:00:30 GMT") });
-	const same = { "last-modified": "Wed, 01 Jan 2025 00:00:00 GMT", date: "Wed, 01 Jan 2025 00:00:30 GMT" }, wait = stopped(same, same);
+	const same = { "last-modified": "Wed, 01 Jan 2025 00:00:00 GMT" }, wait = stopped(same, same);
 	await ticks(100);
 	mock.timers.tick(120_000);
 	const { guest } = await wait;

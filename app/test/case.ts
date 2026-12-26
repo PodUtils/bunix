@@ -3,8 +3,6 @@
 // its own profile, and the runner says what failed with the logs of the page.
 
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
 import { drop } from "../../mem/test/leftovers.ts";
 import type { Options } from "../serve.ts";
 import { Tools } from "./fsck.ts";
@@ -24,13 +22,8 @@ export class Bench {
 		this.s = new TestSite({ ...o, first: (req, res, path) => this.tools.first(req, res, path) || (o.first?.(req, res, path) ?? false) });
 	}
 
-	/**
-	 * Start (or start again) the browser with the profile of this case. After a
-	 * kill Edge opens the old tabs by itself, and then the machine is in one of
-	 * them. A case that wants that says it, and takes visit() of site.ts.
-	 */
-	async browser({ restores = false, ...o }: Parameters<typeof Chrome.launch>[1] & { restores?: boolean } = {}): Promise<Chrome> {
-		if (!restores) rmSync(join(this.dir, "Default/Sessions"), { recursive: true, force: true });
+	/** Start (or start again) the browser with the profile of this case. */
+	async browser(o: Parameters<typeof Chrome.launch>[1] = {}): Promise<Chrome> {
 		return this.b = await Chrome.launch(this.dir, o);
 	}
 
@@ -41,7 +34,8 @@ export class Bench {
 	/** Open the page and start the golden machine, with no setup. */
 	async first(init = ""): Promise<Tab> {
 		const t = await this.tab(init);
-		await t.make();
+		await t.waitView("setup");
+		await t.p.evaluate("void bunix.first()");
 		return t;
 	}
 
@@ -62,11 +56,7 @@ export class Bench {
 	}
 }
 
-/** What a case throws when it met its known fault and nothing else. */
-export class KnownFault extends Error {}
-
-/** `known`: a fault that is not repaired yet, in words. The case must meet it: when it does not, the case is red, and the mark has to go. */
-export type Case = { options?: Options; known?: string; run: (x: Bench) => Promise<void> };
+export type Case = { options?: Options; run: (x: Bench) => Promise<void> };
 
 /** Run the cases that the command line names, or all. */
 export async function main(cases: Record<string, Case>): Promise<void> {
@@ -83,9 +73,7 @@ export async function main(cases: Record<string, Case>): Promise<void> {
 		await x.s.start();
 		try {
 			await x.browser();
-			const met = await c.run(x).then(() => null, (e) => { if (c.known && e instanceof KnownFault) return e; throw e; });
-			if (c.known && !met) throw new Error(`the known fault did not show, so this case needs its mark no more: ${c.known}`);
-			if (met) console.log(`KNOWN ${n}: ${c.known}: ${met.message}`);
+			await c.run(x);
 			console.log(`PASS ${n} (${((Date.now() - t0) / 1000).toFixed(0)} s)${x.notes.map((l) => `\n     ${l}`).join("")}`);
 			await x.b.close();
 			drop(x.dir);

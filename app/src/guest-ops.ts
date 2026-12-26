@@ -10,9 +10,7 @@
 //                  the guest has undone it, and the machine goes on
 //   resume()       after a start from a saved machine. The network of the guest
 //                  is always the one from before: each page gives it the same
-//                  addresses. A new lease would only write to the disk. The
-//                  far ends of its connections went with the page before, and
-//                  a program would wait minutes for them: they end at once
+//                  addresses. A new lease would only write to the disk
 //   identity()     once, in a copy of the golden machine. If it fails, nobody
 //                  may use the copy
 //   stop()         a power off, with a clean disk
@@ -29,8 +27,7 @@ export interface Ran {
 	exitCode: number | null;
 }
 /** Run a program as the administrator of the guest. */
-/** `look`: the page itself asks how Linux is. That is no use of the machine, and its result is worth no save. */
-export type Run = (file: string, args: string[], timeout: number, look: boolean) => Promise<Ran>;
+export type Run = (file: string, args: string[], timeout: number) => Promise<Ran>;
 
 export type Op = "ready" | "checkpoint" | "suspend" | "resume" | "identity" | "stop" | "template";
 
@@ -45,8 +42,6 @@ export interface Answer {
 	kernel?: string;
 	cpus?: number;
 	memoryMiB?: number;
-	/** resume: so many connections to the outside ended. */
-	ended?: number;
 }
 
 /** The program has its own limit, and 30 s more to undo a step. A guest that hangs needs this one. */
@@ -70,7 +65,7 @@ export class GuestOps {
 	async #ask(op: Op, options: string[] = []): Promise<Answer> {
 		const limit = this.#agent.limits[op];
 		if (limit === undefined) return { op, ok: true, ms: 0, faults: [] };
-		const r = await this.#run(this.#agent.path, ["--limit", String(limit), ...options, op], (limit + MORE_S) * 1000, op === "resume" || op === "ready");
+		const r = await this.#run(this.#agent.path, ["--limit", String(limit), ...options, op], (limit + MORE_S) * 1000);
 		try {
 			const a = JSON.parse(r.stdout.trimEnd().split("\n").at(-1)!) as Answer;
 			if (a.op === op && typeof a.ok === "boolean" && (!a.ok || r.exitCode === 0)) return a;
@@ -95,8 +90,8 @@ export class GuestOps {
 	async suspend(): Promise<void> {
 		await this.#must("suspend");
 	}
-	resume(): Promise<Answer> {
-		return this.#must("resume", ["--same-network", ...(this.#agent.abilities?.includes("new-link") ? ["--new-link"] : [])]);
+	async resume(): Promise<void> {
+		await this.#must("resume", ["--same-network"]);
 	}
 	async identity(mac: string): Promise<void> {
 		if (!this.can("identity")) throw new CodedError("guest-refused", "the system cannot give a copy a new identity");

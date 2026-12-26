@@ -17,8 +17,7 @@ import { chooser } from "./choose.ts";
 import { SetupOps } from "./guest.ts";
 import { desktopVersion } from "./bring.ts";
 import { changes, look, type Here } from "./here.ts";
-import { busy, finish, unfinished, whole } from "./left.ts";
-import { repairPackages } from "./repair-list.ts";
+import { busy, unfinished, whole } from "./left.ts";
 import { featureWords, list, systemWords, text } from "./words.ts";
 import { DARK, packageFile } from "./work.ts";
 import { dropNotice, el, notice, show } from "../ui.ts";
@@ -67,16 +66,6 @@ export class Programs {
 			notice("programs", change.moved ? text.programs.moved : text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
 			return;
 		}
-		const m = session.machine;
-		const prior = [...new Set([...layered, ...session.record.recipe?.features ?? []])];
-		const missing = prior.filter((id) => !features.includes(id));
-		const stay = new Set([...repairPackages(session.system, features), ...session.record.recipe?.packages ?? []]);
-		const allowed = repairPackages(session.system, missing).filter((p) => !stay.has(p) && !stay.has(p.split(":")[0]!));
-		if (m && allowed.length && canChange(session.system)) {
-			const names = await finish(m, "look", allowed).catch((e: Error) => (this.app.note(e.message), ""));
-			if (this.app.session !== session || session.record.change) return;
-			if (names.trim()) return this.#askLeft(session, names.trim().split("\n"));
-		}
 		if (!this.can) return;
 		await this.#follow(session).catch((e: Error) => this.app.note(`programs: ${e.message}`));
 		const desktop = features.includes("desktop") || layered.includes("desktop");
@@ -97,30 +86,6 @@ export class Programs {
 		app.record = session.record;
 		app.look.machine(session.record);
 		app.desktop.reset();
-	}
-
-	#askLeft(session: Session, names: string[]): void {
-		const t = text.programs, m = session.machine;
-		if (!m || this.app.session !== session || session.record.change) return;
-		notice("programs", t.leftovers(list(names)), [{ text: t.finish, run: async () => {
-			if (this.app.session !== session || session.machine !== m || session.record.change) return;
-			notice("programs", t.repairing);
-			try {
-				await finish(m, "remove", names);
-				const half = await unfinished(m);
-				if (half.some((p) => names.includes(p.name))) throw new Error("Linux still reports an unfinished package.");
-				if (!await m.sync()) throw new Error("Linux could not save the repair.");
-				if (this.app.session !== session) return;
-				this.app.note("programs: repaired what a cut change left");
-				if (half.length) notice("programs", t.unfinished(list(half.map((p) => p.name))));
-				else dropNotice("programs");
-			} catch (e) {
-				this.app.note(String(e));
-				if (this.app.session === session) notice("programs", "Repair failed. " + (e as Error).message, [
-					{ text: "Check again", run: () => this.start(session) },
-				]);
-			}
-		} }], t.notNow);
 	}
 
 	async open(): Promise<void> {
@@ -226,7 +191,7 @@ export class Programs {
 			const had = !!session.record.features?.includes("desktop");
 			// Only what the disk says from now on explains a fault of this change.
 			roomOf(session).take();
-			const { left, failed, kept, stayed, unfinished: open } = await runChange({
+			const { left, failed, kept, stayed, retained, unfinished: open } = await runChange({
 				system: { ...session.system, features: { ...session.system.features, ...all } }, record: () => session.record, machine: () => session.machine, set: (x) => session.set(x), stop: stop.signal, pause,
 				desktop: pack?.feature,
 				file: (d) => packageFile(app.content, packageRelease?.parts[d] ? packageRelease : session.release, d),
@@ -247,6 +212,7 @@ export class Programs {
 			if (had !== !!session.record.features?.includes("desktop")) app.desktop.reset();
 			const names = (ids: string[]) => list(ids.map((id) => featureWords(id).title));
 			const notes = [
+				...(retained?.length ? [`Packages kept by apt: ${list(retained)}.`] : []),
 				...(kept?.length ? [`Still installed: ${names(kept)}.`] : []),
 				...(stayed?.includes("?") ? [t.noRecord] : stayed?.length ? [t.stayed(list(stayed))] : []),
 				...(change.update && left.includes("desktop") ? [t.notUpdated] : left.length ? [text.ready.missing(names(left))] : []),

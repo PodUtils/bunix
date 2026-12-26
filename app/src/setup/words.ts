@@ -272,8 +272,6 @@ const EN = {
 		noRecord: "The programs that came with the desktop are still in Linux, because it has no record of which ones they were.",
 		goOn: "Continue",
 		repairing: "Linux is repairing a program change that was interrupted. This can take a minute or two.",
-		leftovers: (what: string) => `Linux has packages marked for removal from an earlier program choice. Finish configuring Linux and remove these packages? ${what}. Your settings stay on disk.`,
-		finish: "Finish removing",
 		busy: (who: string) => `Another program in Linux is installing or removing software (${who}). This page waits until it is done. Finish it in the terminal.`,
 		halfBefore: (what: string) => `Linux has a package that isn't set up completely: ${what}. If this doesn't work, that can be why. In the terminal, "sudo dpkg --configure -a" says what is wrong.`,
 		unfinished: (what: string) => `Still not finished: ${what}.`,

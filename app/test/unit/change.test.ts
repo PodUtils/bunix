@@ -19,7 +19,7 @@ test("a change removes first what needs another one, and adds what is needed fir
 	assert.deepEqual(packagesOnlyOf(all, "python", ["python", "code"]), ["python3"], "git stays for the other one");
 });
 
-function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean ; half?: { name: string; removal: boolean; status?: string }[]; /** What the record says, when it differs from Linux. */ record?: string[]; removePlan?: (names: string[]) => Promise<string[]> } = {}) {
+function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean ; half?: { name: string; removal: boolean; status?: string }[]; /** What the record says, when it differs from Linux. */ record?: string[]; removePlan?: (names: string[]) => Promise<string[]>; resumeRemoval?: (names: string[], allowed: string[]) => Promise<{ retained: string[]; stayed: string[] }> } = {}) {
 	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
 	const machine = { sync: async () => true }, there = new Set((o.has ?? []).flatMap((id) => all[id]!.packages));
 	let record = {
@@ -48,9 +48,10 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 			file: async () => new Uint8Array(),
 			ops: {
 				removePlan: o.removePlan,
+				resumeRemoval: o.resumeRemoval,
 				can: () => true,
 				install: async (f) => (await w.run("install", f.packages)).packages!,
-				finish: async (how) => (did.push(`finish ${how}`), ""),
+				finish: async () => (did.push("finish cut"), ""),
 				unfinished: async () => { w.beforeGuest("audit"); return (o.half ?? []).map((p) => ({ status: "rH", ...p })); },
 				order: async (program) => void did.push(program.join(" ")),
 				update: async () => void (await w.run("install", ["update"])),
@@ -267,4 +268,13 @@ test("each removal is first saved with the names apt plans to take", async () =>
 		const first = w.writes.find((x) => x.change?.remove[0] === id);
 		assert.deepEqual(first?.change?.removing, names);
 	}
+});
+
+test("later saved removals cannot adopt a new apt plan", async () => {
+	const change = { add: [], remove: ["python", "code"], removing: ["python3"] };
+	const called: string[][] = [];
+	const w = world({ change, has: ["python", "code"], removePlan: async () => ["new-orphan"],
+		resumeRemoval: async (_names, allowed) => { called.push(allowed); return { retained: [], stayed: [] }; } });
+	await w.go(change);
+	assert.deepEqual(called, [["python3"], ["gcc"]]);
 });

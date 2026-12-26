@@ -11,8 +11,8 @@ import type { Note } from "../disks.ts";
 import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
 import { AUTOREMOVE, before, bring, cleanMarks, desktopVersion, free, heal, INSTALL, LinuxSpaceError, newer, removal } from "./bring.ts";
-import { finish, unfinished, type Finish } from "./left.ts";
-import { RESUME, RESUME_DESKTOP } from "./resume.ts";
+import { finish, unfinished } from "./left.ts";
+import { RESUME } from "./resume.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -112,7 +112,7 @@ for p do
   grep -Fxq -- "\${p%%:*}" /usr/lib/podos/image-packages || set -- "$@" "$p"
 done
 [ "$#" -gt 0 ] || exit 0
-plan=$(apt-get -s --auto-remove remove -- "$@")
+plan=$(apt-get -s -o APT::Get::Purge=false --auto-remove remove -- "$@")
 manual=$(apt-mark showmanual)
 removing=$(printf '%s\\n' "$plan" | awk '$1 == "Remv" {print $2}')
 asked=$(printf '%s\\n' "$@" | sed 's/:.*//')
@@ -131,17 +131,33 @@ printf '%s\\n' "$removing" | awk -v manual="$manual" -v asked="$asked" '
 		return removing;
 	}
 
-	async resumeRemoval(names: string[], allowed: string[], part: (n: number) => void): Promise<string[]> {
-		if (![...allowed, ...names].every(packageName)) throw new CodedError("guest-refused", "Invalid name in the saved removal.");
+	/** Stream dpkg output so a tab can show progress before the command ends. */
+	async resumeRemoval(names: string[], allowed: string[], part: (n: number) => void): Promise<{ retained: string[]; stayed: string[] }> {
+		if (![...names, ...allowed].every(packageName)) throw new CodedError("guest-refused", "Invalid package name.");
+		let reply = "", detail = "", fault: Code = "guest-refused";
+		const retained: string[] = [];
 		const m = this.#machine(), desktop = names.includes("bunix-desktop");
 		if (desktop) await cleanMarks(m);
-		const program = desktop ? removal("/bin/sh", ["-c", RESUME_DESKTOP, "sh", names.join(" "), ...allowed])
-			: { file: "/bin/sh", args: ["-c", RESUME, "sh", ...allowed] };
-		const r = await m.exec({ ...program, timeout: 300_000 });
-		if (r.exitCode !== 0) throw new CodedError("guest-refused", r.stderr.slice(-900));
-		if (r.stdout.trim() === "other") return (await this.run("remove", names, part)).stayed ?? [];
-		if (r.stdout.trim() !== "removed") throw new CodedError("guest-silent", "Linux did not confirm the removal.");
-		return desktop ? free(m) : [];
+		const args = ["-c", RESUME, "sh", ...names, "--", ...allowed];
+		const program = desktop ? removal("/bin/sh", args) : { file: "/bin/sh", args };
+		const end = await stream(m, { ...program, silence: 300_000 }, (fd, line) => {
+			const progress = fd === 1 && /^(dlstatus|pmstatus):.*?:([0-9.]+):/.exec(line);
+			if (progress) {
+				const value = Math.min(1, Number(progress[2]) / 100);
+				if (Number.isFinite(value)) part(value);
+			} else if (fd === 1 && line.startsWith("keep ")) retained.push(line.slice(5));
+			else if (fd === 1) reply = line;
+			else {
+				detail = (detail + "\n" + line).slice(-1200);
+				if (/no space left|not enough free space/i.test(line)) fault = "disk-full";
+				else if (fault === "guest-refused" && /could not resolve|temporary failure resolving|could not connect|connection (refused|timed out)/i.test(line)) fault = "content-offline";
+				this.onLine(line);
+			}
+		});
+		if (end.code !== 0 || end.silent) throw new CodedError(fault, detail.trim() || "Linux could not finish the removal.");
+		if (reply === "other") return { retained, stayed: (await this.run("remove", names, part)).stayed ?? [] };
+		if (reply !== "done") throw new CodedError("guest-silent", "Linux did not confirm the removal.");
+		return { retained, stayed: desktop ? await free(m) : [] };
 	}
 
 	/** A manual package list can be much longer than a progress line. Read the complete result. */
@@ -209,8 +225,8 @@ printf '%s\\n' "$removing" | awk -v manual="$manual" -v asked="$asked" '
 	}
 
 	/** What a cut left is finished, before anything else (left.ts). */
-	finish(how: Finish): Promise<string> {
-		return finish(this.#machine(), how);
+	finish(): Promise<string> {
+		return finish(this.#machine());
 	}
 
 	unfinished(): ReturnType<typeof unfinished> {

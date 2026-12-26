@@ -28,6 +28,7 @@ export interface Change {
 	stayed?: string[];
 	/** The work was cut because this Linux moved to another tab. */
 	moved?: boolean;
+	retained?: string[];
 }
 
 export function planChange(all: Record<string, Feature>, has: string[], wants: string[]): Change {
@@ -70,6 +71,7 @@ export interface Changed {
 	failed: string[];
 	kept?: string[];
 	stayed?: string[];
+	retained?: string[];
 	/** Packages of this change that are not finished. The change stays in the record, and can go on. */
 	unfinished?: string[];
 }
@@ -113,7 +115,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 	};
 	if (!resumed) pending = await prepare(pending, has());
 	await keep({ change: pending });
-	if (resumed && (change.add.length || change.remove.length)) await ops.finish("cut");
+	if (resumed && (change.add.length || change.remove.length)) await ops.finish();
 	const of = change.add.length + change.remove.length + (change.update ? 1 : 0);
 	let n = 0;
 	const show = (id: string, what: "add" | "remove" | "test" | "update") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
@@ -142,24 +144,26 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 		let went = true;
 		return (!names.length || await changeGuest("remove", id, async () => {
 			const before = await ops.present(names);
-			if (resumed && id === change.remove[0] && ops.resumeRemoval) {
+			if (ops.resumeRemoval) {
 				let allowed = pending.removing;
+				if (!allowed && !resumed && ops.removePlan) {
+					allowed = await ops.removePlan(names);
+				}
 				if (!allowed) {
 					// Old records hold the program ID only. Include only its marked packages.
 					const owned = new Set(repairPackages(system, [id]));
 					const stay = new Set([...has().filter((x) => x !== id), ...pending.add].flatMap((x) => all[x]?.packages ?? []).concat(o.record().recipe?.packages ?? []));
 					const marked = (await ops.unfinished()).filter((p) => /^r[iHU]$/.test(p.status) && owned.has(p.name) && !stay.has(p.name) && !stay.has(p.name.split(":")[0]!));
 					allowed = [...new Set([...names, ...marked.map((p) => p.name)])];
+				}
+				if (!pending.removing) {
 					pending = { ...pending, removing: allowed, audit: [...new Set([...pending.audit, ...allowed])] };
 					await keep({ change: pending });
 				}
-				stayed.push(...await ops.resumeRemoval(names, allowed, part));
+				const result = await ops.resumeRemoval(names, allowed, part);
+				stayed.push(...result.stayed);
+				if (result.retained.length) pending = { ...pending, retained: [...new Set([...pending.retained ?? [], ...result.retained])] };
 			} else {
-				if (ops.removePlan && !pending.removing) {
-					const removing = await ops.removePlan(names);
-					pending = { ...pending, removing, audit: [...new Set([...pending.audit, ...removing])] };
-					await keep({ change: pending });
-				}
 				stayed.push(...(await ops.run("remove", names, part)).stayed ?? []);
 			}
 			went = !before.length || (await ops.present(names)).length < before.length;
@@ -195,7 +199,8 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 			else if (!installed.includes(id)) features = [...installed, id];
 		}
 		if (features.includes(id)) kept.push(id);
-		pending = await prepare({ ...pending, remove: pending.remove.slice(1), removing: undefined, kept: [...kept], ...(stayed.length ? { stayed: [...stayed] } : {}) }, features);
+		pending = { ...pending, remove: pending.remove.slice(1), removing: undefined, kept: [...kept], ...(stayed.length ? { stayed: [...stayed] } : {}) };
+		if (!resumed) pending = await prepare(pending, features);
 		await keep({ features, change: pending });
 	}
 	if (change.update) {
@@ -231,8 +236,13 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 	// "Finished" is what the package manager shows, and nothing less.
 	const half = await ops.unfinished();
 	const ours = new Set(pending.audit);
-	const open = half.filter((p) => ours.has(p.name) || ours.has(p.name.split(":")[0]!)).map((p) => p.name);
+	const retained = new Set(pending.retained);
+	// A fully installed dependency can have a separate, queued user removal.
+	const open = half.filter((p) => {
+		const base = p.name.split(":")[0]!;
+		return (ours.has(p.name) || ours.has(base)) && !(p.status === "ri" && (retained.has(p.name) || retained.has(base)));
+	}).map((p) => p.name);
 	await keep({ change: open.length ? pending : undefined });
 	view.part(1);
-	return { left, failed, ...(kept.length ? { kept } : {}), ...(stayed.length ? { stayed } : {}), ...(open.length ? { unfinished: open } : {}) };
+	return { left, failed, ...(pending.retained?.length ? { retained: pending.retained } : {}), ...(kept.length ? { kept } : {}), ...(stayed.length ? { stayed: [...stayed] } : {}), ...(open.length ? { unfinished: open } : {}) };
 }

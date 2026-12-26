@@ -143,9 +143,9 @@ export class SetupWork implements Work {
 		stop?.throwIfAborted();
 		const s = this.session = this.o.begin(this.record, this.o.release, fresh, { newest: null, cold: true, auto: false, background: this.#idle, ...o });
 		// Linux waits without a word when the disk cannot be written: the disk says it, and the page must.
-		const disk = this.#disk = new DiskControl(diskRef(this.record.id));
-		disk.onReport = (r) => {
-			if (r.type === "space" && r.state !== "low") this.o.full?.(r.state === "ok" ? null : () => void disk.retry().catch((e: Error) => this.o.log(e.message)));
+		const full = this.o.full, disk = this.#disk = full ? new DiskControl(diskRef(this.record.id)) : null;
+		if (full && disk) disk.onReport = (r) => {
+			if (r.type === "space" && r.state !== "low") full(r.state === "ok" ? null : () => void disk.retry().catch((e: Error) => this.o.log(e.message)));
 		};
 		s.addEventListener("stats", (e) => { if (this.session === s) this.#stats((e as CustomEvent<MachineStats>).detail); });
 		this.#answered = new Promise<void>((resolve, reject) => {
@@ -313,6 +313,8 @@ export class SetupWork implements Work {
 	/** Setup is over. The session belongs to the page now: when Linux ends, it starts again by itself. */
 	over(): void {
 		this.session = null;
+		this.#disk?.close();
+		this.#disk = null;
 	}
 
 	/** It resolves when no write of the session is on its way. */

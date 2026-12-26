@@ -6,6 +6,7 @@
 // flush. So the code here makes a small set of files once and never deletes
 // or renames them while a machine runs.
 
+import { CodedError } from "./codes.ts";
 import { opfsFiles } from "../../disk/src/opfs.ts";
 
 /** The part of FileSystemSyncAccessHandle that this project uses. */
@@ -136,4 +137,15 @@ export function writeFull(f: SyncFile, buf: Uint8Array, at: number): void {
 		if (k <= 0) throw new Error(`short write at ${at + n}`);
 		n += k;
 	}
+}
+
+/** A read that stops inside the file says nothing about the validity of the save. */
+export function readSnapshot(f: SyncFile, buf: Uint8Array, at: number): boolean {
+	try {
+		if (readFull(f, buf, at)) return true;
+		if (at + buf.length > f.getSize()) return false;
+	} catch (cause) {
+		throw new CodedError("disk-failed", "cannot read the saved memory", { cause });
+	}
+	throw new CodedError("disk-failed", "the read stopped inside the saved memory file");
 }

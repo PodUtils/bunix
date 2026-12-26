@@ -17,7 +17,7 @@ import { fetchRest } from "./prefetch.ts";
 import { SaveActivity } from "./vm-activity.ts";
 import { GuestLink } from "./netlink.ts";
 import { imageDisk, sdkDisk } from "./vm-disks.ts";
-import { ResumeError, unhex } from "./vm-error.ts";
+import { checkRestoreRead, ResumeError, unhex } from "./vm-error.ts";
 import { retainDiskPoints, openRecoveryPoint } from "./disk-points.ts";
 import { prepareColdBoot, restoreMemory, withBootHandles } from "./vm-snapshot.ts";
 import { SnapFile, type LoadStats } from "./snapfile.ts";
@@ -178,8 +178,8 @@ export class Vm {
 				hooks.started?.(vm, restore !== undefined);
 				return vm;
 			} catch (e) {
+				checkRestoreRead(e);
 				const f = faultOf(e);
-				// Without memory a boot does not work either, and the saved machine is good when the user has closed something.
 				if (!restore || how === "resumed" && (f.code === "no-memory" || f.code === "snapshot-other-cpus")) throw e;
 				// The next worker takes the save before this one, if there is one. Another fault can be one of this moment:
 				// the save goes when the boot after this has shown that it runs.

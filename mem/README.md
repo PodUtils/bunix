@@ -190,7 +190,10 @@ order. A head that matches all live disks needs no stored disk map. It checks ea
 against all live disks, including the rule for protected writes.
 It loads RAM from the head whose disk views passed. If every candidate
 is refused, the newest head stays selected and the live disks stay open.
-A storage read error stops startup. If a valid pair requires a different
+A storage read error stops startup. A read that returns zero before the
+end of a complete slot, metadata block or frame is a storage error.
+Keep the file intact. Retry when the storage works again.
+If a valid pair requires a different
 CPU count and no compatible pair can start, startup refuses the change.
 The refusal leaves the live disk and its retained views intact.
 

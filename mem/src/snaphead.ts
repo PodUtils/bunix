@@ -11,7 +11,7 @@
 // save for another release, so nobody takes it for an empty file.
 
 import type { Codec } from "./codec.ts";
-import { readFull, writeFull, type SyncFile } from "./files.ts";
+import { readSnapshot, writeFull, type SyncFile } from "./files.ts";
 
 export const SLOT = 4096;
 /** The first byte after the heads. */
@@ -76,7 +76,7 @@ function sane(h: Head, size: number, features: number): boolean {
 /** The head in slot `n`. Null: there is none, or it is damaged. */
 export function readSlot(f: SyncFile, codec: Codec, n: number): Head | "foreign" | null {
 	const buf = new Uint8Array(SLOT), dv = new DataView(buf.buffer);
-	if (!readFull(f, buf, n * SLOT)) return null;
+	if (!readSnapshot(f, buf, n * SLOT)) return null;
 	if (dec.decode(buf.subarray(0, 8)) !== MAGIC) return buf.subarray(0, 8).some((x) => x) ? "foreign" : null;
 	const sum = dv.getBigUint64(24, true), len = dv.getUint32(16, true);
 	dv.setBigUint64(24, 0n, true);
@@ -114,5 +114,5 @@ export function emptySlot(f: SyncFile, slot: number): boolean {
 	const at = slot * SLOT, size = f.getSize();
 	if (size <= at) return true;
 	const buf = new Uint8Array(Math.min(SLOT, size - at));
-	return readFull(f, buf, at) && buf.every(b => b === 0);
+	return readSnapshot(f, buf, at) && buf.every(b => b === 0);
 }

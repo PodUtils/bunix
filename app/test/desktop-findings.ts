@@ -293,6 +293,13 @@ async function tabs(x: Bench, removing = false): Promise<void> {
 		x.eq(await b.must("apt-mark showmanual lxterminal icewm pcmanfm"), "lxterminal", "the user's manual selection");
 		x.eq(await b.must("dpkg-query -W -f '${db:Status-Abbrev} ${Package}\\n' bunix-desktop lxterminal icewm pcmanfm 2>/dev/null | awk '$1 == \"ii\" {print $2}'"), "lxterminal", "only the chosen program stays");
 		x.match(await text(b), /Still in Linux, because you installed them yourself: lxterminal\./);
+		// A later package with the same name is a new choice of the user.
+		await b.must(`set -e
+mkdir -p /tmp/local-pkg/DEBIAN
+printf 'Package: icewm\\nVersion: 1\\nArchitecture: all\\nMaintainer: Test <test@example.org>\\nDescription: Local package\\n' >/tmp/local-pkg/DEBIAN/control
+dpkg-deb -b /tmp/local-pkg /tmp/local.deb
+dpkg -i /tmp/local.deb`);
+		x.eq(await b.must("apt-mark showmanual icewm"), "icewm", "the package installed by hand is manual");
 	}
 }
 

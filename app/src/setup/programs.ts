@@ -16,7 +16,7 @@ import { asking, Messages, pause, TroubleBox } from "./asking.ts";
 import { choose, entry, singles } from "./choices.ts";
 import { chooser } from "./choose.ts";
 import { SetupOps } from "./guest.ts";
-import { desktopVersion, heal } from "./bring.ts";
+import { cleanMarks, desktopVersion, heal } from "./bring.ts";
 import { changes, look, type Here } from "./here.ts";
 import { busy, finish, unfinished, whole } from "./left.ts";
 import { featureWords, list, systemWords, text } from "./words.ts";
@@ -73,6 +73,7 @@ export class Programs {
 				await heal(m).catch(failed);
 			}
 			const said = await finish(m, change ? "cut" : "look").catch(failed);
+			if (change?.remove.includes("desktop")) await cleanMarks(m).catch(failed);
 			if (this.app.session !== session) return;
 			if (change) {
 				dropNotice("programs");

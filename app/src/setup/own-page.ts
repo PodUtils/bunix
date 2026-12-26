@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 // The two pages of "Use your own Linux": what it takes, and what it does.
 
+import { diskDir } from "../../../disk/src/place.ts";
 import { codeOf } from "../../../mem/src/codes.ts";
-import type { MachineRecord } from "../machines.ts";
+import { diskRef, type MachineRecord } from "../machines.ts";
 import type { App } from "../main.ts";
 import { part, type Release } from "../release.ts";
 import { onFiles, saveFile } from "../store.ts";
@@ -107,15 +108,17 @@ export async function checkOwnStart(app: Pick<App, "base" | "content">, record: 
 	stop.throwIfAborted();
 	if (!fault) return;
 
+	// Setup can stop after the data disk exists. Offer export unless the disk is known to be absent.
+	const canExport = await diskDir(diskRef(record.id)).then(() => true, e => codeOf(e) !== "disk-none");
+	stop.throwIfAborted();
 	const name = record.title || record.name || system.title;
 	const volume = fault.index ? `System layer ${fault.index}` : "The base system image";
 	const title = h("h2", { id: "own-repair-title" }, `Repair ${name}`);
-	const detail = h("p", {}, `${volume} is ${fault.reason}. Choose a whole copy of this Linux to repair its system files. Your current data disk stays in place.`);
+	const detail = h("p", {}, `${volume} is ${fault.reason}. Choose a whole copy of this Linux to repair its system files.`, canExport && " Your current data disk stays in place.");
 	const status = h("p", { role: "status" });
 	const input = h("input", { type: "file", accept: ".bunix", hidden: true });
 	const choose = h("button", { className: "main", onclick: () => input.click() }, "Choose a whole copy");
 	const save = h("button", { className: "plain" }, "Save my data disk");
-	const canExport = record.state === "ready";
 	const explain = h("p", {}, "Without a whole copy, you can save the data disk. This needs temporary space in this browser. Extract data.img from the tar file and open it with an ext4 reader. Look under distros for your Linux, then open its upper folder.");
 	const busy = (working: boolean) => { choose.disabled = save.disabled = working; };
 	save.onclick = async () => {

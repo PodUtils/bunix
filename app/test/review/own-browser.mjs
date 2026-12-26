@@ -115,6 +115,7 @@ async function resumeMissing(x) {
 	const dialog = back.p.getByRole("dialog", { name: "Repair " + title });
 	await dialog.waitFor({ timeout: 20_000 });
 	x.match(await dialog.innerText(), /base system image is missing/i, "name the missing private base");
+	x.eq(await dialog.getByRole("button", { name: "Save my data disk" }).count(), 0, "no export before a data disk exists");
 	await dialog.getByRole("link", { name: "Back to my machines" }).press("Enter");
 	await back.waitView("home");
 	x.eq(await back.p.textContent("#home-first-name"), title, "return to the saved setup");

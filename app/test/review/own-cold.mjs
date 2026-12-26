@@ -13,7 +13,7 @@ import { main } from "../case.ts";
 import { Tab } from "../site.ts";
 
 // Start at the maker's checked output. The normal storage worker writes the volumes.
-async function imported(x, tab) {
+async function startSetup(x, tab) {
 	const dir = process.env.REVIEW_VOLUMES;
 	const info = JSON.parse(readFileSync(join(dir, "result.json"), "utf8"));
 	await tab.p.evaluate(() => {
@@ -60,6 +60,11 @@ async function imported(x, tab) {
 		void bunix.open(record).catch(e => { globalThis.reviewError = String(e); });
 		return record.id;
 	}, { system, release, setup, own: info.id, title: info.title });
+	return { id, volumes };
+}
+
+async function imported(x, tab) {
+	const { id, volumes } = await startSetup(x, tab);
 	await tab.waitFor("globalThis.reviewError || document.body.dataset.view === 'problem' || document.getElementById('setup').dataset.page === 'ready'", 180_000);
 	x.eq(await tab.p.evaluate("globalThis.reviewError ?? document.getElementById('setup').dataset.page"), "ready", "imported Linux finished setup");
 	await tab.p.click("#setup button.main");
@@ -225,6 +230,66 @@ async function cold(x, mode, choose = false) {
 	if (offered) x.ok(readHome, "the offered fallback opens the ordinary user's saved home");
 }
 
+async function checkExport(x, tab, id, sum) {
+	const panel = tab.p.locator("dialog[open]");
+	const beforeExport = await diskSnapshot(tab, id);
+	const file = tab.p.waitForEvent("download", { timeout: 120_000 });
+	await panel.getByRole("button", { name: "Save my data disk" }).click();
+	const dir = join(x.dir, "export");
+	mkdirSync(dir);
+	const archive = join(dir, "export.tar");
+	await (await file).saveAs(archive);
+	x.eq(execFileSync("tar", ["-tf", archive], { encoding: "utf8" }).trim(), "data.img", "one data disk in the archive");
+	execFileSync("tar", ["-xf", archive, "-C", dir, "data.img"], { timeout: 60_000 });
+	const bytes = readGuestFile(join(dir, "data.img"), "/home/user/after-backup");
+	x.eq(bytes.length, 8192, "exported file size");
+	x.eq(createHash("sha256").update(bytes).digest("hex"), sum.split(" ")[0], "exported user bytes");
+	x.eq(await diskSnapshot(tab, id), beforeExport, "export preserved the source bytes and removed its temporary directory");
+	x.note("GNU tar extracted data.img. An ext4 reader read the current 8192-byte user file before any repair.");
+}
+
+// Call the component under the same lock as startup to test it without the page hook.
+async function openRecoveryDialog(tab, id) {
+	return tab.p.evaluate(async id => {
+		const { checkOwnStart, lockName } = await import("/review-dialog.js");
+		const record = await bunix.machines.get(id), release = await bunix.machines.release(id);
+		globalThis.reviewDone = navigator.locks.request(lockName(id), () =>
+			checkOwnStart(bunix, record, release, new AbortController().signal));
+	}, id);
+}
+
+async function unfinishedDisk(x, publicPage = false) {
+	const tab = await x.tab();
+	await tab.waitView("setup");
+	await tab.p.evaluate(() => {
+		const change = bunix.machines.change.bind(bunix.machines);
+		bunix.machines.change = (...args) => {
+			if (args[1].setup?.state === "saving") {
+				globalThis.reviewCut = true;
+				return new Promise(() => {});
+			}
+			return change(...args);
+		};
+	});
+	const { id, volumes } = await startSetup(x, tab);
+	await tab.waitFor("globalThis.reviewCut", 180_000);
+	const sum = await tab.must("head -c 8192 /dev/urandom > ~/after-backup && sync && sha256sum ~/after-backup", "user");
+	x.ok(await tab.p.evaluate("bunix.session.machine.sync()"), "the guest disk was flushed");
+	x.b.kill("browser");
+	await x.b.gone();
+	await x.browser();
+	const back = await Tab.open(x.b, { url: x.s.url + "?new" }, "delete globalThis.showDirectoryPicker");
+	await back.waitView("setup");
+	await change(back.p, volumes[0].tree, "missing");
+	x.eq(await back.p.evaluate(async id => (await bunix.machines.get(id)).state, id), "making", "setup did not finish");
+	if (publicPage) await back.p.goto(x.s.url + "?m=" + id);
+	else await openRecoveryDialog(back, id);
+	const panel = back.p.getByRole("dialog", { name: /repair/i });
+	await panel.waitFor();
+	x.eq(await panel.getByRole("button", { name: "Save my data disk" }).count(), 1, "offer the existing disk during setup");
+	await checkExport(x, back, id, sum);
+}
+
 /** Repair a private volume from a backup that predates the user's file. */
 async function repairFromBackup(x, pageFault, { openDialog = false, saveData = false } = {}) {
 	const tab = await x.tab("delete globalThis.showDirectoryPicker");
@@ -261,12 +326,7 @@ async function repairFromBackup(x, pageFault, { openDialog = false, saveData = f
 			// The page owner supplies the startup call. Test the dialog separately from that entry point.
 			back = await Tab.open(x.b, { url: x.s.url + "?new" }, "delete globalThis.showDirectoryPicker");
 			await back.waitView("setup");
-			await back.p.evaluate(async id => {
-				const { checkOwnStart, lockName } = await import("/review-dialog.js");
-				const record = await bunix.machines.get(id), release = await bunix.machines.release(id);
-				globalThis.reviewDone = navigator.locks.request(lockName(id), () =>
-					checkOwnStart(bunix, record, release, new AbortController().signal));
-			}, id);
+			await openRecoveryDialog(back, id);
 		} else back = await Tab.open(x.b, address, saveData ? "delete globalThis.showDirectoryPicker" : "");
 		try {
 			await back.waitFor("document.querySelector('dialog[open]') || document.body.dataset.view === 'problem' || globalThis.bunix?.session?.state === 'running'");
@@ -286,22 +346,7 @@ async function repairFromBackup(x, pageFault, { openDialog = false, saveData = f
 			await picker.setFiles(file);
 		};
 		if (openDialog) await picture(back, "own-" + pageFault);
-		if (saveData) {
-			const beforeExport = await diskSnapshot(back, id);
-			const file = back.p.waitForEvent("download", { timeout: 120_000 });
-			await panel.getByRole("button", { name: "Save my data disk" }).click();
-			const dir = join(x.dir, "export");
-			mkdirSync(dir);
-			const archive = join(dir, "export.tar");
-			await (await file).saveAs(archive);
-			x.eq(execFileSync("tar", ["-tf", archive], { encoding: "utf8" }).trim(), "data.img", "one data disk in the archive");
-			execFileSync("tar", ["-xf", archive, "-C", dir, "data.img"], { timeout: 60_000 });
-			const bytes = readGuestFile(join(dir, "data.img"), "/home/user/after-backup");
-			x.eq(bytes.length, 8192, "exported file size");
-			x.eq(createHash("sha256").update(bytes).digest("hex"), sum.split(" ")[0], "exported user bytes");
-			x.eq(await diskSnapshot(back, id), beforeExport, "export preserved the source bytes and removed its temporary directory");
-			x.note("GNU tar extracted data.img. An ext4 reader read the current 8192-byte user file before any repair.");
-		}
+		if (saveData) await checkExport(x, back, id, sum);
 		if (openDialog || saveData) {
 			await choose({ name: "incomplete.bunix", mimeType: "application/octet-stream", buffer: Buffer.from("incomplete") });
 			await back.p.getByRole("status").filter({ hasText: /copy is damaged/i }).waitFor();
@@ -356,6 +401,8 @@ const dialogSite = { first(_req, res, path) {
 } };
 
 await main({
+	"unfinished-page": { run: x => unfinishedDisk(x, true) },
+	"unfinished-disk": { options: dialogSite, run: unfinishedDisk },
 	"save-data-page": { run: x => repairFromBackup(x, "missing", { saveData: true }) },
 	"save-data": { options: dialogSite, run: x => repairFromBackup(x, "missing", { openDialog: true, saveData: true }) },
 	"repair-dialog": { options: dialogSite, run: x => repairFromBackup(x, "damaged", { openDialog: true }) },

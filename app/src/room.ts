@@ -5,7 +5,7 @@
 
 import type { DiskReport } from "../../disk/src/control.ts";
 
-/** A word of the disk about its room. A page without drive limits sends none: then the drive of Linux itself was full. */
+/** The disk reports its own limit or a full browser store. Linux reports its filesystem separately. */
 export interface LimitNote {
 	what: string;
 	state: "reached" | "full" | "ok" | "refused";

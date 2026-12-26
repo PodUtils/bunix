@@ -186,7 +186,7 @@ export class Content {
 	 * file, or with wrong bytes, is passed over at once. After wrong bytes the
 	 * site is asked one time more without the HTTP cache. When no place has it,
 	 * all are asked again after pauses that grow, but not without internet.
-	 * `once`: the caller has another way.
+	 * `true`: the caller has another way. `"damaged"`: the package already had a fresh download.
 	 */
 	async #from<T>(take: (place: string, init: RequestInit) => Promise<T>, once: boolean | "damaged" = false): Promise<T> {
 		if (!line.waits) heard();

@@ -33,7 +33,7 @@ export interface Patience {
 
 /** Faults that pass without the user: the line, or a server. */
 export const PASSES: Code[] = ["content-offline", "content-missing"];
-/** A server that answers, and says each time that it does not have the file or sends wrong bytes: after this many times the user must know. */
+/** Limit automatic retries when a server cannot supply the file. Damaged content needs a decision. */
 const WAITS = 8, TRIES = 3;
 
 /** Null: the user goes on without it (`optional`, which can depend on the fault). It rejects only when `stop` is aborted. */

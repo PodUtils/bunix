@@ -92,6 +92,14 @@ dependencies that the installation brought (`/var/lib/bunix/desktop-brought`)
 and that nothing else needs. What the user asked apt for stays, and the page
 names it. `node app/test/desktop-findings.ts byhand` checks it.
 
+If another apt process holds the lock, setup names the process and waits.
+If a package is half configured, setup shows its name. If installing the
+desktop needs removal of another package, apt refuses the change.
+If the downloaded desktop package is damaged, setup gets a fresh copy.
+If that copy is also damaged, choose "Try again" or leave out the desktop.
+Run `node app/test/desktop-apt.ts lock half conflict damaged had` to check
+these cases and the record of packages that the desktop must keep.
+
 The update comes with a new version of bunix only, and only for the image that
 the package was tried with. A Linux on another image gets none.
 `node app/test/desktop-later.ts update update-cut` checks it with `OLD_SITE`.

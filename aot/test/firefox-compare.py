@@ -204,11 +204,9 @@ def measurements(rows, trial, digest=None, selected=False, require_tab_memory=Fa
 def triplet(site, trial, digest, selected, pair):
     print(f"Pair {pair}, {trial} on {site.name}.", flush=True)
     env = dict(os.environ, OUT=str(site), FIREFOX_TAB_MEMORY="1")
-    env.pop("FIREFOX_COMPARE_PACK", None)
-    env.pop("FIREFOX_RENDERER_CPU", None)
-    env.pop("FIREFOX_BOX_CPU", None)
-    env.pop("FIREFOX_WORKER_SCHED", None)
-    env.pop("FIREFOX_WORKER_PROFILE", None)
+    for key in ("COMPARE_PACK", "RENDERER_CPU", "BOX_CPU", "WORKER_SCHED", "WORKER_PROFILE",
+                "SAMPLES", "SAMPLE_UNTIL", "DIAG", "FIRST_ROUND"):
+        env.pop("FIREFOX_" + key, None)
     if digest:
         env["FIREFOX_COMPARE_PACK"] = digest
     cmd = ["node", str(Path(__file__).with_name("firefox-start.mjs")), "1", trial]
@@ -298,6 +296,15 @@ def main():
             raise ValueError("mismatched site, browser or guest RAM in pair")
         rows.append(results)
     summary(rows)
+    # The main runner retains the final tables after it removes the detailed browser log.
+    print("| Pair | First setting | Launch | Control toolbar ms | Trial toolbar ms |")
+    print("| ---: | --- | --- | ---: | ---: |")
+    for number, pair in enumerate(rows, start=1):
+        first = "trial" if next(iter(pair)) else "control"
+        for phase in ("first", "second", "return"):
+            control = pair[False].times[phase]["toolbar"]
+            trial_ms = pair[True].times[phase]["toolbar"]
+            print(f"| {number} | {first} | {phase} | {control} | {trial_ms} |")
 
 
 if __name__ == "__main__":

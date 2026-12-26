@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// The saved machine: the pages in use, compressed, and the host state that belongs to them. It is in two files, and a save never writes over
-// the one before it. Two slots name the full save and its deltas.
-// Flush and check the body before publishing the alternate head. A later save
-// may reclaim its predecessor after the selected head and file names are durable.
-
+// Two files keep the current save and its replacement. Each has two head slots.
 import { type Codec, PAGE } from "./codec.ts";
 import { CodedError, codeOf } from "./codes.ts";
 import { openWait, writeFull, type FileDir, type SyncFile } from "./files.ts";
@@ -223,6 +219,12 @@ export class SnapFile {
 		// Keep the newer body when rotation needs its file. Write a full image after it.
 		const latest = newest(this.#saves);
 		const keep = base ? cur : latest?.f === f ? latest : undefined;
+		if (!keep && f.getSize()) {
+			// A stale slot over a replaced body would stop disk point collection.
+			f.truncate(0);
+			f.flush();
+			this.#saves = this.#saves.filter(s => s.f !== f);
+		}
 		const start = keep ? keep.head.meta + keep.head.metaBytes : DATA;
 		const part: Part = { id: randomId(), at: start, frames: 0, end: start }, seq = ++this.#seq;
 		const st: SaveStats = { pages: 0, freePages: 0, zeroPages: 0, samePages: 0, live: 0, bytes: 0, size: 0, ms: 0, flushMs: 0, verifyMs: 0, named: false };
@@ -278,7 +280,6 @@ export class SnapFile {
 		this.#unsure = false;
 		this.#own = true;
 		this.#flushed.add(f);
-		// Only an append preserves the other slot and its body.
 		this.#saves = [{ f, slot, head }, ...this.#saves.filter((s) => s.f !== f || keep && s.slot !== slot)];
 		this.#known = now;
 		this.#proved = quick ? null : head;

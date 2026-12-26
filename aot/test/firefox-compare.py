@@ -253,7 +253,11 @@ def main():
     p.add_argument("--click-digest", help="SHA-256 of c/DIGEST/firefox.wasm on the test site")
     p.add_argument("--control", choices=("stock", "saved-desktop"), help="control for the saved-window trial")
     p.add_argument("--pairs", type=int, default=9)
+    p.add_argument("--first-pair", type=int, default=1,
+                   help="number of the first pair when splitting a measurement across orders")
     args = p.parse_args()
+    if args.first_pair < 1:
+        p.error("give a positive starting pair number")
     if args.pairs < 1:
         p.error("give a positive pair count")
     if (args.trial == "pack") != (args.extra is not None):
@@ -281,7 +285,7 @@ def main():
     candidate = "stock" if args.extra else args.trial
     rows = []
     identities = {}
-    for pair in range(1, args.pairs + 1):
+    for pair in range(args.first_pair, args.first_pair + args.pairs):
         results = {}
         for on in ([False, True] if pair % 2 else [True, False]):
             trial = candidate if on else control
@@ -295,11 +299,16 @@ def main():
         if a[2:] != b[2:] or (not args.extra and a != b):
             raise ValueError("mismatched site, browser or guest RAM in pair")
         rows.append(results)
+    for setting in (False, True):
+        build, release, browser, guest_mib = identities[setting]
+        print("Pair identity " + json.dumps({"setting": "trial" if setting else "control",
+              "build": build, "release": release, "browser": browser, "guestMiB": guest_mib,
+              "candidate": digest}))
     summary(rows)
     # The main runner retains the final tables after it removes the detailed browser log.
     print("| Pair | First setting | Launch | Control toolbar ms | Trial toolbar ms |")
     print("| ---: | --- | --- | ---: | ---: |")
-    for number, pair in enumerate(rows, start=1):
+    for number, pair in enumerate(rows, start=args.first_pair):
         first = "trial" if next(iter(pair)) else "control"
         for phase in ("first", "second", "return"):
             control = pair[False].times[phase]["toolbar"]

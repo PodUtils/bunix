@@ -716,3 +716,10 @@ interval. Both give the CPU quota at the sample boundaries, VM thread
 execution, run queue delay and cgroup throttling. Use the sample offsets
 to bound alignment with the visible paint. Throttling can overlap run
 queue delay. Compare the same launch phase on slow and fast installations.
+
+To split three timed pairs across three measurement orders, run one pair
+in each order. Pass `--pairs 1 --first-pair N` to
+`aot/test/firefox-compare.py` with N set to 1, 2 and 3. Pair 2 starts
+with the extra setting. Keep the two identity rows and the individual
+toolbar rows. Check the identities and CPU limits across all three orders
+before taking medians.

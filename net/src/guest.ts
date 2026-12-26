@@ -5,6 +5,7 @@
 // guest about each end, reset and error.
 
 import { Names } from "./names.ts";
+import { ReadDeadline } from "./read-deadline.ts";
 import { refused } from "./refuse.ts";
 import { NetError, type Channel, type Transport } from "./transport.ts";
 import type { Address, NetBackend, NetConnection, NetConnectionEvents, NetDatagramEvents, NetDatagramSocket } from "./unkernel.ts";
@@ -51,8 +52,6 @@ export interface GuestNet extends NetBackend {
 
 /** A guest that did not read for this long gets a small window again. */
 const LONG_PAUSE_MS = 1000;
-/** Time to read some of the waiting bytes. */
-const DRAIN_MS = 300_000;
 
 interface Shared {
 	changed?: () => void;
@@ -76,8 +75,7 @@ class Stream implements NetConnection {
 	#connected = false;
 	#paused = false;
 	#pausedAt = 0;
-	#drainDue = 0;
-	#drainTimer: ReturnType<typeof setTimeout> | undefined;
+	#drain?: ReadDeadline;
 	#guestEnded = false;
 	#farEnded = false;
 	#endTold = false;
@@ -142,15 +140,12 @@ class Stream implements NetConnection {
 	}
 
 	#waitForReader(): void {
-		if (this.#drainTimer !== undefined) return;
-		this.#drainDue = Date.now() + DRAIN_MS;
-		this.#drainTimer = setTimeout(() => this.#expireReader(), DRAIN_MS);
-		(this.#drainTimer as { unref?: () => void }).unref?.();
+		this.#drain ??= new ReadDeadline(() => this.#expireReader());
 	}
 
 	#clearDrain(): void {
-		clearTimeout(this.#drainTimer);
-		this.#drainTimer = undefined;
+		this.#drain?.cancel();
+		this.#drain = undefined;
 	}
 
 	#expireReader(): void {
@@ -158,7 +153,7 @@ class Stream implements NetConnection {
 	}
 
 	wake(): void {
-		if (this.#drainTimer !== undefined && Date.now() >= this.#drainDue) this.#expireReader();
+		this.#drain?.check();
 	}
 
 	/** Held bytes past the credit. */

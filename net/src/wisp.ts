@@ -11,6 +11,7 @@
 
 import { datagrams, fromBackend } from "./from-backend.ts";
 import { canPace, PacedSocket } from "./paced-socket.ts";
+import { ReadDeadline } from "./read-deadline.ts";
 import { NetError, type Channel, type ChannelEvents, type Link, type LinkState, type Target, type Transport } from "./transport.ts";
 import type { NetBackend, NetConnection } from "./unkernel.ts";
 
@@ -184,6 +185,7 @@ class Stream implements Channel {
 	#early: Uint8Array[] = [];
 	#held: Uint8Array[] = [];
 	#room: number;
+	#drain?: ReadDeadline;
 	#written = 0;
 	#told = 0;
 	#over = false;
@@ -249,8 +251,10 @@ class Stream implements Channel {
 			this.events.data(now);
 		}
 		if (this.#over) return;
-		if (this.#held.length) this.lane?.stop(this);
-		else {
+		if (this.#held.length) {
+			this.#drain ??= new ReadDeadline(() => this.fail(this.#last?.error ?? new NetError("ECONNRESET", "the guest did not read the waiting data", "slow-reader")));
+			this.lane?.stop(this);
+		} else {
 			this.lane?.go(this);
 			if (this.#last) this.#finish(this.#last.error);
 		}
@@ -270,6 +274,8 @@ class Stream implements Channel {
 
 	#leave(): void {
 		this.#over = true;
+		this.#drain?.cancel();
+		this.#drain = undefined;
 		this.#held = [];
 		this.#early = [];
 		clearTimeout(this.#linger);
@@ -281,7 +287,7 @@ class Stream implements Channel {
 		this.#detach(this);
 	}
 
-	fail(error: NetError): void {
+	fail(error: Error): void {
 		if (this.#over) return;
 		this.#conn?.destroy();
 		this.#finish(error);
@@ -295,7 +301,16 @@ class Stream implements Channel {
 		else this.#early.push(bytes);
 	}
 
+	wake(): void {
+		this.#drain?.check();
+	}
+
 	credit(count: number): void {
+		if (count <= 0 || this.#over) return;
+		this.wake();
+		if (this.#over) return;
+		this.#drain?.cancel();
+		this.#drain = undefined;
 		this.#room += count;
 		this.#give();
 	}
@@ -305,7 +320,7 @@ class Stream implements Channel {
 		if (this.#last || this.#over) return;
 		this.#linger = setTimeout(() => {
 			// While a guest of this socket does not read, the rest of the answer and the Close behind it wait in the socket.
-			if (this.#held.length || this.#room <= 0 || this.lane?.stopped) return this.end();
+			if (this.lane?.stopped) return this.end();
 			this.fail(new NetError("ECONNRESET", "Wisp cannot tell the server that the guest ended", "no-half-close"));
 		}, LINGER_MS);
 	}
@@ -439,6 +454,7 @@ export function wisp(options: WispOptions): Transport {
 		},
 		resolve: options.resolve,
 		wake() {
+			for (const stream of all) stream.wake();
 			for (const l of [...lanes]) {
 				if (l.streams.size || l.datagrams) l.probe();
 				else l.close();
@@ -447,7 +463,7 @@ export function wisp(options: WispOptions): Transport {
 		close() {
 			clearTimeout(tidy);
 			say("closed");
-			for (const s of [...all]) if (s.waits) s.fail(new NetError("ECONNRESET", "the network is closed", "closed"));
+			for (const s of [...all]) s.fail(new NetError("ECONNRESET", "the network is closed", "closed"));
 			for (const l of [...lanes]) l.close();
 		},
 	};

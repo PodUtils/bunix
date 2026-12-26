@@ -14,3 +14,8 @@ bytes for five minutes. Reading some of the bytes starts a new five-minute
 period for the rest. If that period ends, the network releases the waiting
 bytes and reports a connection error. The page checks the deadline when it
 wakes. A connection with no unread bytes uses no timer for this limit.
+
+A Wisp socket can also hold bytes that Linux has no room to accept.
+The same five-minute read limit applies there, even when the socket has
+only one reader. A read starts a new period for remaining bytes. A reader
+that blocks another connection on a shared socket still has 15 seconds.

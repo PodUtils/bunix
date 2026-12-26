@@ -428,3 +428,54 @@ test("a lost socket: a reader gets its bytes first, a writer the error at once, 
 	mock.timers.tick(130_000);
 	assert.deepEqual(guest.log, []);
 });
+
+for (const action of ["timer", "wake", "credit"] as const) test("a single Wisp reader with waiting bytes expires on " + action, async () => {
+	const t = transport(1), host = "192.0.2.1", { guest, channel } = connect(t, host, 100);
+	await guest.until(() => guest.log.length === 1);
+	await ticks();
+	mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+	await holder(host).stream(host, 1);
+	await new Promise<void>(resolve => setImmediate(resolve));
+	assert.equal(guest.bytes, 100);
+	mock.timers.tick(299_999);
+	channel.credit(50);
+	mock.timers.tick(299_999);
+	assert.equal(guest.bytes, 150);
+	assert.deepEqual(guest.log, ["connect"]);
+	if (action === "timer") mock.timers.tick(1);
+	else {
+		mock.timers.setTime(Date.now() + 86_400_000);
+		if (action === "wake") t.wake!();
+		else channel.credit(500);
+	}
+	assert.deepEqual(guest.log, ["connect", "error"]);
+	assert.equal((guest.error as NetError).why, "slow-reader");
+	assert.equal(guest.bytes, 150);
+	mock.timers.tick(600_000);
+	assert.deepEqual(guest.log, ["connect", "error"]);
+});
+
+test("a Wisp close with no reply has a deadline even without receive credit", async () => {
+	const { guest, channel } = connect(transport(1), "192.0.2.1", 0);
+	await guest.until(() => guest.log.length === 1);
+	mock.timers.enable({ apis: ["setTimeout"] });
+	channel.end();
+	mock.timers.tick(120_000);
+	assert.equal((guest.error as NetError | null)?.why, "no-half-close");
+});
+
+test("closing Wisp releases unread bytes and disables late credit", async () => {
+	const t = transport(1), host = "192.0.2.1", { guest, channel } = connect(t, host, 100);
+	await guest.until(() => guest.log.length === 1);
+	await ticks();
+	mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+	await holder(host).stream(host, 1);
+	await new Promise<void>(resolve => setImmediate(resolve));
+	assert.equal(guest.bytes, 100);
+	t.close();
+	channel.credit(900);
+	mock.timers.tick(600_000);
+	assert.equal(guest.bytes, 100);
+	assert.equal((guest.error as NetError | null)?.why, "closed");
+	assert.deepEqual(guest.log, ["connect", "error"]);
+});

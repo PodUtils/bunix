@@ -34,11 +34,11 @@ async function lock(x: Bench): Promise<void> {
 	try {
 		await begin(x, t, ["desktop"]);
 		await until(t, "the user sees which program holds the lock", "document.querySelector('#programs-warn:not([hidden])')?.innerText.includes('(apt-get)')", 30_000);
-		x.eq(await t.p.evaluate("bunix.record.change ?? null"), null, "the change waits for apt");
+		x.eq(await t.p.evaluate("bunix.session.record.change ?? null"), null, "the change waits for apt");
 	} finally {
 		await t.must("touch /tmp/apt-end");
 	}
-	await until(t, "setup continues", "!!bunix.record.change || document.querySelector('#setup').dataset.page === 'ready'", 60_000);
+	await until(t, "setup continues", "!!bunix.session.record.change || document.querySelector('#setup').dataset.page === 'ready'", 60_000);
 }
 
 async function half(x: Bench): Promise<void> {

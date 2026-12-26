@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: 0BSD
+// Run on Linux with node --test app/test/repair-scope.ts.
+// Use a private dpkg database. Never run package scripts from the system.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { FINISH, type Finish } from "../src/setup/left.ts";
+
+function guest(t: TestContext, states: Record<string, string>) {
+	const root = mkdtempSync(join(tmpdir(), "repair-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const db = join(root, "var/lib/dpkg");
+	for (const dir of ["updates", "info", "triggers"]) mkdirSync(join(db, dir), { recursive: true });
+	mkdirSync(join(root, "etc"));
+	const records: string[] = [];
+	for (const [name, status] of Object.entries(states)) {
+		const path = "/etc/" + name + ".conf";
+		const fields = ["Package: " + name, "Status: " + status, "Architecture: all", "Version: 1", "Maintainer: Test <test@example.invalid>", "Description: local fixture",
+			"Conffiles:", " " + path + " 00000000000000000000000000000000"];
+		records.push(fields.join("\n") + "\n");
+		writeFileSync(join(db, "info", name + ".list"), path + "\n");
+		writeFileSync(join(db, "info", name + ".conffiles"), path + "\n");
+		writeFileSync(join(root, path), "user settings\n");
+	}
+	writeFileSync(join(db, "status"), records.join("\n"));
+	const bin = join(root, "bin");
+	mkdirSync(bin);
+	for (const [name, command] of Object.entries({
+		dpkg: 'exec /usr/bin/dpkg --force-not-root --root="$ROOT" --log="$ROOT/log" "$@"',
+		"dpkg-query": 'exec /usr/bin/dpkg-query --admindir="$ROOT/var/lib/dpkg" "$@"',
+		pgrep: "exit 1",
+	})) writeFileSync(join(bin, name), "#!/bin/sh\n" + command + "\n", { mode: 0o755 });
+	const run = (mode: Finish) => {
+		const script = FINISH.replaceAll("/var/lib/dpkg/", '"$ROOT"/var/lib/dpkg/');
+		const r = spawnSync("/bin/sh", ["-c", script, "sh", mode], { env: { PATH: bin + ":/usr/sbin:/usr/bin:/sbin:/bin", ROOT: root }, encoding: "utf8", timeout: 10_000 });
+		assert.equal(r.status, 0, r.stderr + r.stdout);
+		return r.stdout.trim();
+	};
+	const markForRemoval = (name: string) => {
+		const file = join(db, "status");
+		const held = "Package: " + name + "\nStatus: hold ok installed";
+		const before = readFileSync(file, "utf8");
+		assert.ok(before.includes(held));
+		writeFileSync(file, before.replace(held, "Package: " + name + "\nStatus: deinstall ok installed"));
+	};
+	return { run, markForRemoval, settings: (name: string) => existsSync(join(root, "etc", name + ".conf")) };
+}
+
+test("a cut page addition preserves configuration from an unrelated terminal removal", (t) => {
+	const g = guest(t, { "terminal-pkg": "deinstall ok installed", "held-pkg": "hold ok installed" });
+	t.diagnostic(g.run("cut"));
+	assert.equal(g.settings("held-pkg"), true);
+	assert.equal(g.settings("terminal-pkg"), true, "the user chose remove and kept the settings");
+});
+
+test("the answer covers only the packages shown in the question", (t) => {
+	const g = guest(t, { "first-pkg": "purge ok installed", "second-pkg": "hold ok installed" });
+	assert.equal(g.run("look"), "first-pkg");
+	// Start another terminal removal after the page asks.
+	g.markForRemoval("second-pkg");
+	t.diagnostic(g.run("remove"));
+	assert.equal(g.settings("second-pkg"), true, "the question did not name this package");
+});
+
+test("a clean installed or held package needs no question", (t) => {
+	const g = guest(t, { "installed-pkg": "install ok installed", "held-pkg": "hold ok installed" });
+	assert.equal(g.run("look"), "");
+	assert.ok(g.settings("installed-pkg") && g.settings("held-pkg"));
+});

@@ -114,7 +114,10 @@ export async function checkOwnStart(app: Pick<App, "base" | "content">, record: 
 	const name = record.title || record.name || system.title;
 	const volume = fault.index ? `System layer ${fault.index}` : "The base system image";
 	const title = h("h2", { id: "own-repair-title" }, `Repair ${name}`);
-	const detail = h("p", {}, `${volume} is ${fault.reason}. Choose a whole copy of this Linux to repair its system files.`, canExport && " Your current data disk stays in place.");
+	const reason = fault.reason === "incomplete"
+		? `${volume} passed the check, but the browser could not finish saving it. Close other tabs that use this Linux, check the free space, then reload this page.`
+		: `${volume} is ${fault.reason}. Choose a whole copy of this Linux to repair its system files.`;
+	const detail = h("p", {}, reason, canExport && " Your current data disk stays in place.");
 	const status = h("p", { role: "status" });
 	const input = h("input", { type: "file", accept: ".bunix", hidden: true });
 	const choose = h("button", { className: "main", onclick: () => input.click() }, "Choose a whole copy");

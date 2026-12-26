@@ -57,7 +57,7 @@ export interface FilesAnswer {
 	hash: Described[];
 	/** The base and the layers, in their order. All of them are in the image store. */
 	volumes: Described[];
-	"check-own": { index: number; digest: string; reason: "missing" | "damaged" } | null;
+	"check-own": { index: number; digest: string; reason: "missing" | "damaged" | "incomplete" } | null;
 	"repair-own": boolean;
 	"save-own-data": true;
 	has: boolean;
@@ -189,8 +189,7 @@ async function checkedVolume(store: ChunkStore, part: Named, repair = false): Pr
 			whole = false;
 		}
 	}
-	// A cut can leave all chunks intact before the final record is durable.
-	return whole && (store.complete || await store.finish(true));
+	return whole;
 }
 
 async function checkOwn(base: Named[], codec: ArrayBuffer): Promise<FilesAnswer["check-own"]> {
@@ -209,6 +208,8 @@ async function checkOwn(base: Named[], codec: ArrayBuffer): Promise<FilesAnswer[
 		const store = await openStore(p, codec);
 		try {
 			if (!await checkedVolume(store, p)) return damaged;
+			// All chunks survived. Another writer or a full drive can delay the final record.
+			if (!store.complete && !await store.finish()) return { index, digest: p.digest, reason: "incomplete" };
 		} finally {
 			store.close();
 		}
@@ -230,7 +231,10 @@ async function repairOwn({ base, file, codec }: FilesOrder & { t: "repair-own" }
 		if (p.own) await navigator.locks.request(`import volume ${placeOf(p)}`, async () => {
 			const store = await openStore(p, codec);
 			try {
-				if (await checkedVolume(store, p, true)) return;
+				if (await checkedVolume(store, p, true)) {
+					if (!store.complete) await store.finish(true);
+					return;
+				}
 				if (store.id?.sha256 === p.digest && store.id.size !== p.bytes) await store.reset({ sha256: p.digest, size: p.bytes });
 				await keepImage(sectionOf(file, section), p, store, true, n => say(done + n));
 			} finally {

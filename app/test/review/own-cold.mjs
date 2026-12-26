@@ -402,7 +402,33 @@ const dialogSite = { first(_req, res, path) {
 	return true;
 } };
 
+// Check the words for the worker result. own-volumes uses a real busy store.
+async function incompleteDialog(x) {
+	const tab = await x.tab();
+	await tab.waitView("setup");
+	await tab.p.evaluate(async () => {
+		const { checkOwnStart, lockName } = await import("/review-dialog.js");
+		const release = structuredClone(bunix.newest), system = release.system;
+		const image = release.systems[system].image;
+		release.parts[image].own = true;
+		const record = { id: "b".repeat(32), system, own: "debian", title: "My Linux" };
+		const content = { bytes: async () => new ArrayBuffer(0), hold: async () => ({ index: 0, digest: image, reason: "incomplete" }) };
+		const stop = new AbortController();
+		globalThis.closeReview = () => stop.abort();
+		globalThis.reviewDone = navigator.locks.request(lockName(record.id), () =>
+			checkOwnStart({ base: bunix.base, content }, record, release, stop.signal)
+				.catch(e => { if (e !== stop.signal.reason) throw e; }));
+	});
+	const panel = tab.p.getByRole("dialog", { name: "Repair My Linux" });
+	await panel.waitFor();
+	x.match(await panel.innerText(), /base system image passed the check.*close other tabs.*free space.*reload/is);
+	await picture(tab, "own-incomplete");
+	await tab.p.evaluate(async () => { closeReview(); await reviewDone; });
+	x.eq(await panel.count(), 0, "the dialog closed when the claim ended");
+}
+
 await main({
+	"incomplete-dialog": { options: dialogSite, run: incompleteDialog },
 	"unfinished-page": { run: x => unfinishedDisk(x, true) },
 	"unfinished-disk": { options: dialogSite, run: unfinishedDisk },
 	"save-data-page": { run: x => repairFromBackup(x, "missing", { saveData: true }) },

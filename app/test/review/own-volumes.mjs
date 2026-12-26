@@ -34,15 +34,19 @@ const staleWorker = buildSync({
 			const c = new Codec(codec);
 			const s = await ChunkStore.open(await opfsDir(placeOf(part), BUCKET), c, { by: listName(c, base64Bytes(part.chunks)) });
 			try {
-				if (mode === "read") {
+				if (mode === "hold") {
+					if (!s.writes) throw new Error("the fixture needs the writer lock");
+					await new Promise(resolve => { onmessage = resolve; postMessage("held"); });
+				} else if (mode === "read") {
 					postMessage(s.complete);
 					return;
-				}
-				s.forget(0);
-				if (mode === "stale") {
-					c.raw.fill(36, 0, s.length(0));
-					if (!s.store(0)) throw new Error("fixture could not write the chunk");
-					await s.finish(true);
+				} else {
+					s.forget(0);
+					if (mode === "stale") {
+						c.raw.fill(36, 0, s.length(0));
+						if (!s.store(0)) throw new Error("fixture could not write the chunk");
+						await s.finish(true);
+					}
 				}
 			} finally {
 				s.close();
@@ -106,7 +110,23 @@ await main({
 			});
 			// The incomplete record survives a cut. The chunk and its entry are still intact.
 			await changeStore("incomplete");
-			const beforeCheck = await changeStore("read"), incomplete = await check(), reopened = await changeStore("read");
+			const beforeCheck = await changeStore("read");
+			const holder = new Worker("/stale-store.js", { type: "module" });
+			let busy;
+			try {
+				await new Promise((resolve, reject) => {
+					holder.onerror = e => reject(new Error(e.message));
+					holder.onmessage = resolve;
+					holder.postMessage({ part: base[1], codec, mode: "hold" });
+				});
+				busy = await check();
+				await new Promise((resolve, reject) => {
+					holder.onerror = e => reject(new Error(e.message));
+					holder.onmessage = resolve;
+					holder.postMessage("release");
+				});
+			} finally { holder.terminate(); }
+			const incomplete = await check(), reopened = await changeStore("read");
 			await changeStore("stale");
 			const stale = await check(), available = await issue("has"), fixed = await repair(whole), after = await check();
 			await changeStore("stale");
@@ -124,11 +144,11 @@ await main({
 				await imports.removeEntry(place, { recursive: true });
 			}
 			const imported = await check();
-			return { beforeCheck, incomplete, reopened, absent, stale, available, imported, fixed, after, missing, initial, damaged, wrong, stillDamaged, repaired, healthy, lost, restored,
+			return { busy, beforeCheck, incomplete, reopened, absent, stale, available, imported, fixed, after, missing, initial, damaged, wrong, stillDamaged, repaired, healthy, lost, restored,
 				current: await (await marker.getFile()).text() };
 		}, { id, base, volumes: data.map(bytes => Array.from(bytes)), whole: copy(data), other: copy([data[0], Buffer.alloc(12288, 77)]) });
 		const fault = (index, reason) => ({ index, digest: base[index].digest, reason });
-		x.eq(seen, { beforeCheck: false, incomplete: null, reopened: true, absent: false, stale: fault(1, "damaged"), available: false, imported: null, fixed: true, after: null, missing: fault(0, "missing"), initial: true, damaged: fault(1, "damaged"), wrong: "disk-other",
+		x.eq(seen, { busy: fault(1, "incomplete"), beforeCheck: false, incomplete: null, reopened: true, absent: false, stale: fault(1, "damaged"), available: false, imported: null, fixed: true, after: null, missing: fault(0, "missing"), initial: true, damaged: fault(1, "damaged"), wrong: "disk-other",
 			stillDamaged: fault(1, "damaged"), repaired: true, healthy: null, lost: fault(1, "missing"), restored: true,
 			current: "written after the backup" }, "only matching private volumes are repaired");
 		x.note("Completed the record for a verified local volume. Detected missing and damaged private volumes. Both repair and a repeated import replaced stale bytes that passed the store checksum. Rejected another image. Kept the current disk marker.");

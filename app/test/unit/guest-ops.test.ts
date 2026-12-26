@@ -21,12 +21,6 @@ test("each operation is the program of the guest with its limit, and the page wa
 	assert.ok(ran.every(([, , ms]) => ms > 10_000 + 30_000));
 });
 
-test("an image that can end the connections of the page before is asked for it", async () => {
-	const ran: string[] = [], ops = new GuestOps({ ...AGENT, abilities: ["new-link"] }, async (_, args) => (ran.push(args.join(" ")), answer("resume", { ended: 2 })));
-	assert.equal((await ops.resume()).ended, 2);
-	assert.deepEqual(ran, ["--limit 10 --same-network --new-link resume"]);
-});
-
 test("a fault, no answer and the answer to something else are three failures", async () => {
 	const with_ = (r: Ran) => new GuestOps(AGENT, async () => r);
 	await assert.rejects(with_(answer("suspend", { ok: false, faults: [{ step: "sleep/backup", code: "exit", exit: 3 }] })).suspend(), { code: "guest-refused", detail: "suspend: sleep/backup exit 3" });

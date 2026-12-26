@@ -75,7 +75,12 @@ async function goOn(x: Bench, t: Tab): Promise<void> {
 	await t.p.click("#notice-buttons button:text-is('Continue')");
 	await until(t, "the end or a refusal", "document.getElementById('setup').dataset.page === 'ready' || !!document.querySelector('#setup .trouble:not([hidden]) button')", 15 * 60_000);
 	x.note(String(await t.p.evaluate("bunix.log.slice(-8).join('\\n')")));
-	x.match(await text(t), /Program changes finished/);
+	const result = await text(t);
+	if (!result.includes("Program changes finished")) {
+		x.note(await t.must("dpkg-query -W -f '${db:Status-Abbrev} ${binary:Package}\\n' | awk '$1 !~ /^([ih]i|.[nc])$/'"));
+		x.note(String(await t.p.evaluate("document.querySelector('#setup-say pre')?.textContent?.slice(-2000) ?? ''")));
+	}
+	x.match(result, /Program changes finished/);
 	await gone(x, t, "after Continue");
 }
 

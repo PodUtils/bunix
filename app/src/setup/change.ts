@@ -23,8 +23,6 @@ export interface Change {
 	stayed?: string[];
 	/** The work was cut because this Linux moved to another tab. */
 	moved?: boolean;
-	/** Remove what earlier removals that were cut have left. */
-	leftovers?: boolean;
 }
 
 export function planChange(all: Record<string, Feature>, has: string[], wants: string[]): Change {
@@ -57,7 +55,7 @@ export interface ChangeOptions {
 	file: (part: string) => Promise<Uint8Array>;
 	/** The desktop package of the release, for `update`. */
 	desktop?: Feature;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "install" | "update"> & Partial<Pick<SetupOps, "heal" | "left" | "settle" | "unfinished">>;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "install" | "update"> & Partial<Pick<SetupOps, "finish" | "heal" | "unfinished">>;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -90,8 +88,11 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 	// This change was begun before and cut. It is finished from its own record:
 	// a program that is half removed is not "there" any more, and still has to go.
 	const resumed = !!o.record().change;
-	let pending: Change = { ...plan, ...(resumed && plan.remove.length ? { leftovers: true } : {}) };
+	let pending: Change = plan;
 	await keep({ change: pending });
+	// Where this does not work, the steps below say why.
+	if (resumed) await ops.heal?.().catch((e: Error) => view.log(`programs: ${e.message}`));
+	await ops.finish?.(resumed ? "cut" : "look").then((said) => resumed && said && view.line(said.slice(-2000)), (e: Error) => view.line(e.message));
 	const of = change.add.length + change.remove.length + (change.update ? 1 : 0);
 	let n = 0;
 	const show = (id: string, what: "add" | "remove" | "test" | "update") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
@@ -143,7 +144,9 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 		n++;
 		const installed = has();
 		let features = installed;
-		if ((resumed || installed.includes(id)) && all[id] && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
+		// Of a resumed removal, the record can have lost what Linux still has a part of.
+		const some = () => patient("look at a program", async () => (await ops.present(all[id]!.packages)).length > 0, id);
+		if (all[id] && (installed.includes(id) || resumed && await some()) && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
 			show(id, "remove");
 			if (await off(id)) features = installed.filter((x) => x !== id);
 			else if (!installed.includes(id)) features = [...installed, id];
@@ -151,15 +154,6 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 		if (features.includes(id)) kept.push(id);
 		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept], ...(stayed.length ? { stayed: [...stayed] } : {}) };
 		await keep({ features, change: pending });
-	}
-	// A cut can leave parts that no program names: the history of apt has them.
-	if (change.leftovers || resumed && change.remove.length) {
-		await patient("remove what a cut left", async () => {
-			const m = machine(), there = await ops.left?.() ?? [];
-			if (there.length) stayed.push(...(await ops.run("remove", there, part))?.stayed ?? []);
-			await ops.settle?.();
-			if (!await m.sync()) throw new CodedError("disk-failed", "the guest disk has not finished writing");
-		}, null);
 	}
 	if (change.update) {
 		n++;
@@ -194,11 +188,11 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 	// "Finished" is what the package manager shows, and nothing less.
 	const half = await ops.unfinished?.().catch((e: Error) => (view.log(`programs: ${e.message}`), [])) ?? [];
 	const ours = new Set([...change.add, ...change.remove].flatMap((id) => all[id]?.packages ?? []));
-	const taking = change.remove.length > 0 || !!change.leftovers;
+	const taking = change.remove.length > 0;
 	const unfinished = half.filter((p) => ours.has(p.name) || taking && p.removal).map((p) => p.name);
 	const broken = half.map((p) => p.name).filter((name) => !unfinished.includes(name));
 	// What the user chose to keep or to leave out is not asked again.
-	await keep({ change: unfinished.length && !kept.length && !left.length ? { ...pending, leftovers: true } : undefined });
+	await keep({ change: unfinished.length && !kept.length && !left.length ? pending : undefined });
 	view.part(1);
 	return { left, failed, ...(kept.length ? { kept } : {}), ...(stayed.length ? { stayed } : {}), ...(unfinished.length ? { unfinished } : {}), ...(broken.length ? { broken } : {}) };
 }

@@ -11,7 +11,7 @@ import type { Note } from "../disks.ts";
 import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
 import { AUTOREMOVE, before, bring, desktopVersion, free, heal, INSTALL, keep, LinuxSpaceError, newer } from "./bring.ts";
-import { leftovers, settle, unfinished } from "./left.ts";
+import { finish, unfinished, type Finish } from "./left.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -164,6 +164,15 @@ export class SetupOps {
 		return r.stdout.split("\n").filter(Boolean);
 	}
 
+	/** What a cut left is finished, before anything else (left.ts). */
+	finish(how: Finish): Promise<string> {
+		return finish(this.#machine(), how);
+	}
+
+	unfinished(): Promise<{ name: string; removal: boolean }[]> {
+		return unfinished(this.#machine());
+	}
+
 	/** The login shell and working directory come from the user's Linux account. */
 	async command(line: string): Promise<void> {
 		const m = this.#machine();
@@ -206,15 +215,6 @@ export class SetupOps {
 	/** What a cut leaves unfinished is set up, before anything else. */
 	async heal(): Promise<void> {
 		await heal(this.#machine());
-	}
-
-	/** What cut removals of this page have left (left.ts). */
-	left(): Promise<string[]> {
-		return leftovers(this.#machine());
-	}
-
-	settle(): Promise<void> {
-		return settle(this.#machine());
 	}
 
 	unfinished(): Promise<{ name: string; removal: boolean }[]> {

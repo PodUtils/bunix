@@ -10,6 +10,23 @@ export interface Save {
 	head: Head;
 }
 
+/** Read both files before a writer can choose a file to reuse. */
+export function readHeads(files: readonly SyncFile[], codec: Codec) {
+	const saves: Save[] = [], foreign = new Set<SyncFile>();
+	let seq = 0;
+	for (const f of files) {
+		for (const slot of [0, 1]) {
+			const head = readSlot(f, codec, slot);
+			if (head === "foreign") foreign.add(f);
+			if (!head || head === "foreign") continue;
+			seq = Math.max(seq, head.seq);
+			if (metaOf(codec, f, head) !== null) saves.push({ f, slot, head });
+		}
+	}
+	saves.sort((a, b) => b.head.seq - a.head.seq);
+	return { saves, foreign, seq };
+}
+
 /** Recovery can select a compatible head before the last publication. */
 export function newest(saves: readonly Save[]): Save | undefined {
 	let latest = saves[0];

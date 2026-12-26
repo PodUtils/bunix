@@ -182,6 +182,13 @@ def measurements(rows, trial, digest=None, selected=False, require_tab_memory=Fa
             else:
                 when = "before first click"
             costs[f"Tab {when} (MiB above empty)"] = total - empty
+    if trial == "click-pack":
+        for phase in ("first", "return"):
+            sample = only(rows, "clickPackPhase", phase)
+            delay = positive(sample, "loadMs")
+            if sample["beforeToolbar"] is not True or delay > times[phase]["toolbar"] + 1:
+                raise ValueError(f"pack registration missed the {phase} toolbar")
+            costs[f"Pack registration on {phase} click (ms)"] = delay
     if digest:
         delivery = only(rows, "pack", digest)
         if delivery["selected"] is not selected:
@@ -243,7 +250,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("base", type=Path)
     p.add_argument("extra", type=Path, nargs="?")
-    p.add_argument("--trial", choices=("pack", "prepared-profile", "initialized-profile", "no-network", "saved-window"), default="pack")
+    p.add_argument("--trial", choices=("pack", "click-pack", "prepared-profile", "initialized-profile", "no-network", "saved-window"), default="pack")
+    p.add_argument("--click-digest", help="SHA-256 of c/DIGEST/firefox.wasm on the test site")
     p.add_argument("--control", choices=("stock", "saved-desktop"), help="control for the saved-window trial")
     p.add_argument("--pairs", type=int, default=9)
     args = p.parse_args()
@@ -256,10 +264,22 @@ def main():
     if args.control and args.trial != "saved-window":
         p.error("--control applies only to the saved-window trial")
     digest = check_sites(args.base, args.extra) if args.extra else None
+    if (args.trial == "click-pack") != (args.click_digest is not None):
+        p.error("give --click-digest only with --trial click-pack")
+    if args.click_digest:
+        digest = args.click_digest
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
+            p.error("invalid click pack digest")
+        release, _ = manifest(args.base)
+        path = args.base / "c" / digest / "firefox.wasm"
+        if digest in release["parts"] or not 0 < path.stat().st_size <= 40000000:
+            p.error("the click trial needs one extra pack of at most 40 MB outside the stock release")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            p.error("click pack file differs from the expected digest")
     controls = {"saved-window": "saved-desktop", "no-network": "network-control",
                 "initialized-profile": "empty-profile-control"}
     control = args.control or controls.get(args.trial, "stock")
-    candidate = "stock" if digest else args.trial
+    candidate = "stock" if args.extra else args.trial
     rows = []
     identities = {}
     for pair in range(1, args.pairs + 1):
@@ -273,7 +293,7 @@ def main():
                 raise ValueError("site, browser or guest RAM changed between pairs")
             results[on] = result
         a, b = results[False].identity, results[True].identity
-        if a[2:] != b[2:] or (not digest and a != b):
+        if a[2:] != b[2:] or (not args.extra and a != b):
             raise ValueError("mismatched site, browser or guest RAM in pair")
         rows.append(results)
     summary(rows)

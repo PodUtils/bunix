@@ -650,3 +650,19 @@ including its callees. It also lists the most frequent leaf functions.
 The clock bounds include profiler setup and collection. Counts describe
 the sampled stacks. Scheduling and profiler overhead prevent a conversion
 to exact elapsed seconds. The scored runs disable worker profiling.
+
+### Load the Firefox pack on a dock click in a test
+
+Use a disposable copy of the verified public site. Add only
+`c/DIGEST/firefox.wasm`, where DIGEST is the full SHA-256 of the pack.
+Keep the public release manifest. Run
+`python3 aot/test/firefox-compare.py SITE --trial click-pack --click-digest DIGEST --pairs 3`.
+Both arms use the same site. The stock arm must make zero candidate requests.
+The trial rejects an early fetch. The actual dock pointer event starts a
+fetch with subresource integrity. The page checks the module ABI and sends
+the pack to the running worker. It repeats this step on the first Firefox
+click after Linux resumes in a new tab. The second launch uses the same
+worker. The report records the delay to worker acknowledgement and verifies
+that acknowledgement came before the first and resumed toolbars.
+This tests a known Firefox launch. Other entry points need their own
+signal before this method can serve as a product setting.

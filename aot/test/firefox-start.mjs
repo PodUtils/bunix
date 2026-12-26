@@ -7,6 +7,7 @@ import { prepareProfile, checkPreparedProfile, emptyInitializedProfile, checkPro
 import { dismissWelcome } from './firefox-welcome.mjs';
 import { packRetirement } from './firefox-retirement.mjs';
 import { startWorkerProfile, workerSamples } from './firefox-worker-profile.mjs';
+import { armClickPack, clickPackResult, packDelivery } from './firefox-click-pack.mjs';
 import { boxCpuSample } from './firefox-box-cpu.mjs';
 import { rendererSample, rendererInterval } from './firefox-renderer-cpu.mjs';
 import { toolbarVisible } from './firefox-toolbar.mjs';
@@ -23,10 +24,10 @@ assert.ok(Number.isSafeInteger(firstRound) && firstRound > 0 && Number.isSafeInt
 const trial = process.argv[3] ?? 'stock';
 const packProof = trial === 'solo-pack' || trial === 'no-pack';
 const digest = process.env.FIREFOX_COMPARE_PACK;
-if (digest || packProof) assert.match(digest ?? '', /^[a-f0-9]{64}$/, 'set FIREFOX_COMPARE_PACK to the pack digest');
+if (digest || packProof || trial === 'click-pack') assert.match(digest ?? '', /^[a-f0-9]{64}$/, 'set FIREFOX_COMPARE_PACK to the pack digest');
 const coldProfile = ['initialized-profile', 'empty-profile-control'].includes(trial);
 const registered = coldProfile || trial === 'prepared-profile';
-assert.ok(packProof || coldProfile || ['stock', 'saved-desktop', 'saved-window', 'network-control', 'no-network', 'prepared-profile'].includes(trial), 'unknown Firefox startup trial');
+assert.ok(packProof || coldProfile || ['stock', 'click-pack', 'saved-desktop', 'saved-window', 'network-control', 'no-network', 'prepared-profile'].includes(trial), 'unknown Firefox startup trial');
 assert.ok(process.argv.length <= 4, 'too many arguments');
 const sampleDir = process.env.FIREFOX_SAMPLES;
 const sampleUntil = process.env.FIREFOX_SAMPLE_UNTIL ?? 'page';
@@ -192,6 +193,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     profileStart = await now(t);
     finishProfile = await startWorkerProfile(x.b.ctx.browser(), workers[0].url());
   }
+  if (trial === 'click-pack') await armClickPack(t, x.s, digest, phase);
   if (beforeClick) await beforeClick();
   await t.p.mouse.click(...at, {delay: 75});
   const start = await t.p.evaluate('globalThis.firefoxClick');
@@ -247,6 +249,9 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     assert.ok(cpuToolbar, 'no toolbar CPU sample');
     console.log(JSON.stringify({trial, round, cpuPhase: phase,
       ...rendererInterval(cpuBefore, cpuToolbar, start, windowAt)}));
+  }
+  if (trial === 'click-pack' && phase !== 'second') {
+    console.log(JSON.stringify({trial, round, clickPackPhase: phase, ...await clickPackResult(t, phase, start, windowAt)}));
   }
   const ms = Math.round(contentAt - start);
   const windowMs = windowAt === null ? null : Math.round(windowAt - start);
@@ -446,18 +451,7 @@ for (let round = firstRound; round < firstRound + rounds; round++) {
     samples.return.push(await showFirefox(x, t, 'return', round));
     await closeFirefox(t);
     console.log(JSON.stringify({trial, round, siteBytesAfterReturn: x.s.bytes}));
-    if (digest) {
-      const selected = x.s.main.packs.includes(digest);
-      const requests = x.s.asked.filter(path => path.startsWith(`/c/${digest}/`)).length;
-      const bytes = x.s.sentOf(digest);
-      if (selected) {
-        assert.ok(requests > 0 && bytes >= x.s.release.parts[digest].bytes, 'candidate pack was not delivered');
-      } else {
-        assert.equal(requests, 0, 'unselected pack requested');
-        assert.equal(bytes, 0, 'unselected pack delivered');
-      }
-      console.log(JSON.stringify({trial, round, pack: digest, selected, requests, bytes}));
-    }
+    if (digest) console.log(JSON.stringify(packDelivery(x.s, digest, trial, round)));
   } catch (error) {
     const p = x.b?.ctx.pages().at(-1);
     if (p && process.env.PICTURES) await p.screenshot({path: join(process.env.PICTURES, 'firefox-start-failure.png')}).catch(() => {});

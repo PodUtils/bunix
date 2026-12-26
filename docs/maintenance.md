@@ -199,6 +199,14 @@ delay. Ten pairs alternate between AB and BA. The clock starts at the
 install click. The byte count starts at the address. Both stop when Linux
 answers a typed command. The check uses the median for each build.
 
+To check the dynamic scene alone, pass the same published site twice to
+`first-visit.mjs text SITE SITE scene-trace`. Four fresh visits use the
+order on, off, off, on. The last line gives each time, body byte count,
+number of distinct scene files and number of distinct base image pieces.
+For pieces 0124, 0098 and 0028 it gives the phase of the first request.
+A null phase means the test saw no request by the first answer. Use the
+ten-pair comparison below for the release decision.
+
 Choose the check that matches the change.
 
 | Check | Choice for first-visit.mjs | Reference and limit |

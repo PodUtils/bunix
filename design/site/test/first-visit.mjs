@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { FIRST, TEXT, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
 import { delayMaintenance, maskMaintenance, maintenanceLog, units, verifyLater } from "./maintenance.mjs";
+import { sceneRequests } from "./scene-requests.ts";
 import { observeProbe } from "./probe-requests.mjs";
 import { backupPages } from "./backup-pages.mjs";
 import { observeBodies } from "./body-trace.mjs";
@@ -36,7 +37,7 @@ if (maintenance) assert.equal(choice, "text", "the maintenance comparison needs 
 if (bootTrace || sceneTrace || sameMaintenance || prefixTrace || fillPairs) assert.equal(realpathSync(dirs[0]), realpathSync(dirs[1]), mode + " needs the same published directory twice");
 const sites = dirs.map(dir => JSON.parse(readFileSync(join(dir, "site.json"), "utf8")));
 const builds = sites.map(site => site.build);
-const releases = bootTrace || probeTrace || bodyTrace ? dirs.map((dir, i) =>
+const releases = bootTrace || probeTrace || bodyTrace || sceneTrace ? dirs.map((dir, i) =>
 	JSON.parse(readFileSync(join(dir, "c", sites[i].release, "release.json"), "utf8"))) : [];
 if (probeTrace) {
 	assert.equal(choice, "text", "use the default system with text setup");
@@ -46,7 +47,8 @@ if (probeTrace) {
 }
 const results = [[], []];
 const sample = mode === "sample", tenPairs = mode === "pairs" || mode === "boot-pairs" || laterPairs || fillPairs;
-const timed = tenPairs || sample;
+const timed = tenPairs || sample || sceneTrace;
+const sceneVisits = [];
 const pairs = sample ? 1 : tenPairs ? 10 : 2;
 console.log(JSON.stringify({ builds, choice, mode, ...(maintenance ? { trialUnits, later, ...(waitAtPrompt ? { trialPromptWaitMs: 3000 } : {}) } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 }));
 
@@ -208,6 +210,11 @@ for (let pair = 1; pair <= pairs; pair++) {
 	for (const index of pair % 2 ? [0, 1] : [1, 0]) {
 		const result = await visit(dirs[index], index);
 		if (tenPairs) results[index].push(result.marks.answer);
+		if (sceneTrace) {
+			const release = releases[index], image = release.systems[release.system].image;
+			sceneVisits.push({ pair, dynamicScene: result.dynamicScene, ...result.marks.answer,
+				...sceneRequests(result.requests, image, release.parts[image].piece) });
+		}
 		console.log(JSON.stringify({ pair, site: index ? "B" : "A", build: builds[index], ...result }));
 		if (probeTrace) {
 			const expected = { beforeClick: 1, afterClick: index ? 0 : 1, finished: index ? 1 : 2 };
@@ -215,6 +222,8 @@ for (let pair = 1; pair <= pairs; pair++) {
 		}
 	}
 }
+
+if (sceneTrace) console.log(JSON.stringify({ build: builds[0], sceneVisits }));
 
 if (tenPairs) {
 	const medians = results.map(rows => Object.fromEntries(Object.keys(rows[0]).map(field => {

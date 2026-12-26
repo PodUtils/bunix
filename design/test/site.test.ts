@@ -9,6 +9,7 @@ import { after, before, test } from "node:test";
 import { buildSync } from "esbuild";
 import { judge, type Facts } from "../../app/src/checks.ts";
 import { faultGuide, noticeGuide, welcomeGuide } from "../../app/src/help.ts";
+import { sceneRequests } from "../site/test/scene-requests.ts";
 import { words } from "../../app/src/words.ts";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -471,4 +472,17 @@ test("the read trace uses the layers of the installed selection", async () => {
 	const disks = ["base", "desktop", "browser", "list"];
 	assert.doesNotThrow(() => verifyDisks(disks, { disks: { desktop: {}, base: {}, browser: {}, list: {} } }));
 	assert.throws(() => verifyDisks(disks, { disks: { base: {}, desktop: {} } }), /every selected disk/);
+});
+
+test("the scene summary keeps the first request for each base piece before the answer", () => {
+	const rows: [string, string][] = [
+		["address", "/p/build/scene/stage.js"], ["install", "/p/build/scene/stage.js"],
+		["install", "/c/base/1024k-0124"], ["ready", "/c/base/1024k-0124"],
+		["ready", "/c/layer/1024k-0098"], ["prompt", "/c/base/1024k-0098"],
+		["answer", "/c/base/1024k-0028"],
+	];
+	assert.deepEqual(sceneRequests(rows, "base", 1024 * 1024), {
+		sceneFiles: 1, imagePieces: 2,
+		firstRequest: { "1024k-0124": "install", "1024k-0098": "prompt", "1024k-0028": null },
+	});
 });

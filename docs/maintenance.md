@@ -261,12 +261,19 @@ For the published Firefox guide, run both visits on a site that offers
 the desktop and browser. The first visit follows the recommendation on
 a PC where setup recommends Firefox. The second reports 4 GiB to setup
 and follows the custom choices. Both check the help at Ready and at
-the terminal. Both open a local document from the desktop menu.
+the terminal. Both open Firefox from the desktop menu and read a local
+document in its window.
 
 ```sh
 node design/site/test/firefox-guide.mjs "$CANDIDATE"
 node design/site/test/firefox-guide.mjs "$CANDIDATE" --report-4-gib
 ```
+
+To check a failed desktop start, run the recommended visit with
+`--retry-desktop`. The test saves a file in Linux and refuses the first
+desktop module load. It opens the fault guide and reads the saved file.
+It then tries the desktop again, double-clicks Firefox on the desktop
+and checks the local page in its window.
 
 To see which disks Linux reads, keep the build inputs and work directory
 from a full desktop page build. Use a new directory for the test copy.

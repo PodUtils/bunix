@@ -7,8 +7,10 @@
 1. When setup says “Your Linux is ready”, choose “Open Linux”.
 1. If you see a terminal, choose “Start desktop” in the bar below it. If the desktop is already running behind the terminal, the button says “Desktop”.
 1. If the desktop shows “Welcome to your Linux”, choose “Got it”.
-1. Open the program menu. On the desktop shown here, it is the first round button on the dock at the bottom center. Choose “Firefox” under “Programs”. To use the keyboard, type `firefox` in “Search for a program”. When Firefox appears under “Best matches”, press Enter. If you chose the simple desktop, use its program menu to select Firefox.
+1. If you see “Firefox” on the Linux desktop, double-click it. Otherwise open the program menu and choose “Firefox” under “Programs”. On the desktop shown here, the first round button on the dock opens that menu.
 1. Click the address bar inside Firefox. Type `about:support` and press Enter. Firefox opens its troubleshooting information. This page works without internet.
+
+To find Firefox from the menu with the keyboard, type `firefox` in “Search for a program”. Check the spelling. When Firefox appears under “Best matches”, press Enter.
 
 To visit a website, replace `about:support` with its address and press Enter. If it does not open, choose the internet status below Linux. [Check the connection inside Linux](/help/internet/).
 

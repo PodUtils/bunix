@@ -3,16 +3,8 @@ import assert from "node:assert/strict";
 import { ready, readNote, startButton, title, until as desktopUntil } from "../../../app/test/desktop-steps.ts";
 import { showsTestPage, testPage } from "./firefox-screen.mjs";
 
-// Use the desktop menu and verify a document in the guest browser.
-export async function openFirefox(tab, button, { checkSupport = false } = {}) {
+async function chooseFromMenu(tab) {
 	const p = tab.p;
-	const file = "/tmp/bunix-firefox-check.html";
-	await tab.must(`cat > ${file} <<'HTML'\n${testPage}\nHTML`, "user");
-	await button.click();
-	await ready(tab);
-	await readNote(tab, { note: message => console.log(message) });
-	const wallpaper = await p.screenshot();
-	assert.equal(await p.evaluate(showsTestPage, wallpaper.toString("base64")), false, "the marker is visible before Firefox starts");
 	const menu = await startButton(tab);
 	assert.ok(menu.look, "the desktop needs its centered dock");
 	// Watch the program list in the middle of the desktop, away from the clock and text cursor.
@@ -30,6 +22,28 @@ export async function openFirefox(tab, button, { checkSupport = false } = {}) {
 	await p.keyboard.type("firefox", { delay: 100 });
 	await desktopUntil("the program list shows the search results", async () => !(await listPicture()).equals(programs), 15000);
 	await p.keyboard.press("Enter");
+}
+
+// Open Firefox on the desktop and verify a document in its window.
+export async function openFirefox(tab, button, { checkSupport = false, desktopIcon = false } = {}) {
+	const p = tab.p;
+	const file = "/tmp/bunix-firefox-check.html";
+	await tab.must(`cat > ${file} <<'HTML'\n${testPage}\nHTML`, "user");
+	await button.click();
+	await ready(tab);
+	await readNote(tab, { note: message => console.log(message) });
+	const wallpaper = await p.screenshot();
+	assert.equal(await p.evaluate(showsTestPage, wallpaper.toString("base64")), false, "the marker is visible before Firefox starts");
+	if (desktopIcon) {
+		// A fresh desktop at the default text size shows Firefox below Files.
+		const canvas = p.locator("#desktop canvas");
+		const position = await canvas.evaluate(c => {
+			const box = c.getBoundingClientRect();
+			return { x: 60 * box.width / c.width, y: 142 * box.height / c.height };
+		});
+		// Leave time for Linux to receive each button press and release.
+		await canvas.dblclick({ position, delay: 70 });
+	} else await chooseFromMenu(tab);
 	let windowTitle;
 	await desktopUntil("Firefox has focus", async () => /Mozilla Firefox/.test(windowTitle = await title(tab)), 180000);
 	// The guest window and the page can have different sizes.

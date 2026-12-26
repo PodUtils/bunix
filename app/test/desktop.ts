@@ -149,7 +149,7 @@ await main({
 		x.eq(await t.p.evaluate(`[...document.querySelectorAll("#desktop .dw-cover")].every(c => getComputedStyle(c).display === "none")`), true, "a resize leaves the desktop uncovered");
 		// The terminal, and the desktop again.
 		await t.p.click("#m-desktop");
-		x.eq(await t.p.evaluate("document.getElementById('term').hidden"), false, "the terminal");
+		await until("the terminal", async () => await seen(t) === "terminal, Desktop");
 		await t.p.click("#m-desktop");
 		await write(t, x, "after a look at the terminal");
 
@@ -181,7 +181,7 @@ await main({
 		// The desktop keeps the settings of the user in the same place.
 		await t.p.evaluate(`localStorage.setItem("bunix.desktop", ${JSON.stringify(OWN)})`);
 		await t.p.click("#m-desktop");
-		x.eq(await seen(t), "terminal, Desktop", "the user went to the terminal");
+		await until("the user went to the terminal", async () => await seen(t) === "terminal, Desktop");
 		await reload(t, x);
 		await t.waitRunning();
 		await stays(t, x, "the last visit ended in the terminal");
@@ -275,7 +275,7 @@ await main({
 		await again();
 		await starts();
 		await t.p.click("#m-desktop");
-		x.eq(await seen(t), "terminal, Desktop", "the button works during a start");
+		await until("the button works during a start", async () => await seen(t) === "terminal, Desktop");
 		await works(t, "three");
 		await reload(t, x);
 		await t.waitRunning();

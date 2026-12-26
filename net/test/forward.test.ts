@@ -330,11 +330,17 @@ test("a relay that ends the connection while the guest does not read is heard", 
 /** A channel with no guest, so that a test gives each credit itself. */
 async function raw(credit: number) {
 	const log: string[] = [], got: number[] = [];
+	const ready = Promise.withResolvers<void>();
 	net();
 	const channel = open!.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, credit, {
-		opened: () => log.push("open"), data: (b) => got.push(b.length), sent() {}, ended: () => log.push("end"), closed: (e) => log.push(e?.why ?? "close"),
+		opened() { log.push("open"); ready.resolve(); },
+		data: (b) => got.push(b.length), sent() {}, ended: () => log.push("end"),
+		closed(e) {
+			log.push(e?.why ?? "close");
+			ready.reject(e ?? new Error("The channel closed before it opened"));
+		},
 	});
-	await ticks(20);
+	await ready.promise;
 	return { log, got, channel, relay: Socket.all[0]! };
 }
 

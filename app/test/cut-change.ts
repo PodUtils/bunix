@@ -91,7 +91,7 @@ const cut = (k: number, twice = false) => async (x: Bench) => {
 	t = await killed(x);
 	if (twice) {
 		// Again, while the repair of the first cut works.
-		await until(t, "the repair", "/repairing|still changing/.test(document.getElementById('notice').innerText)", 60_000);
+		await until(t, "the repair", "!document.getElementById('notice').hidden && /repairing a program change/.test(document.getElementById('notice').innerText)", 60_000);
 		await sleep(1500);
 		x.note(`second cut while the page says: ${await notice(t)}`);
 		t = await killed(x);

@@ -5,7 +5,7 @@ The ordinary tab is the first-run product. No install is required. Later choices
 
 ## 1. The page alone
 
-[One connection for this Linux](25a-one-route.md) specifies activation, restore, the user interface and the outstanding main-host gate.
+On the installed kernel, save a personal relay for the next cold start. Editing the setting leaves open programs on their current connection. Show the running relay and the saved choice separately. A memory resume can open saved files locally. Keep live switching and networked memory reuse unavailable until the installed device passes their separate tests. The start sequence, worker messages, screen text and release tests are in [One connection for this Linux](25a-one-route.md).
 
 ## 2. Authority and wire contract
 

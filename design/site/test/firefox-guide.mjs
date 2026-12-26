@@ -25,7 +25,7 @@ try {
 	await page.goto(server.url + "help/");
 	await page.getByRole("link", { name: "Open Firefox in your Linux", exact: true }).click();
 	const instructions = await page.locator("article ol").first().innerText();
-	for (const step of ["Open Linux", "Start desktop", "Got it", "firefox"]) assert.ok(instructions.includes(step), step);
+	for (const step of ["Open Linux", "Start desktop", "Got it", "firefox", "about:support"]) assert.ok(instructions.includes(step), step);
 	if (small) {
 		await page.getByRole("link", { name: "choose a desktop and Firefox during setup" }).click();
 		assert.equal(await page.locator(":target").innerText(), "Choose Firefox during setup");
@@ -66,7 +66,7 @@ try {
 	assert.equal(await page.locator("#page-help [data-guide]").getAttribute("href"), "help/first-steps/");
 	if (process.env.PICTURES) await page.screenshot({ path: join(process.env.PICTURES, "first-desktop-help.png") });
 	await page.keyboard.press("Escape");
-	const { shot, windowTitle } = await openFirefox(new Tab(page, server), desktop);
+	const { shot, windowTitle } = await openFirefox(new Tab(page, server), desktop, { checkSupport: true });
 	if (process.env.PICTURES) writeFileSync(join(process.env.PICTURES, "first-firefox.png"), shot);
 	console.log("Help led from setup through the terminal and dock to " + windowTitle + ".");
 } catch (error) {

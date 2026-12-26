@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
-import { sleep } from "../../../scripts/site-user.mjs";
 import { ready, readNote, startButton, title, until as desktopUntil } from "../../../app/test/desktop-steps.ts";
 import { showsTestPage, testPage } from "./firefox-screen.mjs";
 
 // Use the desktop menu and verify a document in the guest browser.
-export async function openFirefox(tab, button) {
+export async function openFirefox(tab, button, { checkSupport = false } = {}) {
 	const p = tab.p;
 	const file = "/tmp/bunix-firefox-check.html";
 	await tab.must(`cat > ${file} <<'HTML'\n${testPage}\nHTML`, "user");
@@ -33,13 +32,31 @@ export async function openFirefox(tab, button) {
 	await p.keyboard.press("Enter");
 	let windowTitle;
 	await desktopUntil("Firefox has focus", async () => /Mozilla Firefox/.test(windowTitle = await title(tab)), 180000);
-	await p.keyboard.press("Control+l");
-	await sleep(700);
-	await p.keyboard.type("file", { delay: 80 });
-	// Linux receives physical keys. Typing ":" alone sends an unshifted semicolon.
-	await p.keyboard.press("Shift+Semicolon");
-	await p.keyboard.type("//" + file, { delay: 80 });
-	await p.keyboard.press("Enter");
+	// The guest window and the page can have different sizes.
+	const geometry = await tab.must("DISPLAY=:0 timeout 3 icesh -f getGeometry", "user", 5000);
+	const rect = /(\d+)x(\d+)([+-]\d+)([+-]\d+)/.exec(geometry);
+	assert.ok(rect, "Firefox has a window on the Linux desktop");
+	const [, width, , left, top] = rect.map(Number);
+	const canvas = p.locator("#desktop canvas");
+	const address = await canvas.evaluate((c, at) => {
+		const box = c.getBoundingClientRect();
+		return { x: box.left + at.x * box.width / c.width, y: box.top + at.y * box.height / c.height };
+	}, { x: left + width / 2, y: top + 65 });
+	async function enterAddress(scheme, path) {
+		await p.mouse.click(address.x, address.y);
+		await p.keyboard.press("Control+a");
+		await p.keyboard.type(scheme, { delay: 80 });
+		// Linux receives physical keys. A colon needs Shift on the test keyboard.
+		await p.keyboard.press("Shift+Semicolon");
+		await p.keyboard.type(path, { delay: 80 });
+		await p.keyboard.press("Enter");
+	}
+	if (checkSupport) {
+		await enterAddress("about", "support");
+		await desktopUntil("Firefox shows its troubleshooting information", async () => (await title(tab)).includes("Troubleshooting Information"), 120000);
+		console.log("Opened about:support in Firefox through its address bar.");
+	}
+	await enterAddress("file", "//" + file);
 	await desktopUntil("Firefox opens the local page", async () => (windowTitle = await title(tab)).includes("Linux browser check"), 120000);
 	let shot;
 	await desktopUntil("the local page is visible in the screenshot", async () => {

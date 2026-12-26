@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-import { createHash } from "node:crypto";
+import { describe } from "../../src/image-hash.ts";
 import { Tab } from "../site.ts";
 import { lockName } from "../../src/machines.ts";
 import { main } from "../case.ts";
@@ -8,18 +8,19 @@ import { ownRelease } from "../../src/setup/own.ts";
 import { PLAIN } from "../../src/setup/recipe.ts";
 import { newSetup } from "../../src/setup/state.ts";
 
-async function cutPublication(x, at) {
-	const tab = await open(x);
+async function privateSetup(x) {
 	const release = x.s.release, system = release.system;
-	const printed = createHash("sha256").update("review volume").digest();
-	const volume = {
-		digest: printed.toString("hex"), bytes: 13, chunks: printed.toString("base64"),
-		tree: createHash("sha256").update(printed).digest("hex"),
-	};
+	const volume = await describe(new Blob(["review volume"]));
 	const info = { id: "alpine", title: "Alpine Linux", version: "3" };
 	const setup = newSetup({ format: 1, system, features: [], settings: PLAIN }, true);
-	const id = "a".repeat(32), other = "b".repeat(32);
 	const plan = ownRelease([volume], info, system, release);
+	return { system, setup, plan, volume };
+}
+
+async function cutPublication(x, at) {
+	const tab = await open(x);
+	const { system, setup, plan, volume } = await privateSetup(x);
+	const id = "a".repeat(32), other = "b".repeat(32);
 
 	await tab.p.evaluate(async ({ id, other, system, setup, plan, at, lock }) => {
 		const root = await (await navigator.storageBuckets.open("web-disk")).getDirectory();
@@ -100,7 +101,32 @@ async function cutPublication(x, at) {
 		"one return kept the complete machines and cleared unfinished work");
 }
 
+// A closed tab can leave a committed setup before its first guest boot.
+async function resumeMissing(x) {
+	const tab = await open(x);
+	const { setup, plan, system, volume } = await privateSetup(x);
+	const title = "Private Linux";
+	const record = await tab.p.evaluate(options => bunix.machines.create(options), {
+		release: plan, setup, system, own: "alpine", title,
+	});
+	await tab.p.close();
+	x.s.forget();
+	const back = await Tab.open(x.b, { url: `${x.s.url}?m=${record.id}` });
+	const dialog = back.p.getByRole("dialog", { name: "Repair " + title });
+	await dialog.waitFor({ timeout: 20_000 });
+	x.match(await dialog.innerText(), /base system image is missing/i, "name the missing private base");
+	await dialog.getByRole("link", { name: "Back to my machines" }).press("Enter");
+	await back.waitView("home");
+	x.eq(await back.p.textContent("#home-first-name"), title, "return to the saved setup");
+	const saved = await back.p.evaluate(id => bunix.machines.get(id), record.id);
+	x.eq([saved.id, saved.state, saved.setup, saved.release], [record.id, record.state, setup, record.release],
+		"leaving recovery preserves the unfinished setup");
+	x.eq(x.s.asked.filter(path => path.startsWith(`/c/${volume.digest}/`)), [], "no private volume request");
+	x.note("The resumed setup named the missing base. Enter returned to the same unfinished machine.");
+}
+
 await main({
+	"resume-missing": { run: resumeMissing },
 	publication: { run: x => cutPublication(x, "release") },
 	"empty-record": { run: x => cutPublication(x, "record") },
 	"closed-record": { run: x => cutPublication(x, "published") },

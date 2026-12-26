@@ -1,62 +1,36 @@
 // SPDX-License-Identifier: 0BSD
-// apt clears automatic marks before dpkg removes the files. Use a private
-// list until the removal ends. Then clear only marks for packages that went.
-
-const fields = "${Package}\\t${Architecture}\\t${db:Status-Status}\\n";
-
-/** Under apt's frontend lock, keep concurrent choices and the other fields in its file. */
-export const clearRemovedMarks = String.raw`import fcntl
-import os
-from pathlib import Path
-import re
-import stat
-import subprocess
-import sys
-import tempfile
-
-marks, status, brought = map(Path, sys.argv[1:])
-with (status.parent / "lock-frontend").open("a+b") as lock:
-    fcntl.lockf(lock, fcntl.LOCK_EX)
-    if not marks.exists() or not brought.exists():
-        sys.exit(0)
-    marks = marks.resolve()
-    ours = set(brought.read_bytes().split())
-    query = ["dpkg-query", "-W", "-f", r"${fields}"]
-    present = set()
-    for row in subprocess.check_output(query).splitlines():
-        name, arch, state = row.split(b"\t")
-        if state not in (b"not-installed", b"config-files"):
-            present.add((name, arch))
-    data = marks.read_bytes()
-    def clear_record(row):
-        name = re.search(rb"(?im)^Package:[ \t]*([^\s]+)", row)
-        arch = re.search(rb"(?im)^Architecture:[ \t]*([^\s]+)", row)
-        if not name or not arch or name[1] not in ours:
-            return row
-        if (name[1], arch[1]) in present or (name[1], b"all") in present:
-            return row
-        return re.sub(rb"(?im)^(Auto-Installed:[ \t]*)1(?=[ \t]*\r?$)", rb"\g<1>0", row)
-    # Leave paragraph separators, unknown fields and other records byte-for-byte intact.
-    parts = re.split(rb"(\r?\n[ \t]*\r?\n)", data)
-    for i in range(0, len(parts), 2):
-        parts[i] = clear_record(parts[i])
-    changed = b"".join(parts)
-    if changed != data:
-        info = marks.stat()
-        with tempfile.NamedTemporaryFile(dir=marks.parent, delete=False) as out:
-            name = out.name
-            try:
-                os.fchown(out.fileno(), info.st_uid, info.st_gid)
-                os.fchmod(out.fileno(), stat.S_IMODE(info.st_mode))
-                out.write(changed)
-                out.flush()
-                os.fsync(out.fileno())
-                os.replace(name, marks)
-                directory = os.open(marks.parent, os.O_DIRECTORY)
-                try:
-                    os.fsync(directory)
-                finally:
-                    os.close(directory)
-            finally:
-                Path(name).unlink(missing_ok=True)
-`;
+// Read dpkg and change apt's marks under the same frontend lock as apt.
+// Clear only automatic marks for desktop dependencies that have gone.
+export const cleanRemovedMarks = `if [ -s /var/lib/bunix/desktop-brought ]; then
+eval "$(apt-config shell marks Dir::State::extended_states/f status Dir::State::status/f)"
+flock --fcntl -w 45 "\${status%/*}/lock-frontend" /bin/sh -se -- "$marks" <<'CLEAN'
+[ -f "$1" ] || exit 0
+file=$(readlink -f "$1")
+parent=$(dirname "$file")
+d=$(mktemp -d "$parent/.bunix-marks.XXXXXX")
+trap 'rm -r "$d"' EXIT
+dpkg-query -W -f '\${db:Status-Status} \${Package} \${Architecture}\\n' >"$d/status"
+# Only the matching flag lines change. Other apt fields and formatting stay.
+awk '
+FILENAME == ARGV[1] { ours[$1] = 1; next }
+FILENAME == ARGV[2] { if ($1 != "not-installed" && $1 != "config-files") present[$2,$3] = 1; next }
+function finish() {
+    if (flag && name in ours && arch != "" && !((name,arch) in present) && !((name,"all") in present) && !((name,"") in present))
+        print flag "s/1/0/"
+    flag = 0; name = arch = ""
+}
+{ sub(/\\r$/, "") }
+NF == 0 { finish(); next }
+tolower($1) == "package:" { name = $2 }
+tolower($1) == "architecture:" { arch = $2 }
+tolower($1) == "auto-installed:" && $2 == "1" { flag = FNR }
+END { finish() }
+' /var/lib/bunix/desktop-brought "$d/status" "$file" >"$d/edit"
+[ -s "$d/edit" ] || exit 0
+sed -f "$d/edit" "$file" >"$d/next"
+cp --attributes-only --preserve=all "$file" "$d/next"
+sync "$d/next"
+mv -fT "$d/next" "$file"
+sync "$parent"
+CLEAN
+fi`;

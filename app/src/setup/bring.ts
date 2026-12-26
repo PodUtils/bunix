@@ -8,7 +8,7 @@
 import { CodedError } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 import type { Feature } from "../release.ts";
-import { clearRemovedMarks } from "./remove-marks.ts";
+import { cleanRemovedMarks } from "./remove-marks.ts";
 
 /** One call to Linux takes 64 KB with its arguments; base64 makes 4 of 3. */
 const PIECE = 45_000;
@@ -121,14 +121,6 @@ comm -23 "$d/names" "$d/brought" >"$d/keep"
 
 export const removal = (file: string, args: string[]) => ({ file: "/bin/sh", args: ["-c", REMOVE, "sh", file, ...args] });
 
-const CLEAN_MARKS = `if [ -f /var/lib/bunix/desktop-brought ]; then
-cd /var/lib/bunix
-eval "$(apt-config shell marks Dir::State::extended_states/f status Dir::State::status/f)"
-python3 -I - "$marks" "$status" desktop-brought <<'PYTHON'
-${clearRemovedMarks}
-PYTHON
-fi`;
-
 /** After a successful removal, report the desktop packages the user chose to keep. */
 const FREE = `set -e
 export LC_ALL=C
@@ -137,7 +129,7 @@ case $(dpkg-query -W -f '\${db:Status-Abbrev}' bunix-desktop 2>/dev/null) in [ih
 [ -e desktop-brought ] || { echo "?"; exit 0; }
 apt-mark showmanual | sed 's/:.*//' | sort -u >desktop-manual
 sort -u desktop-brought | comm -12 - desktop-manual
-${CLEAN_MARKS}
+${cleanRemovedMarks}
 rm -f desktop-manual desktop-brought`;
 
 const sh = async (m: Machine, script: string, args: string[], timeout: number): Promise<string> => {
@@ -165,7 +157,7 @@ export const newer = (offered: string, has: string): boolean => {
 
 export const before = async (m: Machine): Promise<void> => void await sh(m, BEFORE, [], 60_000);
 /** A cut can leave an automatic mark for a package that dpkg already removed. */
-export const cleanMarks = async (m: Machine): Promise<void> => void await sh(m, CLEAN_MARKS, [], 60_000);
+export const cleanMarks = async (m: Machine): Promise<void> => void await sh(m, cleanRemovedMarks, [], 60_000);
 export const free = async (m: Machine): Promise<string[]> => (await sh(m, FREE, [], 180_000)).split("\n").filter(Boolean);
 /** Nothing is torn: nothing happens. */
 export const heal = async (m: Machine): Promise<void> => void await sh(m, HEAL, [], 300_000);

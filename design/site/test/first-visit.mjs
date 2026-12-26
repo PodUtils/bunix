@@ -56,7 +56,7 @@ const sample = mode === "sample", tenPairs = mode === "pairs" || mode === "boot-
 const timed = tenPairs || sample || sceneTrace;
 const sceneVisits = [];
 const pairs = sample ? 1 : tenPairs ? 10 : 2;
-const header = { builds, choice, mode, ...(goal ? { goal } : {}), ...(maintenance ? { trialUnits, later, ...(waitAtPrompt ? { trialPromptWaitMs: 3000 } : {}) } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 };
+const header = { builds, choice, mode, profile: "fresh-normal", ...(goal ? { goal } : {}), ...(maintenance ? { trialUnits, later, ...(waitAtPrompt ? { trialPromptWaitMs: 3000 } : {}) } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 };
 console.log(JSON.stringify(header));
 const records = [header];
 
@@ -93,12 +93,15 @@ function skipScene() {
 async function visit(dir, index) {
 	const skip = sceneTrace && index === 1, trial = maintenance && index === 1;
 	const server = await serve(dir, 2500, 40);
-	let browser, probe, bodies;
+	let context, probe, bodies;
 	try {
-		if (bodyTrace) bodies = observeBodies(server, releases[index]);
+		if (bodyTrace || sceneTrace) bodies = observeBodies(server, releases[index]);
 		if (probeTrace) probe = observeProbe(server.url, releases[index]);
-		browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
-		const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: "light" });
+		context = await chromium.launchPersistentContext("", {
+			executablePath: process.env.CHROME, args: ["--no-sandbox"],
+			viewport: { width: 1366, height: 768 }, colorScheme: "light",
+		});
+		const page = context.pages()[0] ?? await context.newPage();
 		if (skip) await page.addInitScript(skipScene);
 		if (prefixTrace) await page.addInitScript(watchPrefix, !fillTrace && index === 1);
 		const requests = [], siteOrigin = new URL(server.url).origin;
@@ -111,7 +114,8 @@ async function visit(dir, index) {
 		};
 		if (!tenPairs || bootTrace) page.context().on("request", trace);
 		await page.goto(server.url);
-		await until(page, FIRST, 120000);
+		await until(page, `(${FIRST}) || document.body.dataset.view === "problem"`, 120000);
+		if (await page.locator("#problem").isVisible()) throw Error(await page.locator("#problem").innerText());
 		await sleep(500);
 		const button = await startChoice(page);
 		const front = button === "#start";
@@ -128,7 +132,7 @@ async function visit(dir, index) {
 		const start = performance.now(), before = server.count.bytes;
 		function mark(name) {
 			phase = name;
-			if (bodies) transfer[name] = bodies.atMark();
+			if (bodyTrace || (sceneTrace && name === "answer")) transfer[name] = bodies.atMark();
 			if (timed) marks[name] = {
 				ms: Math.round(performance.now() - start), bytesSinceClick: server.count.bytes - before,
 				bytesSinceAddress: server.count.bytes
@@ -138,8 +142,11 @@ async function visit(dir, index) {
 		probe?.click();
 		await page.click(button);
 		if (button !== "#start") {
-			await until(page, 'document.querySelector("#setup").dataset.page === "ready" || document.body.dataset.view === "problem" || document.querySelector(".trouble:not([hidden]) button")', 1200000);
-			assert.equal(await page.locator("#setup").getAttribute("data-page"), "ready");
+			await until(page, 'document.querySelector("#setup").dataset.page === "ready" || document.body.dataset.view === "problem" || document.querySelector("#setup-no:not([hidden]), .trouble:not([hidden]) button")', 1200000);
+			if (await page.locator("#setup").getAttribute("data-page") !== "ready") {
+				const problem = page.locator("#problem:visible, #setup .trouble:visible").first();
+				throw Error(await problem.innerText());
+			}
 			mark("ready");
 			await page.click("#setup button.main");
 		}
@@ -206,11 +213,11 @@ async function visit(dir, index) {
 			activity = await maintenanceLog(page, trial ? trialUnits : [], Number(stamp[1]), wallSeconds);
 			if (trial && later) activity.finished = await verifyLater(page, activity, wallSeconds);
 		}
-		return { browser: browser.version(), recipe, ...(bodies ? { transfer } : {}), ...(pages ? { pages } : {}), ...(measuredProbe ? { probe: measuredProbe } : {}), ...(boot ? { boot } : {}), ...(hardware ? { hardware } : {}), ...(prefix ? { prefix } : {}), ...(offline ? { offline } : {}), ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(!tenPairs ? { requests } : {}) };
+		return { browser: context.browser().version(), recipe, ...(bodies ? { transfer } : {}), ...(pages ? { pages } : {}), ...(measuredProbe ? { probe: measuredProbe } : {}), ...(boot ? { boot } : {}), ...(hardware ? { hardware } : {}), ...(prefix ? { prefix } : {}), ...(offline ? { offline } : {}), ...(activity ? { activity } : {}), ...(sceneTrace ? { dynamicScene: !skip } : {}), ...(timed ? { marks } : {}), ...(!tenPairs ? { requests } : {}) };
 	} finally {
 		bodies?.close();
 		probe?.close();
-		try { await browser?.close(); } finally { server.stop(); }
+		try { await context?.close(); } finally { server.stop(); }
 	}
 }
 
@@ -220,8 +227,12 @@ for (let pair = 1; pair <= pairs; pair++) {
 		if (tenPairs) results[index].push(result.marks.answer);
 		if (sceneTrace) {
 			const release = releases[index], image = release.systems[release.system].image;
+			const requests = sceneRequests(result.requests, image, release.parts[image].piece);
+			const { roles, files } = result.transfer.answer;
+			const disputedBytes = Object.fromEntries(Object.keys(requests.firstRequest).map(name =>
+				[name, files[`/c/${image}/${name}`] ?? 0]));
 			sceneVisits.push({ pair, dynamicScene: result.dynamicScene, ...result.marks.answer,
-				...sceneRequests(result.requests, image, release.parts[image].piece) });
+				...requests, bodyBytes: roles, disputedBytes });
 		}
 		const row = { pair, site: index ? "B" : "A", build: builds[index], ...result };
 		if (goal) {
@@ -229,6 +240,7 @@ for (let pair = 1; pair <= pairs; pair++) {
 			row.marks = { answer: result.marks.answer };
 			records.push(row);
 		}
+		if (sceneTrace) delete row.transfer; // The final table keeps the byte counts for each visit.
 		console.log(JSON.stringify(row));
 		if (probeTrace) {
 			const expected = { beforeClick: 1, afterClick: index ? 0 : 1, finished: index ? 1 : 2 };

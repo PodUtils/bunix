@@ -202,16 +202,20 @@ and the medians before it checks the limit.
 node design/site/test/first-visit.mjs text "$REFERENCE" "$CANDIDATE" pairs scene
 ```
 
-Each visit uses a fresh browser on a shared 20 Mbit/s line with 40 ms
-delay. Ten pairs alternate between AB and BA. The clock starts at the
-install click. The byte count starts at the address. Both stop when Linux
+Each visit uses an empty normal browser profile on a shared 20 Mbit/s
+line with 40 ms delay. The browser removes the profile after the visit.
+Both sites use the same profile mode. Keep earlier private-window results
+in a separate comparison. Ten pairs alternate between AB and BA. The
+clock starts at the install click. The byte count starts at the address. Both stop when Linux
 answers a typed command. The check uses the median for each build.
 
 To check the dynamic scene alone, pass the same published site twice to
 `first-visit.mjs text SITE SITE scene-trace`. Four fresh visits use the
 order on, off, off, on. The last line gives each time, body byte count,
 number of distinct scene files and number of distinct base image pieces.
-For pieces 0124, 0098 and 0028 it gives the phase of the first request.
+It separates the compressed response body bytes by role, including the
+scene and base image. For pieces 0124, 0098 and 0028 it gives the
+phase of the first request and the bytes sent by the first answer.
 A null phase means the test saw no request by the first answer. Use the
 ten-pair comparison below for the release decision.
 

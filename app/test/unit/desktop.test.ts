@@ -49,11 +49,14 @@ test("a later click or a guest fault cancels a pending desktop switch", async ()
 	}
 });
 
-test("two reloads during an automatic start leave the third visit in the terminal", async (t) => {
-	const nodes = new Map<string, { hidden: boolean; textContent: string }>();
+test("two interrupted desktop starts keep later visits in the terminal during a pending write", async (t) => {
+	const nodeForPage = () => Object.assign(new EventTarget(), {
+		hidden: false, textContent: "", replaceChildren() {}, focus() {}, append() {},
+	});
+	const nodes = new Map<string, ReturnType<typeof nodeForPage>>();
 	const element = (id: string) => {
 		let node = nodes.get(id);
-		if (!node) nodes.set(id, node = { hidden: false, textContent: "" });
+		if (!node) nodes.set(id, node = nodeForPage());
 		return node;
 	};
 	const stored = new Map<string, string>();
@@ -69,18 +72,19 @@ test("two reloads during an automatic start leave the third visit in the termina
 
 	const choices: boolean[] = [];
 	const session = Object.assign(new EventTarget(), {
-		record: { id: "test", desktopView: true }, without: [], system: { desktop: { memoryMiB: 512 } }, memoryMiB: 1024,
+		release: { parts: {} }, record: { id: "test", desktopView: true }, without: [], system: { desktop: { memoryMiB: 512 } }, memoryMiB: 1024,
 		set: (change: { desktopView: boolean }) => {
 			choices.push(change.desktopView);
 			return new Promise<void>(() => {});
 		},
 	});
-	const slot = new DesktopSlot({ session, note() {} } as unknown as App);
-	for (const hidden of [false, false, true]) {
-		slot.reset();
-		await Promise.resolve();
+	const app = { session, note() {}, content: { keep: () => new Promise<void>(() => {}) } } as unknown as App;
+	for (const hidden of [false, false, true, true]) {
+		nodes.clear();
+		new DesktopSlot(app).reset();
+		await new Promise<void>((done) => setImmediate(done));
 		assert.equal(element("desktop").hidden, hidden);
 	}
-	assert.deepEqual(choices, [false]);
+	assert.deepEqual(choices, [false, false]);
 	assert.equal(element("m-desktop").textContent, "Start desktop");
 });

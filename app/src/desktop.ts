@@ -121,7 +121,8 @@ export class DesktopSlot {
 		if (!was || !d || s.memoryMiB < d.memoryMiB) return;
 		if (was.misses >= TRIES) {
 			this.#app.note("desktop: it did not open in the last visits, so this one begins in the terminal");
-			return this.#remember(s, null);
+			// A reload can interrupt the write. Keep the count until the user chooses a view.
+			return this.#saveView(s, false);
 		}
 		// The visit ended before anything was saved, and nobody had turned Linux off.
 		if (s.how === "booted" && s.why?.code === "snapshot-none" && !was.off) notice("cold", words.cold);
@@ -163,10 +164,14 @@ export class DesktopSlot {
 		if (desktop || lastView(s)) void this.#remember(s, desktop && why !== "guest-fault" ? { misses: 0, off: true } : null);
 	}
 
-	async #remember(s: Session, seen: Seen | null): Promise<void> {
+	#remember(s: Session, seen: Seen | null): Promise<void> {
 		noteAttempt(s, seen);
+		return this.#saveView(s, seen !== null);
+	}
+
+	async #saveView(s: Session, desktopView: boolean): Promise<void> {
 		try {
-			await s.set({ desktopView: seen !== null });
+			await s.set({ desktopView });
 		} catch (error) {
 			if (this.#app.session !== s) return;
 			this.#app.note(`desktop: cannot save the view: ${String(error)}`);

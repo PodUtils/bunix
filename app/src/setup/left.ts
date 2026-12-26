@@ -12,25 +12,33 @@ const QUERY = `rows=$(dpkg-query -W -f '\${db:Status-Abbrev} \${binary:Package}\
 export const FINISH = `set -eu
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 mode=$1; shift
-if [ "$mode" = cut ]; then
-  [ -d /var/lib/dpkg/updates ] || exit 0
+configure_cut() {
   for update in /var/lib/dpkg/updates/[0-9]*; do
-    [ -f "$update" ] || exit 0
-    exec dpkg --force-confold --configure -a
+    [ -f "$update" ] || return 0
+    dpkg --force-confold --configure -a
+    return
   done
-fi
+}
+if [ "$mode" = cut ]; then configure_cut; exit; fi
 [ "$#" -gt 0 ] || exit 0
+base=/usr/lib/podos/image-packages
+if [ ! -s "$base" ]; then
+  [ "$mode" = look ] && exit 0
+  echo "The image package list is missing." >&2
+  exit 1
+fi
 ${QUERY}
 marked=$(printf '%s\\n' "$rows" | awk '$1 ~ /^r[iHU]$/ {print $2}')
-selected=$(printf '%s\\n' "$@" | awk -v marked="$marked" 'BEGIN {n=split(marked,a,"\\n"); for(i=1;i<=n;i++) ok[a[i]]=1} ok[$0]')
+selected=$(printf '%s\\n' "$@" | awk -v marked="$marked" 'BEGIN {n=split(marked,a,"\\n"); for(i=1;i<=n;i++) ok[a[i]]=1} FILENAME != "-" {base[$0]=1; next} {name=$0; sub(/:.*/,"",name)} ok[$0] && !base[name]' "$base" -)
 if [ "$mode" = look ]; then
   printf '%s' "$selected"
   exit 0
 fi
 if [ "$mode" = remove ]; then
   [ "$selected" = "$(printf '%s\\n' "$@")" ] || { echo "Package state changed. Check the list again." >&2; exit 1; }
-  dpkg --force-confold --configure -a
+  configure_cut
   dpkg --remove -- "$@"
+  apt-get check >&2
 fi`;
 
 const HALF = `set -eu

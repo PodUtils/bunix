@@ -16,6 +16,8 @@ function guest(t: TestContext, states: Record<string, string>) {
 	const db = join(root, "var/lib/dpkg");
 	for (const dir of ["updates", "info", "triggers"]) mkdirSync(join(db, dir), { recursive: true });
 	mkdirSync(join(root, "etc"));
+	mkdirSync(join(root, "usr/lib/podos"), { recursive: true });
+	writeFileSync(join(root, "usr/lib/podos/image-packages"), "base-pkg\n");
 	const records: string[] = [];
 	for (const [name, status] of Object.entries(states)) {
 		const path = "/etc/" + name + ".conf";
@@ -32,10 +34,11 @@ function guest(t: TestContext, states: Record<string, string>) {
 	for (const [name, command] of Object.entries({
 		dpkg: 'exec /usr/bin/dpkg --force-not-root --root="$ROOT" --log="$ROOT/log" "$@"',
 		"dpkg-query": 'exec /usr/bin/dpkg-query --admindir="$ROOT/var/lib/dpkg" "$@"',
+		"apt-get": '[ "$*" = check ]',
 		pgrep: "exit 1",
 	})) writeFileSync(join(bin, name), "#!/bin/sh\n" + command + "\n", { mode: 0o755 });
 	const run = (mode: Finish, ...names: string[]) => {
-		const script = FINISH.replaceAll("/var/lib/dpkg/", '"$ROOT"/var/lib/dpkg/');
+		const script = FINISH.replaceAll("/var/lib/dpkg/", '"$ROOT"/var/lib/dpkg/').replace("/usr/lib/podos/", '"$ROOT"/usr/lib/podos/');
 		const r = spawnSync("/bin/sh", ["-c", script, "sh", mode, ...names], { env: { PATH: bin + ":/usr/sbin:/usr/bin:/sbin:/bin", ROOT: root }, encoding: "utf8", timeout: 10_000 });
 		assert.equal(r.status, 0, r.stderr + r.stdout);
 		return r.stdout.trim();
@@ -106,4 +109,13 @@ test("a failed dpkg query cannot confirm that all packages are whole", async (t)
 test("an empty guest reply cannot confirm a package change", async () => {
 	const machine = { exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }) };
 	await assert.rejects(unfinished(machine as unknown as Machine), /did not confirm/);
+});
+
+test("a legacy repair keeps an image package and leaves an unrelated configuration alone", (t) => {
+	const g = guest(t, { "base-pkg": "deinstall ok installed", "first-pkg": "deinstall ok installed", "user-pkg": "install ok half-configured" });
+	assert.equal(g.run("look", "base-pkg", "first-pkg"), "first-pkg");
+	g.run("remove", "first-pkg");
+	assert.equal(g.status("first-pkg"), "deinstall ok config-files");
+	assert.equal(g.status("base-pkg"), "deinstall ok installed");
+	assert.equal(g.status("user-pkg"), "install ok half-configured");
 });

@@ -45,7 +45,7 @@ const EN = {
 		desktop: ["Open a program", "Open the program menu to choose a program. On the desktop with a dock, the first round button opens the menu.", "first-steps"],
 		fromTerminal: (button: string) => `Choose “${button}” in the bar below the terminal to see your desktop. Open its program menu to choose a program.`,
 		terminal: ["Type a command", "Click the terminal, type date and press Enter. Linux shows the date and time, then waits for your next command.", "text-only"],
-		programs: ["Change your programs", "Read the list of changes before choosing “Apply”. You can return to Linux while its programs are changing.", "programs"],
+		programs: ["Change your programs", "Read the list of changes before choosing “Apply”. You can return to Linux while its programs are changing. Keep the tab open until removal finishes.", "programs"],
 		programsDone: ["Return to Linux", "Check whether any programs were left out or failed their test. Choose “Back to Linux” to use your computer.", "programs"],
 		steps: ["Starting Linux", "The step list shows what Linux is doing. If the page is waiting for a download, leave the tab open while it tries again.", "first-steps"],
 		offline: ["This PC is offline", "If Linux still needs a download, reconnect this PC. Keep this site’s data so the files you already have stay here.", "internet"],

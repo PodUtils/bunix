@@ -11,6 +11,19 @@
 
 Removing a program can also remove packages that need it. Read the list before you apply the changes. If a program you want is unavailable here, you can keep this computer and [set up another one](/help/computers/).
 
+## If the tab closed while removing a program
+
+Keep the bunix tab open until the removal finishes. You can use another tab while you wait.
+
+If the tab closed or the browser stopped during removal, return to the same computer and choose “Continue” when offered. Your documents stay on the Linux disk. Even if the page says “Program changes finished”, parts of the program may still be installed.
+
+On Debian, if removal stopped halfway, open the Linux terminal. These commands finish pending package changes, including removals. Type the first command and press Enter. When it finishes without an error, run the second command.
+
+```
+sudo dpkg --configure -a
+sudo dpkg --purge --pending
+```
+
 ## Install a package by name
 
 A package manager installs programs from a collection for your system. If you know a package name, type the command for your system, a space and that name in a terminal. Press Enter.

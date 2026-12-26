@@ -14,6 +14,10 @@ Open bunix in an up-to-date Chrome or Edge on your PC. Setup checks the browser 
 
 Yes. Closing the tab pauses setup. Open the page again in the same browser to continue.
 
+## What if the first installation stops moving?
+
+If the progress has stayed the same for several minutes, check the free space on the PC’s drive. Setup can run out of space before it shows a message. Keep this site’s data when you make room. [Read what to do when the drive is full](/help/faults/disk-full/).
+
 ## Can I use bunix without internet?
 
 When all of the system is here, that Linux can start offline. If the browser is missing files, reconnect once and try again. An offline Linux cannot fetch web pages from the internet.

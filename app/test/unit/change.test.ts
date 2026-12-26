@@ -19,7 +19,7 @@ test("a change removes first what needs another one, and adds what is needed fir
 	assert.deepEqual(packagesOnlyOf(all, "python", ["python", "code"]), ["python3"], "git stays for the other one");
 });
 
-function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean ; half?: { name: string; removal: boolean; status?: string }[]; /** What the record says, when it differs from Linux. */ record?: string[] } = {}) {
+function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean ; half?: { name: string; removal: boolean; status?: string }[]; /** What the record says, when it differs from Linux. */ record?: string[]; removePlan?: (names: string[]) => Promise<string[]> } = {}) {
 	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
 	const machine = { sync: async () => true }, there = new Set((o.has ?? []).flatMap((id) => all[id]!.packages));
 	let record = {
@@ -45,6 +45,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 				ask: async (f, id) => w.answer(f.code, id, f.needed),
 			},
 			ops: {
+				removePlan: o.removePlan,
 				can: () => true,
 				finish: async (how) => (did.push(`finish ${how}`), ""),
 				unfinished: async () => { w.beforeGuest("audit"); return (o.half ?? []).map((p) => ({ status: "rH", ...p })); },
@@ -240,4 +241,13 @@ test("a saved removal still runs when dpkg has only a half-installed package", a
 	await w.go(change);
 	assert.ok(w.did.includes("remove python3 git"));
 	assert.ok(w.record.change);
+});
+
+test("each removal is first saved with the names apt plans to take", async () => {
+	const w = world({ has: ["web", "python"], removePlan: async (names) => [...names, "library"] });
+	await w.go({ add: [], remove: ["web", "python"] });
+	for (const [id, names] of [["web", ["django", "library"]], ["python", ["python3", "git", "library"]]] as const) {
+		const first = w.writes.find((x) => x.change?.remove[0] === id);
+		assert.deepEqual(first?.change?.removing, names);
+	}
 });

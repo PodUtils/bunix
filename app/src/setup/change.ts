@@ -73,6 +73,24 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const resumed = !!o.record().change;
 	const audit = change.audit ?? [...new Set([...change.add, ...change.remove].flatMap((id) => all[id]?.packages ?? []))];
 	let pending = { ...change, audit };
+	// A tab can take over as soon as this record is visible. Save the apt
+	// names together with the operation, before the first guest write.
+	const prepare = async (next: typeof pending, installed: string[]): Promise<typeof pending> => {
+		const id = next.remove[0];
+		if (!ops.removePlan || !id || !all[id] || !installed.includes(id)) return next;
+		if (installed.some((other) => other !== id && closure(all, [other]).includes(id))) return next;
+		const names = packagesOnlyOf(all, id, [...installed, ...next.add], o.record().recipe?.packages);
+		if (!names.length) return next;
+		try {
+			const removing = await ops.removePlan(names);
+			return { ...next, removing, audit: [...new Set([...next.audit, ...removing])] };
+		} catch (e) {
+			// Keep the request. The removal step retries and shows the refusal.
+			view.line((e as Error).message);
+			return next;
+		}
+	};
+	if (!resumed) pending = await prepare(pending, has());
 	await keep({ change: pending });
 	if (resumed && (change.add.length || change.remove.length)) await ops.finish("cut");
 	const of = change.add.length + change.remove.length;
@@ -116,7 +134,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 				}
 				await ops.resumeRemoval(names, allowed, part);
 			} else {
-				if (ops.removePlan) {
+				if (ops.removePlan && !pending.removing) {
 					const removing = await ops.removePlan(names);
 					pending = { ...pending, removing, audit: [...new Set([...pending.audit, ...removing])] };
 					await keep({ change: pending });
@@ -156,7 +174,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 			else if (!installed.includes(id)) features = [...installed, id];
 		}
 		if (features.includes(id)) kept.push(id);
-		pending = { ...pending, remove: pending.remove.slice(1), removing: undefined, kept: [...kept] };
+		pending = await prepare({ ...pending, remove: pending.remove.slice(1), removing: undefined, kept: [...kept] }, features);
 		await keep({ features, change: pending });
 	}
 	for (const id of change.add) {

@@ -9,6 +9,8 @@
 //   tab       another tab takes over during the removal
 //   heal      a Linux that the version OLD_SITE has left broken and called finished
 //   pending   the same cut with OLD_SITE, and the new page comes before "Continue"
+//   store     the browser takes no more in a first setup: the page says it, and goes on after room
+//             (needs the internet for the packages)
 
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -165,5 +167,26 @@ const left = (finished: boolean) => async (x: Bench) => {
 	}
 };
 
-await main({ kill2: { run: cut(2, true) }, kill12: { run: cut(12) }, kill20: { run: cut(20) }, tab: { run: tab }, heal: { run: left(true) }, pending: { run: left(false) } });
+async function store(x: Bench): Promise<void> {
+	const t = await open(x);
+	await t.p.evaluate(`void bunix.setup.install(bunix.newest, { format: 1, system: "debian", features: [], packages: ["gcc", "g++", "libc6-dev", "golang-go"], settings: { name: "", title: "", language: "en-US", keyboard: "us", zone: "Etc/UTC", memoryMiB: null, diskGiB: null } })`);
+	await until(t, "the programs", "document.getElementById('setup').dataset.page === 'progress' && bunix.record?.setup?.state === 'packages'", 20 * 60_000);
+	const cdp = await x.b.ctx.newCDPSession(t.p), origin = new URL(x.s.url).origin;
+	const used = await t.p.evaluate("navigator.storage.estimate().then((e) => e.usage)") as number;
+	await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: used + 60e6 });
+	const asked = "!!document.querySelector('#setup .trouble:not([hidden]) button')", t0 = Date.now();
+	for (const end = t0 + 8 * 60_000; !await t.p.evaluate(asked); await sleep(500)) x.ok(Date.now() < end, `no question came: ${await text(t)}`);
+	x.note(`the question ${Math.round((Date.now() - t0) / 1000)} s after the store had 60 MB left: ${await t.p.evaluate("document.querySelector('#setup .trouble').innerText")}`);
+	x.match(await t.p.evaluate("document.querySelector('#setup .trouble').innerText") as string, /This browser can't give this site any more room/);
+	await cdp.send("Storage.overrideQuotaForOrigin", { origin });
+	for (const end = Date.now() + 15 * 60_000; await page(t) !== "ready"; await sleep(2000)) {
+		x.ok(Date.now() < end, `no end: ${await text(t)}`);
+		await t.p.evaluate("document.querySelector('#setup .trouble:not([hidden]) button')?.click()");
+	}
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && gcc --version >/dev/null && echo good"), "good", "the packages");
+}
+
+await main({ kill2: { run: cut(2, true) }, kill12: { run: cut(12) }, kill20: { run: cut(20) }, tab: { run: tab }, heal: { run: left(true) }, pending: { run: left(false) }, store: { run: store } });
 process.exit(0);

@@ -272,7 +272,7 @@ export class Setup {
 			machines: app.machines, content: app.content, release, record,
 			begin: (r, rel, fresh, o) => app.begin(r, rel, fresh, o),
 			makeLoader: this.#loader, stop: stop.signal, dark: isDark(), replan: (r, gone) => this.#replan(r, gone),
-			line: (l) => (this.onLine(l), page.line(l)), log: (l) => app.note(l), rest: (left, noRoom) => page.rest(left, noRoom), waits: (f) => view.waits(f), kept: (now) => { if (this.#stop === stop) { app.record = now; scene.tell({ done: Object.keys(now.setup?.done ?? {}) }); } }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
+			line: (l) => (this.onLine(l), page.line(l)), log: (l) => app.note(l), rest: (left, noRoom) => page.rest(left, noRoom), waits: (f) => view.waits(f), full: (retry) => page.trouble(retry && { code: "disk-full", text: text.trouble.storeFull, buttons: [{ text: text.trouble.again, run: () => (page.trouble(null), retry()) }] }), kept: (now) => { if (this.#stop === stop) { app.record = now; scene.tell({ done: Object.keys(now.setup?.done ?? {}) }); } }, tested: (f) => void this.tested.add(f), onPart: (role, p) => scene.tell({ parts: { ...scene.now.parts, [role]: Math.round(p * 100) / 100 } }),
 		});
 		const runner = new Runner({ work, record: setup, stop: stop.signal, pause, estimate: new Estimate(release, recipe, this.#rate, 1), view,
 			needs: (id) => release.systems[record.system]!.features?.[id]?.needs ?? [],

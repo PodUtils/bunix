@@ -4,9 +4,10 @@
 // the rest. The session belongs to this file while setup works.
 
 import { asError, CodedError, faultOf, type Code, type Fault } from "../../../mem/src/codes.ts";
+import { DiskControl } from "../../../disk/src/control.ts";
 import type { MachineStats } from "../../../mem/src/machine.ts";
 import type { Content } from "../content.ts";
-import { setupEnd, type MachineRecord, type Machines } from "../machines.ts";
+import { diskRef, setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { NEW_LOGIN } from "../new-login.ts";
 import { part, type Release, type System } from "../release.ts";
 import type { Session, SessionOptions } from "../session.ts";
@@ -40,6 +41,8 @@ export interface WorkOptions {
 	dark?: boolean;
 	/** A line for the user who wants to see what Linux says, and one for a report. */
 	line: (s: string) => void;
+	/** The browser takes no more of Linux, and its writes wait. `retry` lets them try again. Null: they go on. */
+	full?: (retry: (() => void) | null) => void;
 	/** How much of one part is here, 0 to 1, by its role. */
 	onPart?: (role: string, part: number, bytes: number) => void;
 	/** Bytes of the image that still come while Linux works. `noRoom`: the drive does not take them. */
@@ -133,10 +136,17 @@ export class SetupWork implements Work {
 		throw new Replanned();
 	}
 
+	#disk: DiskControl | null = null;
+
 	async #open(fresh: boolean, o: Partial<SessionOptions>, stop: AbortSignal | undefined): Promise<Session> {
 		await this.end();
 		stop?.throwIfAborted();
 		const s = this.session = this.o.begin(this.record, this.o.release, fresh, { newest: null, cold: true, auto: false, background: this.#idle, ...o });
+		// Linux waits without a word when the disk cannot be written: the disk says it, and the page must.
+		const disk = this.#disk = new DiskControl(diskRef(this.record.id));
+		disk.onReport = (r) => {
+			if (r.type === "space" && r.state !== "low") this.o.full?.(r.state === "ok" ? null : () => void disk.retry().catch((e: Error) => this.o.log(e.message)));
+		};
 		s.addEventListener("stats", (e) => { if (this.session === s) this.#stats((e as CustomEvent<MachineStats>).detail); });
 		this.#answered = new Promise<void>((resolve, reject) => {
 			let late: ReturnType<typeof setTimeout> | undefined, over = false;
@@ -313,6 +323,8 @@ export class SetupWork implements Work {
 		this.#stuck = false;
 		this.#cancelAnswer?.();
 		this.#cancelAnswer = null;
+		this.#disk?.close();
+		this.#disk = null;
 		if (!s) return;
 		await s.end();
 		this.record = s.record;

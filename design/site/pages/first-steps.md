@@ -7,7 +7,7 @@
 1. When setup says “Your Linux is ready”, choose “Open Linux”.
 1. If you see a terminal, choose “Start desktop” in the bar below it. If the desktop is already running behind the terminal, the button says “Desktop”.
 1. If the desktop shows “Welcome to your Linux”, choose “Got it”.
-1. Open the program menu. On the desktop shown here, it is the first round button on the dock at the bottom center. Type `firefox` in that menu and press Enter. If you chose the simple desktop, use its program menu to select Firefox.
+1. Open the program menu. On the desktop shown here, it is the first round button on the dock at the bottom center. Choose “Firefox” under “Programs”. To use the keyboard, type `firefox` in “Search for a program”. When Firefox appears under “Best matches”, press Enter. If you chose the simple desktop, use its program menu to select Firefox.
 1. Click the address bar inside Firefox. Enter a web address and press Enter. If the page does not open, check the internet status in the bar below Linux.
 
 If bunix asks for more memory, save your open documents before changing the limit. [Read about memory on a small PC](/help/speed/).

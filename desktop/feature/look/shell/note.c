@@ -38,19 +38,27 @@ static void event(Win *w, XEvent *e) {
 	if (over != hot) hot = over, draw();
 	if (e->type == ButtonPress && over) own_set("welcome", "0"), win_hide(w), XDeleteProperty(dpy, root, XInternAtom(dpy, "_BUNIX_NOTE", False));
 }
+void note_size(void) {
+	if (!win || !win->shown) return;
+	int x = (sw - win->w) / 2, y = (bar_start().y - win->h) / 2;
+	win_place(win, x, y, win->w, win->h);
+	/* Only the visible part of the window has wallpaper behind it. */
+	int left = x < 0 ? 0 : x, top = y < 0 ? 0 : y;
+	int right = x + win->w < sw ? x + win->w : sw;
+	int bottom = y + win->h < sh ? y + win->h : sh;
+	desk_wall(&win->c, (Rect){ left, top, right - left, bottom - top }, left - x, top - y);
+	draw_shadow(&win->c, box(), S(look.menu_radius), S(24), S(8), look.dark ? 110 : 56);
+	draw();
+	/* For "where note". */
+	long at[4] = { win->x + button().x, win->y + button().y, button().w, button().h };
+	XChangeProperty(dpy, root, XInternAtom(dpy, "_BUNIX_NOTE", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)at, 4);
+}
 void note_open(void) {
 	nlines = 2 + pc_shared();
 	int w = S(520) + 2 * S(MARGIN), h = S(138 + nlines * 64) + 2 * S(MARGIN);
 	own_load();
 	if (*own_get("welcome", "1") == '0' || sh < h + S(60)) return;
 	win = win_new((sw - w) / 2, (bar_start().y - h) / 2, w, h, 1, event);
-	win_below(win);
-	/* At the start of the desktop the wallpaper is not on the screen yet. */
-	desk_wall(&win->c, (Rect){ win->x, win->y, win->w, win->h }, 0, 0);
-	draw_shadow(&win->c, box(), S(look.menu_radius), S(24), S(8), look.dark ? 110 : 56);
 	win_show(win);
-	draw();
-	/* For "where note". */
-	long at[4] = { win->x + button().x, win->y + button().y, button().w, button().h };
-	XChangeProperty(dpy, root, XInternAtom(dpy, "_BUNIX_NOTE", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)at, 4);
+	note_size();
 }

@@ -125,6 +125,7 @@ int tray_event(XEvent *e); /* 1: it was for the tray */
 int tray_count(void);
 void tray_place(Rect r);
 void note_open(void);
+void note_size(void);
 int bar_minute(void);
 void menu_toggle(void);
 void menu_close(void);

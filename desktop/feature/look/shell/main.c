@@ -42,7 +42,7 @@ static void new_size(const XConfigureEvent *e) {
 	if (e->window != root || (e->width == sw && e->height == sh)) return;
 	sw = e->width, sh = e->height;
 	menu_close(), list_close(), sound_close();
-	desk_size(), bar_size();
+	desk_size(), bar_size(), note_size();
 	tell_place();
 }
 int main(int argc, char **argv) {

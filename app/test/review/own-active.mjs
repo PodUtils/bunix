@@ -40,7 +40,7 @@ export async function active(x, publish, details) {
 	await a.p.evaluate("bunix.session.powerOff()");
 	await a.waitFor("['off', 'gone'].includes(bunix.session?.state)");
 	await a.p.goto(`${x.s.url}?m=${first.id}`);
-	const seen = await a.waitRunning(180_000);
+	const seen = await a.waitRunning(180_000, "the user turned off the machine");
 	x.eq(seen.how, "booted", "the remaining machine started from disk");
 	x.eq(await a.must("sha256sum ~/review-active", "user"), sum, "user bytes after collection and cold boot");
 	x.eq((await details(a)).volumes, ids, "all ordered volumes after collection and cold boot");

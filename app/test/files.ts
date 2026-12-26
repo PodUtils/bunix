@@ -228,7 +228,7 @@ await main({
 	} },
 
 	/** A full drive during import must release the space for a different machine in the same wizard. */
-	quotaCleanup: { async run(x) {
+	"quota-cleanup": { async run(x) {
 		const a = await saved(x), now = process.env.OUT!, other = otherImage(`${x.dir}-other`), show = new Switch(x, now);
 		try {
 			await show.to(other);

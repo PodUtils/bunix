@@ -13,9 +13,10 @@ const ok = {
 	}],
 };
 
-function source(fails) {
+function source(fails, size) {
 	let sent = false;
 	return {
+		size,
 		stream: () => new ReadableStream({
 			pull(c) {
 				if (!sent) {
@@ -31,7 +32,7 @@ function source(fails) {
 	};
 }
 
-async function importFile(fails, result) {
+async function importFile(fails, result, size = 3) {
 	const input = Promise.withResolvers();
 	const received = [];
 	const stdin = new WritableStream({
@@ -58,7 +59,7 @@ async function importFile(fails, result) {
 		async close() {},
 	};
 	const vm = { session: run => run(), kernel: { spawn: async () => process } };
-	const answer = runImport(vm, { source: source(fails), silence: 10_000 },
+	const answer = runImport(vm, { source: source(fails, size), silence: 10_000 },
 		async () => ({ write() {}, end() {} }), () => {}, () => {});
 	try {
 		return await answer;
@@ -83,4 +84,13 @@ test("an import cannot succeed after the selected file reports a read error", as
 		return { ok: false };
 	});
 	assert.equal(answer.ok, false, "the page accepted a file after its input stream failed");
+});
+
+test("a clean pipe close must include every byte of the selected file", async () => {
+	await assert.rejects(importFile(false, ok, 4), { code: "content-damaged" });
+});
+
+test("a maker refusal still explains a short file", async () => {
+	const refusal = { ok: false, code: "archive", detail: "incomplete archive" };
+	assert.deepEqual(await importFile(false, refusal, 4), refusal);
 });

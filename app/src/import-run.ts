@@ -128,7 +128,12 @@ export function runImport(vm: Vm, o: ImportOrder, open: (n: number, bytes: numbe
 			stop();
 		}, 1000);
 		// The archive can end before the maker has read all of it: then the maker says why, and not the pipe.
-		const count = new TransformStream<Uint8Array, Uint8Array>({ transform: (b, c) => { heard(); c.enqueue(b); } });
+		let readBytes = 0;
+		const count = new TransformStream<Uint8Array, Uint8Array>({ transform(b, c) {
+			readBytes += b.byteLength;
+			heard();
+			c.enqueue(b);
+		} });
 		const input = (typeof o.source === "string" ? p.stdin.close() : o.source.stream().pipeThrough(count).pipeTo(p.stdin as unknown as WritableStream<Uint8Array>, { signal: reading.signal })).then(() => true, () => false);
 		try {
 			const [got] = await Promise.all([
@@ -151,7 +156,9 @@ export function runImport(vm: Vm, o: ImportOrder, open: (n: number, bytes: numbe
 			const r = resultOf(end);
 			if (r?.ok === false) return r;
 			if (!r || silent || p.exitCode !== 0) throw new CodedError("guest-silent", silent ? `the maker said nothing for ${o.silence / 1000} s` : `the maker ended with ${p.exitCode}: ${end.slice(0, 200)}`);
-			if (!await input || silent) throw new CodedError("content-damaged", "setup could not read the complete source");
+			if (!await input || silent || (typeof o.source !== "string" && readBytes !== o.source.size)) {
+				throw new CodedError("content-damaged", "setup could not read the complete source");
+			}
 			if (r.layers.length !== got.length || got.some((v, i) => v.bytes !== r.layers[i]!.bytes || v.sha256 !== r.layers[i]!.sha256)) throw new CodedError("content-damaged", "the volumes are not those of the maker");
 			return { ok: true, id: r.id, version: r.version, title: r.title, volumes: got.length };
 		} finally {

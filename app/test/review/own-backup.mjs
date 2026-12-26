@@ -178,7 +178,7 @@ async function cutStart(x, when) {
 	x.eq((await details(b)).volumes, info.layers.map(v => v.sha256), "recovered on the original volumes");
 	x.eq(await b.p.evaluate("bunix.record.id"), id, "the same machine recovered");
 	if (when === "running") x.eq(await b.must("cat /home/user/review-start", "user"), "durable", "flushed guest work after a kill");
-	x.note(`Recovered ${id} with all three volumes after the ${when} boundary.`);
+	x.note(`Recovered ${id} with ${info.layers.length} volumes after the ${when} boundary.`);
 }
 
 async function neighbor(tab) {
@@ -491,7 +491,7 @@ await main({
 			const after = await details(b);
 			x.eq(await b.must("sha256sum /home/user/review-file", "user"), sum, "user file on the destination");
 			x.eq(after.volumes, before.volumes, "volume order on the destination");
-			x.note("Cold boot on a fresh origin read the 8192-byte user file and matched all volume identities.");
+			x.note(`Cold boot on a fresh origin read the 8192-byte user file and matched ${after.volumes.length} volume digests in order.`);
 			x.eq(after, before, "distribution and available operations after opening the backup");
 		} finally {
 			await site.stop();

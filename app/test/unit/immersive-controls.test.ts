@@ -353,6 +353,25 @@ test("hold the physical Escape key to leave locked Edge", { skip: !windows || !p
 	});
 });
 
+test("keep the chosen screen when an earlier permission check finishes late", { skip: !process.env.CHROME || process.platform !== "linux" }, async () => {
+	await controls({ screens: true }, async p => {
+		await p.evaluate(`{
+			const query = navigator.permissions.query.bind(navigator.permissions);
+			navigator.permissions.query = descriptor => descriptor.name === "window-management"
+				? new Promise(resolve => window.finishQuery = () => resolve({ state: "prompt" }))
+				: query(descriptor);
+			mode.settings();
+		}`);
+		await p.click("#full-find");
+		await wait(p, "document.querySelector('#full-screen').options.length === 3");
+		const [selected] = await p.selectOption("#full-screen", { index: 2 });
+		await p.evaluate("finishQuery()");
+		const list = p.locator("#full-screen");
+		assert.equal(await list.isEnabled(), true);
+		assert.equal(await list.inputValue(), selected);
+	});
+});
+
 test("pass the selected display to Chromium and report its actual placement", { skip: !process.env.CHROME || process.platform !== "linux" }, async () => {
 	await controls({ screens: true }, async (p, ctx) => {
 		// Use the same window, origin, permission and virtual screens for the browser control.

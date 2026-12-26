@@ -44,6 +44,7 @@ export class Immersive {
 	#entry = 0;
 	#attempt = 0;
 	#displays: Screens | undefined;
+	#screenRequest = 0;
 	#chosen: string | null | undefined;
 	#selectedShortcut?: string;
 
@@ -136,10 +137,13 @@ export class Immersive {
 
 	/** The list of the screens, from the browser: it asks the user when `ask`. */
 	async #screens(ask: boolean): Promise<void> {
-		const list = el<HTMLSelectElement>("full-screen"), chosen = this.#screenName;
+		const request = ++this.#screenRequest;
 		const mayList = ask || await permission("window-management") === "granted";
-		this.#displays = mayList ? await details()?.catch(() => undefined) : undefined;
-		const all = this.#displays?.screens ?? [];
+		const displays = mayList ? await details()?.catch(() => undefined) : undefined;
+		if (request !== this.#screenRequest) return;
+		this.#displays = displays;
+		const list = el<HTMLSelectElement>("full-screen"), chosen = this.#screenName;
+		const all = displays?.screens ?? [];
 		list.replaceChildren(new Option(words.full.here, ""), ...all.map((s) => new Option(words.full.screen(s.label, s.width, s.height, s.isPrimary), nameOf(s), false, nameOf(s) === chosen)));
 		list.disabled = !all.length;
 		el("full-find").hidden = !!all.length;

@@ -61,6 +61,8 @@ def pair(log, candidate, stock_release):
         raise ValueError("expected both settings in the same browser")
     if delivery.keys() != {"bytes", "requests"}:
         raise ValueError("missing pack delivery")
+    if arms["trial"][1] == arms["control"][1]:
+        raise ValueError("the eager pack needs a distinct trial release")
     if arms["control"][1] != stock_release:
         raise ValueError("unexpected stock release")
     if [r[2] for r in records] != list(PHASES):
@@ -69,6 +71,15 @@ def pair(log, candidate, stock_release):
     first = "control" if number % 2 else "trial"
     if any(int(n) != number or arm != first for n, arm, *_ in records):
         raise ValueError("incorrect pair number or order")
+    # Each order measured one pair. Its medians must equal its numbered observations.
+    summary = "| Firefox toolbar | Pairs | Base median ms | Extra median ms | Paired difference median ms |"
+    if lines.count(summary) != 1:
+        raise ValueError("expected one toolbar summary")
+    start = lines.index(summary)
+    expected = [f"| {phase} | 1 | {a} | {b} | {int(b) - int(a)} |" for _, _, phase, a, b in records]
+    if (not begin < start or start + 4 >= end or lines[start + 2:start + 5] != expected
+            or re.match(r"\| (first|second|return) \|", lines[start + 5])):
+        raise ValueError("toolbar summary differs from the numbered observations")
     return (int(share), number), (header[1], arms), ([(int(a), int(b)) for *_, a, b in records], delivery)
 
 

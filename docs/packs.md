@@ -744,8 +744,9 @@ before taking medians.
 
 For each numbered order, put the CPU share in its first command line.
 Print `cat /sys/fs/cgroup/cpu.max` before the first effective CPU check
-and after the last one. Keep the pair identities, cost table, numbered
-toolbar table and final runner status. Use the expected pack and stock
+and after the last one. Keep the pair identities, both paint summaries,
+the cost table, the numbered toolbar table and the final runner status.
+Each toolbar median and paired difference must agree with its numbered row. Use the expected pack and stock
 release manifest digests from the test inputs.
 
 ```sh

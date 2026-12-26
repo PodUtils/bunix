@@ -20,6 +20,11 @@ def receipt(share, number, times=(60, 90, 90)):
     for setting, digit in (("control", "a"), ("trial", "b")):
         lines.append("Pair identity " + json.dumps(dict(setting=setting, build=digit*12,
                      release=digit*64, candidate=PACK, browser="Chromium", guestMiB=1024)))
+    lines.extend(["| Firefox toolbar | Pairs | Base median ms | Extra median ms | Paired difference median ms |",
+                  "| --- | ---: | ---: | ---: | ---: |"])
+    for phase, ms in zip(PHASES, times, strict=True):
+        lines.append(f"| {phase} | 1 | 90 | {ms} | {ms - 90} |")
+    lines.append("| Firefox page | Pairs | Base median ms | Extra median ms | Paired difference median ms |")
     lines.extend(["| Candidate pack requests | 0.00 | 1.00 | n/a | n/a |",
                   "| Candidate pack bytes | 0.00 | 3812012.00 | n/a | n/a |"])
     for phase, ms in zip(PHASES, times, strict=True):
@@ -37,6 +42,16 @@ class PairGate(unittest.TestCase):
         self.logs[:2] = [receipt(50, n, (61, 90, 91)) for n in (1, 2)]
         self.assertEqual([r[-1] for r in score(self.logs, PACK, STOCK)],
                          [False, True, False, True, True, True])
+
+    def test_summary_matches_pair(self):
+        for original, replacement in [
+            ("| first | 1 | 90 | 60 | -30 |", "| first | 1 | 90 | 60 | 30 |"),
+            ("| control | second | 90 | 90 |", "| control | second | 90 | 89 |"),
+            ("| Firefox toolbar |", "| Firefox page |"),
+            ("b"*64, STOCK),
+        ]:
+            with self.subTest(field=original), self.assertRaises(ValueError):
+                list(score([log.replace(original, replacement) for log in self.logs], PACK, STOCK))
 
     def test_refuse(self):
         for original, replacement in [

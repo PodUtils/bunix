@@ -8,11 +8,16 @@ function counter(line, label, pattern) {
   return value;
 }
 
-export function boxCpuSample(group = '/sys/fs/cgroup') {
+export function boxCpuSample(processInfo, group = '/sys/fs/cgroup') {
   const read = name => readFileSync(group + '/' + name, 'utf8');
-  if (!read('cgroup.procs').split('\n').includes(String(process.pid))) {
-    throw Error('the benchmark must run in the measured cgroup');
+  const members = new Set(read('cgroup.procs').trim().split('\n').map(Number));
+  const selected = processInfo.filter(p => p.type === 'browser' || p.type === 'renderer');
+  if (!members.has(process.pid) || !selected.some(p => p.type === 'browser') ||
+      !selected.some(p => p.type === 'renderer') || !selected.every(p => members.has(p.id))) {
+    throw Error('the benchmark, browser and renderers must share the measured cgroup');
   }
+  const quota = read('cpu.max').trim();
+  if (!/^(max|[1-9][0-9]*) [1-9][0-9]*$/.test(quota)) throw Error('invalid CPU quota');
   const stat = read('cpu.stat');
   let pressureUs = null;
   try {
@@ -22,6 +27,7 @@ export function boxCpuSample(group = '/sys/fs/cgroup') {
     if (!['ENOENT', 'EOPNOTSUPP'].includes(error.code)) throw error;
   }
   return {
+    quota,
     usageUs: counter(stat, 'usage_usec', /^usage_usec (\d+)$/m),
     throttledUs: counter(stat, 'throttled_usec', /^throttled_usec (\d+)$/m),
     throttledPeriods: counter(stat, 'nr_throttled', /^nr_throttled (\d+)$/m),
@@ -32,6 +38,11 @@ export function boxCpuSample(group = '/sys/fs/cgroup') {
 export function boxCpuChange(before, after) {
   const delta = {};
   for (const key of Object.keys(before)) {
+    if (key === 'quota') {
+      if (before.quota !== after.quota) throw Error('CPU quota changed during launch');
+      delta.quota = after.quota;
+      continue;
+    }
     if (key === 'pressureUs' && before[key] === null && after[key] === null) {
       delta[key] = null;
       continue;

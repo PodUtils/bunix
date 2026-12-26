@@ -706,3 +706,13 @@ worker. The report records the delay to worker acknowledgement and verifies
 that acknowledgement came before the first and resumed toolbars.
 This tests a known Firefox launch. Other entry points need their own
 signal before this method can serve as a product setting.
+
+Use `FIREFOX_BOX_CPU=1 FIREFOX_WORKER_SCHED=1` for a separate Linux
+diagnostic on the stock site. The probe checks that the benchmark, browser
+and renderer processes share the measured cgroup. It also checks the VM
+thread's cgroup at attachment. The cpuPhase row covers click to toolbar.
+The cpuPagePhase row covers click to content, including the toolbar
+interval. Both give the CPU quota at the sample boundaries, VM thread
+execution, run queue delay and cgroup throttling. Use the sample offsets
+to bound alignment with the visible paint. Throttling can overlap run
+queue delay. Compare the same launch phase on slow and fast installations.

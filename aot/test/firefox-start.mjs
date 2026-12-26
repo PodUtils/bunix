@@ -186,7 +186,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
   const workerSched = process.env.FIREFOX_WORKER_SCHED === '1';
   const cpuSession = workerSched || sampleBox || process.env.FIREFOX_RENDERER_CPU === '1'
     ? await x.b.ctx.browser().newBrowserCDPSession() : null;
-  await using scheduler = workerSched ? await openWorkerSched(cpuSession, vmWorkerUrl(t.p)) : null;
+  await using scheduler = workerSched ? await openWorkerSched(cpuSession, vmWorkerUrl(t.p), Boolean(sampleBox)) : null;
   const cpuBefore = cpuSession && await rendererSample(cpuSession, t.p, sampleBox, scheduler);
   let cpuToolbar;
   let finishProfile, profileStart;
@@ -250,10 +250,13 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     throw Error('the VM worker profile has no toolbar endpoint');
   }
   if (cpuSession) {
+    const cpuPage = await rendererSample(cpuSession, t.p, sampleBox, scheduler);
     await cpuSession.detach();
     assert.ok(cpuToolbar, 'no toolbar CPU sample');
     console.log(JSON.stringify({trial, round, cpuPhase: phase,
       ...rendererInterval(cpuBefore, cpuToolbar, start, windowAt)}));
+    console.log(JSON.stringify({trial, round, cpuPagePhase: phase,
+      ...rendererInterval(cpuBefore, cpuPage, start, contentAt)}));
   }
   if (trial === 'click-pack' && phase !== 'second') {
     console.log(JSON.stringify({trial, round, clickPackPhase: phase, ...await clickPackResult(t, phase, start, windowAt)}));

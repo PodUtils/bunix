@@ -44,16 +44,22 @@ const group = mkdtempSync(join(tmpdir(), 'firefox-cgroup-'));
 try {
   writeFileSync(join(group, 'cgroup.procs'), String(process.pid));
   writeFileSync(join(group, 'cpu.stat'), 'usage_usec 12\nnr_throttled 1\nthrottled_usec 3\n');
-  const missing = boxCpuSample(group);
+  writeFileSync(join(group, 'cpu.max'), '50000 100000\n');
+  const processes = [{type: 'browser', id: 42}, renderer(57, 0)];
+  const readBox = () => boxCpuSample(processes, group);
+  assert.throws(readBox, /share the measured cgroup/);
+  writeFileSync(join(group, 'cgroup.procs'), [process.pid, 42, 57].join('\n'));
+  const missing = readBox();
   assert.equal(missing.pressureUs, null);
   assert.deepEqual(boxCpuChange(missing, missing),
-    {usageUs: 0, throttledUs: 0, throttledPeriods: 0, pressureUs: null});
+    {quota: '50000 100000', usageUs: 0, throttledUs: 0, throttledPeriods: 0, pressureUs: null});
   writeFileSync(join(group, 'cpu.pressure'), 'some avg10=0.00 total=19\n');
-  const present = boxCpuSample(group);
+  const present = readBox();
+  assert.throws(() => boxCpuChange(present, {...present, quota: '100000 100000'}), /quota changed/);
   assert.equal(present.pressureUs, 19);
   assert.throws(() => boxCpuChange(missing, present), /missing cgroup counter/);
   writeFileSync(join(group, 'cpu.pressure'), 'some total=invalid\n');
-  assert.throws(() => boxCpuSample(group), /invalid cgroup counter/);
+  assert.throws(readBox, /invalid cgroup counter/);
 } finally {
   rmSync(group, {recursive: true});
 }

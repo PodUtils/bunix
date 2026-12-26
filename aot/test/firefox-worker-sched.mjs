@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // Read the Linux scheduler counters of the thread that runs the VM.
-import { open } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 
 export function vmWorkerUrl(page) {
   const workers = page.workers().filter(w => new URL(w.url()).pathname.endsWith('/vm-worker.js'));
@@ -8,7 +8,7 @@ export function vmWorkerUrl(page) {
   return workers[0].url();
 }
 
-export async function openWorkerSched(session, url) {
+export async function openWorkerSched(session, url, verifyGroup = false) {
   const {targetInfos} = await session.send('Target.getTargets');
   const workers = targetInfos.filter(t => t.type === 'worker' && t.url === url);
   if (workers.length !== 1) throw Error('expected one target for the VM worker');
@@ -42,7 +42,15 @@ export async function openWorkerSched(session, url) {
   }
   if (matches.size !== 1) throw Error('could not identify the VM worker thread');
   // Keep the open file across the click. A reused thread ID must not switch the sample.
-  return open([...matches][0], 'r');
+  const [path] = matches;
+  if (verifyGroup) {
+    const task = path.slice(0, path.lastIndexOf('/'));
+    const [worker, bench] = await Promise.all([
+      readFile(task + '/cgroup', 'utf8'), readFile('/proc/self/cgroup', 'utf8'),
+    ]);
+    if (worker !== bench) throw Error('the VM worker and benchmark have different cgroups');
+  }
+  return open(path, 'r');
 }
 
 export async function workerSchedSample(file) {

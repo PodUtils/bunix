@@ -6,7 +6,7 @@ import { boxCpuChange } from './firefox-box-cpu.mjs';
 export async function rendererSample(session, page, sampleBox, scheduler) {
   const askedAt = await page.evaluate('performance.now()');
   const {processInfo} = await session.send('SystemInfo.getProcessInfo');
-  const box = sampleBox?.();
+  const box = sampleBox?.(processInfo);
   const worker = scheduler && await workerSchedSample(scheduler);
   const receivedAt = await page.evaluate('performance.now()');
   const renderers = new Map();

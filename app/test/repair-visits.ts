@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { readSite, Switch } from "./builds.ts";
 import { main, type Bench } from "./case.ts";
 import { leave, open, press, until } from "./setup-steps.ts";
-import { type Tab } from "./site.ts";
+import { sleep, type Tab } from "./site.ts";
 
 const prompt = (label: string) => '#notice-buttons button:text-is(' + JSON.stringify(label) + ')';
 const check = "set -e; cat /home/user/keep; dpkg --audit; apt-get check >/dev/null; echo apt-ok";
@@ -140,7 +140,11 @@ async function visit(x: Bench, t: Tab, show: Switch, dir: string): Promise<Tab> 
 		t = await open(x);
 		await t.waitRunning();
 		if (await t.p.evaluate("bunix.site.build") === build) return t;
-		await t.waitFor("navigator.serviceWorker.getRegistration().then(r => !!r?.waiting)", 90_000);
+		const until = Date.now() + 90_000;
+		while (!await t.p.evaluate("navigator.serviceWorker.getRegistration().then(r => !!r?.waiting)")) {
+			if (Date.now() >= until) throw new Error("the service worker did not stage build " + build);
+			await sleep(200);
+		}
 		await leave(x, t);
 	}
 	throw new Error("the next build did not open");

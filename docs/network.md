@@ -12,3 +12,7 @@ clear the field. A cleared setting selects the site relay at the next start.
 When Linux starts with a new network card, the worker cancels DNS requests
 from the old card. Saving a relay setting or waking the same card lets its
 current requests finish. A lookup on the new card can start at once.
+
+Closing the old card also stops forward relay connections that are still
+opening. This releases the browser connection slots for the new card. Saving
+an address in the dialog leaves the active card and its connections in use.

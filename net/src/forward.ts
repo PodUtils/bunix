@@ -14,7 +14,7 @@
 // connections in a second. The relay also ends a connection whose guest reads
 // nothing for a minute or more in the middle of a download.
 
-import { opening } from "./gate.ts";
+import { opening, retryAfter } from "./gate.ts";
 import { NetError, type Channel, type ChannelEvents, type Link, type LinkState, type Target, type Transport } from "./transport.ts";
 
 /**
@@ -111,6 +111,7 @@ class Stream implements Channel {
 	#unsent = 0;
 	/** The relays that did not reach the target. */
 	readonly tried = new Set<string>();
+	readonly lifetime = new AbortController();
 	readonly #events: ChannelEvents;
 	readonly #gone: (stream: Stream) => void;
 	#socket: SocketStream | null = null;
@@ -319,6 +320,7 @@ class Stream implements Channel {
 
 	#leave(): void {
 		this.over = true;
+		this.lifetime.abort();
 		this.#held = [];
 		this.#early = [];
 		clearTimeout(this.#linger);
@@ -343,6 +345,7 @@ class Stream implements Channel {
 
 export function forward(options: ForwardOptions): Transport {
 	const Socket = (globalThis as unknown as { WebSocketStream: SocketStreamClass }).WebSocketStream;
+	const lifetime = new AbortController();
 	const live = new Set<Stream>(), avoid = new Map<string, number>(), missed = new Map<string, number>();
 	/** When a relay last opened a socket. */
 	let state: LinkState = "idle", rttMs = 0, lastUp = 0;
@@ -375,19 +378,20 @@ export function forward(options: ForwardOptions): Transport {
 		// host, and give the token to it.
 		if (!host) throw new Error("no relay is known");
 		// A token that does not come must not keep a place of the page.
+		const signal = (stream?.lifetime ?? lifetime).signal;
+		signal.throwIfAborted();
 		const token = await options.token(null);
 		took?.(token);
 		stream?.queue(true);
 		return opening(() => {
 			stream?.queue(false);
-			return dial(host, target, token, query, stream);
-		});
+			return dial(host, target, token, query, signal);
+		}, signal);
 	}
 
-	async function dial(host: string, target: string, token: string, query: string, stream?: Stream): Promise<{ socket: SocketStream; pair: Pair }> {
-		if (stream?.over || state === "closed") throw new Error("nobody waits for it");
+	async function dial(host: string, target: string, token: string, query: string, signal: AbortSignal): Promise<{ socket: SocketStream; pair: Pair }> {
 		const abort = new AbortController(), start = performance.now();
-		const socket = new Socket(`wss://${host}/connect/${target}?token=${encodeURIComponent(token)}&end=frame${query}`, { signal: abort.signal });
+		const socket = new Socket(`wss://${host}/connect/${target}?token=${encodeURIComponent(token)}&end=frame${query}`, { signal: AbortSignal.any([signal, abort.signal]) });
 		socket.closed.catch(() => {});
 		const timer = setTimeout(() => abort.abort(), OPEN_MS);
 		try {
@@ -417,6 +421,7 @@ export function forward(options: ForwardOptions): Transport {
 	}
 
 	async function open(stream: Stream): Promise<void> {
+		if (stream.over) return;
 		if (state === "idle") say("connecting");
 		stream.begin(() => lastUp);
 		// The hosts can come with the first token.
@@ -431,8 +436,8 @@ export function forward(options: ForwardOptions): Transport {
 			}
 			try {
 				const { socket, pair } = await connect(host, `${encodeURIComponent(name)}/${port}`, "", stream);
-				say("up");
 				if (stream.over) return socket.close();
+				say("up");
 				return stream.start(socket, pair, (again) => {
 					miss(stream, host);
 					if (again) void open(stream);
@@ -454,7 +459,7 @@ export function forward(options: ForwardOptions): Transport {
 			// No host takes this page: the network is away, or the token is bad.
 			say("down");
 			await options.token(probe.token).catch(() => {});
-			await new Promise((resolve) => setTimeout(resolve, wait));
+			await retryAfter(wait, stream.lifetime.signal);
 			wait = Math.min(wait * 2, RETRY_MOST_MS);
 			avoid.clear();
 		}
@@ -480,6 +485,7 @@ export function forward(options: ForwardOptions): Transport {
 		resolve: options.resolve,
 		close() {
 			say("closed");
+			lifetime.abort();
 			for (const stream of [...live]) stream.fail(new NetError("ECONNRESET", "the network is closed", "closed"));
 		},
 	};

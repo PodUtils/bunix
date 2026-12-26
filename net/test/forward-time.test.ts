@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { forward } from "../src/forward.ts";
+import { opening } from "../src/gate.ts";
 import { guestNet } from "../src/guest.ts";
 import { relayTokens } from "../src/tokens.ts";
 import type { NetError, Transport } from "../src/transport.ts";
@@ -226,4 +227,70 @@ test("a guest that ended early does not lose the second opening to its old timer
 	Socket.all[0]!.end(1011, "Network connection lost.");
 	await run(6);
 	assert.deepEqual([Socket.all.length, guest.log], [2, ["connect"]]);
+});
+
+test("replacing the relay releases the opening slots before a browser timer runs", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	const flush = async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); };
+	Socket.frozen = true;
+	const old = net(["old.example"]);
+	const clients = Array.from({ length: 100 }, () => old.connect("192.0.2.1").guest);
+	await flush();
+	assert.equal(Socket.pending, 10);
+	old.backend.close();
+	await flush();
+	assert.equal(Socket.pending, 0, "the old handshakes have stopped");
+	assert.ok(clients.every(g => g.log.join() === "error" && (g.error as NetError)?.code === "ECONNRESET"));
+	Socket.frozen = false;
+	const next = net(["new.example"]).connect("192.0.2.2").guest;
+	await flush();
+	assert.equal(Socket.tries, 11, "only the fresh handshake was added");
+	mock.timers.tick(Socket.takesMs);
+	await flush();
+	assert.deepEqual(next.log, ["connect"]);
+});
+
+test("retiring the relay stops its pending shared probe", async () => {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	const flush = async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); };
+	Socket.dead.add("192.0.2.1");
+	Socket.silent.add("example.com");
+	const old = net(["old.example"]);
+	old.connect("192.0.2.1");
+	await flush();
+	mock.timers.tick(Socket.takesMs);
+	await flush();
+	assert.deepEqual([Socket.tries, Socket.pending], [2, 1]);
+	old.backend.close();
+	await flush();
+	assert.equal(Socket.pending, 0);
+});
+
+test("closing before the first opening leaves the site alone", async () => {
+	let reads = 0;
+	const old = net(["old.example"], { token: async () => { reads++; return Socket.good; } });
+	old.connect("192.0.2.1");
+	old.backend.close();
+	await ticks(0);
+	assert.equal(reads, 0);
+});
+
+test("a cancelled opening leaves the queue while the ten active slots stay in use", async () => {
+	const release = Promise.withResolvers<void>();
+	const active = Array.from({ length: 10 }, () => opening(() => release.promise));
+	const controller = new AbortController();
+	let starts = 0;
+	const dial = async () => { starts++; };
+	const cancelled = opening(dial, controller.signal);
+	const next = opening(dial);
+	try {
+		controller.abort();
+		await assert.rejects(cancelled, { name: "AbortError" });
+		assert.equal(starts, 0);
+	} finally {
+		release.resolve();
+		await Promise.all(active);
+		await next;
+	}
+	assert.equal(starts, 1);
 });

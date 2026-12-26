@@ -5,21 +5,48 @@
 // waits 2 s, with 20 it waits 4 s. So each transport asks here first.
 
 const MOST = 10;
-const waiting: (() => void)[] = [];
+const waiting = new Set<() => void>();
 let open = 0;
 
 /** Run `start`, which opens one socket, when there is room. The place is free again when it settles. */
-export async function opening<T>(start: () => Promise<T>): Promise<T> {
+export async function opening<T>(start: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+	signal?.throwIfAborted();
 	if (open < MOST) open++;
-	// The place of one that ends goes to this one, and not to one that comes in between.
-	else await new Promise<void>((resolve) => waiting.push(resolve));
+	else await new Promise<void>((resolve, reject) => {
+		const cancel = () => {
+			waiting.delete(admit);
+			reject(signal?.reason);
+		};
+		const admit = () => {
+			waiting.delete(admit);
+			signal?.removeEventListener("abort", cancel);
+			resolve();
+		};
+		waiting.add(admit);
+		signal?.addEventListener("abort", cancel, { once: true });
+	});
 	try {
+		signal?.throwIfAborted();
 		return await start();
 	} finally {
-		const next = waiting.shift();
+		const next = waiting.values().next().value;
 		if (next) next();
 		else open--;
 	}
+}
+
+/** End the retry delay when the connection closes. */
+export function retryAfter(ms: number, signal: AbortSignal): Promise<void> {
+	if (signal.aborted) return Promise.resolve();
+	return new Promise(resolve => {
+		const finish = () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", finish);
+			resolve();
+		};
+		const timer = setTimeout(finish, ms);
+		signal.addEventListener("abort", finish, { once: true });
+	});
 }
 
 /** Whether a socket that opens now would not wait. */

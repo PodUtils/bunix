@@ -108,6 +108,7 @@ await main({
 				await checkStatus(tab, "on");
 				await tab.p.click("#s-net");
 				assert.match(await tab.p.textContent("#d-relay") ?? "", /next start of Linux/);
+				assert.match(await tab.p.textContent("#relay-none") ?? "", /This site's Wisp relay: working/);
 				await tab.p.fill("#relay", saved);
 				// A failed save must keep the old preference and the dialog.
 				const original = await tab.p.evaluate(() => localStorage.getItem("bunix.relay"));
@@ -127,6 +128,7 @@ await main({
 
 				await tab.p.click("#s-net");
 				assert.equal(await tab.p.evaluate("document.getElementById('relay').value"), saved);
+				assert.match(await tab.p.textContent("#relay-none") ?? "", /This site's Wisp relay: working/);
 				await tab.p.click("#relay-restart");
 				assert.match(await tab.p.textContent("#ask-text") ?? "", /open programs will close/i);
 				await tab.p.click("#d-ask button[value=close]");
@@ -152,6 +154,9 @@ await main({
 				const failed = await other.sh("curl --noproxy '*' --max-time 45 -fsS http://192.0.2.1/refused");
 				assert.ok(failed.exitCode === 7 || failed.exitCode === 56, `expected a connection failure, curl returned ${failed.exitCode}`);
 				await checkStatus(other, "down");
+				await other.p.click("#s-net");
+				assert.match(await other.p.textContent("#relay-none") ?? "", /The relay you chose: no response/);
+				await other.p.click("#d-relay button[value=close]");
 				const tried = attempts.slice(attemptsBefore);
 				assert.ok(tried.length > 0);
 				assert.ok(tried.every(path => path === "/refuse?region=west"));

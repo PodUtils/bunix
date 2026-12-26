@@ -20,7 +20,7 @@ test("each Linux start reads the current relay setting", async t => {
 	t.after(() => w.s.end());
 	await w.s.start();
 	await settle();
-	const siteOrder = { t: "road", relay: site, file: "http://site/relays.json", mirrors: {} };
+	const siteOrder = { t: "road", relay: site, siteWisp: true, file: "http://site/relays.json", mirrors: {} };
 	assert.deepEqual(roads, [siteOrder]);
 	saved = personal;
 	w.host.show(false);
@@ -31,7 +31,7 @@ test("each Linux start reads the current relay setting", async t => {
 	await w.s.restart();
 	w.made[0]!.end("halt", 0);
 	await w.at(2);
-	assert.deepEqual(roads, [siteOrder, { ...siteOrder, relay: personal, file: null }]);
+	assert.deepEqual(roads, [siteOrder, { ...siteOrder, relay: personal, siteWisp: false, file: null }]);
 	saved = null;
 	await w.s.restart();
 	w.made[1]!.end("halt", 0);
@@ -73,7 +73,7 @@ test("only a cleared setting enables the site relays", async t => {
 		const w = await world({ session: { readRelay, config: { relay: site, relayFile: "relays.json" } } });
 		try {
 			await w.s.start();
-			assert.deepEqual(roads.splice(0), [{ t: "road", relay: c.relay, file: c.file, mirrors: {} }]);
+			assert.deepEqual(roads.splice(0), [{ t: "road", relay: c.relay, siteWisp: c.relay === site, file: c.file, mirrors: {} }]);
 		} finally {
 			await w.s.end();
 		}

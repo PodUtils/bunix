@@ -25,7 +25,7 @@ const EN = {
 	} satisfies Record<Exclude<Step, "ready">, string>,
 	net: { none: "Internet: limited", off: "Internet: off", on: "Internet: on", down: "Internet: relay isn't responding" },
 
-	ways: { own: "The relay you chose", site: "This site's relays" } satisfies Record<Way["name"], string>,
+	ways: { own: "The relay you chose", "site-wisp": "This site's Wisp relay", site: "This site's relays" } satisfies Record<Way["name"], string>,
 	wayState: { ready: "not used yet.", works: "working.", slow: "working slowly.", fails: "no response." } satisfies Record<Way["state"], string>,
 
 	typed: (text: string): string => `Your Linux gets this in a moment: ${text}`,

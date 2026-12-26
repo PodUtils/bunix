@@ -59,8 +59,9 @@ function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, 
  */
 export const openMachine = (f: Omit<MachineFacts, "without">, onCreate: (m: Machine) => void, log: (line: string) => void): Promise<Opened> =>
 	openWithout(f.release, f.release.systems[f.record.system]!, (without) => {
-		const { relay, file } = relayChoice(f.o.readRelay?.() ?? null, f.o.config);
-		f.net.postMessage({ t: "road", relay, file: file ? new URL(file, f.o.page).href : null, mirrors: f.o.config.hosts ?? {} } satisfies Road);
+		const setting = f.o.readRelay?.() ?? null;
+		const { relay, file } = relayChoice(setting, f.o.config);
+		f.net.postMessage({ t: "road", relay, siteWisp: setting === null, file: file ? new URL(file, f.o.page).href : null, mirrors: f.o.config.hosts ?? {} } satisfies Road);
 		return f.o.open({ ...machineOptions({ ...f, without }), onCreate });
 	}, f.record.own ? undefined : f.o.without, log);
 

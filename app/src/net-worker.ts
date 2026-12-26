@@ -20,14 +20,16 @@ export interface Road {
 	t: "road";
 	/** Wisp servers that the user or the owner of the site named. */
 	relay: string[];
+	/** The site supplied the Wisp addresses for this start. */
+	siteWisp: boolean;
 	/** The address of the file with the relays of the site and a token (net/, RelayFile). */
 	file: string | null;
 	mirrors: Record<string, string | string[]>;
 }
 
-/** `own`: from the settings. `site`: the relays of this site. */
+/** The active relay source for the status in Internet settings. */
 export interface Way {
-	name: "own" | "site";
+	name: "own" | "site-wisp" | "site";
 	state: UplinkState["state"];
 }
 
@@ -81,9 +83,9 @@ function resolver(signal: AbortSignal): Transport["resolve"] {
 }
 
 /** The relays that this browser can use. */
-function relays({ relay, file }: Road, resolve: Transport["resolve"], signal: AbortSignal): Uplink[] {
+function relays({ relay, file, siteWisp }: Road, resolve: Transport["resolve"], signal: AbortSignal): Uplink[] {
 	const list: Uplink[] = [];
-	if (relay.length) list.push({ name: "own", transport: wisp({ client: (servers) => wispBackend(servers as string | string[]), servers: relay, resolve }) });
+	if (relay.length) list.push({ name: siteWisp ? "site-wisp" : "own", transport: wisp({ client: (servers) => wispBackend(servers as string | string[]), servers: relay, resolve }) });
 	if (file && canForward()) {
 		const { hosts, token } = relayTokens(file, { signal });
 		// The page supplies this file only when the site settings apply.
@@ -135,7 +137,7 @@ function report(): void {
 	last = text;
 }
 
-let nextRoad: Road = { t: "road", relay: [], file: null, mirrors: {} };
+let nextRoad: Road = { t: "road", relay: [], siteWisp: false, file: null, mirrors: {} };
 scope.onmessage = ({ data: m }) => {
 	if (m.t === "road") {
 		// The active guest keeps its card through a save, wake or settings edit.

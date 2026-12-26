@@ -3,6 +3,7 @@
 
 Open Internet settings and save the relay address. The address field shows
 your saved choice. The status above it describes the running machine.
+It shows whether you or the site selected the active Wisp relay.
 
 Linux keeps its active relay when you save the setting or wake the same
 session. This also applies to new connections in that session. The saved

@@ -89,17 +89,42 @@ print(x.XGetSelectionOwner(x.XOpenDisplay(None),1))'`, "user");
 		await t.p.keyboard.press("Control+Home");
 		const at = await point(t);
 		x.eq(await primary(), selected, "the other selection still has the same owner");
-		await t.must(`kill -STOP ${owner}`, "user");
-		try {
-			await mouse(t).click(at.x, at.y);
-			await t.p.keyboard.press("x");
-			await sleep(700);
-		} finally {
-			await t.must(`kill -CONT ${owner}`, "user");
+		const source = readFileSync(new URL("../../desktop/test/click-key.py", import.meta.url)).toString("base64");
+		await t.must(`echo ${source} | base64 -d >/tmp/click-key.py`, "user");
+		const save = async (letter: string) => {
+			await t.p.keyboard.press("Control+s");
+			let text = "";
+			await until("the saved letter", async () => (text = await t.must("cat /tmp/first-input.txt")).includes(letter));
+			return text;
+		};
+		// Check the coordinates before delaying any reply.
+		await mouse(t).click(at.x, at.y);
+		await sleep(1000);
+		await t.p.keyboard.press("q");
+		let before = await save("q");
+		x.eq(before, "first\nsecond\nlastq", "the same click with time to finish");
+		const misplaced: string[] = [];
+		for (const path of ["page", "XTEST"]) {
+			await t.p.keyboard.press("Control+Home");
+			x.eq(await primary(), selected, "the second editor still owns PRIMARY");
+			const letter = path === "page" ? "x" : "y";
+			await t.must(`kill -STOP ${owner}`, "user");
+			try {
+				if (path === "page") {
+					await mouse(t).click(at.x, at.y);
+					await t.p.keyboard.press(letter);
+				} else {
+					await t.must("DISPLAY=:0 python3 /tmp/click-key.py", "user");
+				}
+				await sleep(700);
+			} finally {
+				await t.must(`kill -CONT ${owner}`, "user");
+			}
+			const got = await save(letter);
+			console.log(`${path}: ${JSON.stringify(got)}`);
+			if (got !== before + letter) misplaced.push(path);
+			before = got;
 		}
-		await t.p.keyboard.press("Control+s");
-		let got = "";
-		await until("the saved letter", async () => (got = await t.must("cat /tmp/first-input.txt")).includes("x"));
-		x.eq(got, "first\nsecond\nlastx", "the click placed the letter on the last row");
+		x.eq(misplaced, [], "paths that put the letter before the click");
 	} },
 });

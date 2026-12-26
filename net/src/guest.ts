@@ -51,6 +51,8 @@ export interface GuestNet extends NetBackend {
 
 /** A guest that did not read for this long gets a small window again. */
 const LONG_PAUSE_MS = 1000;
+/** Time to read some of the waiting bytes. */
+const DRAIN_MS = 300_000;
 
 interface Shared {
 	changed?: () => void;
@@ -74,6 +76,8 @@ class Stream implements NetConnection {
 	#connected = false;
 	#paused = false;
 	#pausedAt = 0;
+	#drainDue = 0;
+	#drainTimer: ReturnType<typeof setTimeout> | undefined;
 	#guestEnded = false;
 	#farEnded = false;
 	#endTold = false;
@@ -120,13 +124,14 @@ class Stream implements NetConnection {
 	}
 
 	#data(bytes: Uint8Array): void {
-		if (this.#done) return;
+		if (this.#done || !bytes.length) return;
 		this.#shared.received += bytes.length;
 		this.#shared.changed?.();
 		// A credit can bring bytes at once, while older ones still wait in resume().
 		if (!this.#paused && !this.held.length) return this.#deliver(bytes);
 		this.held.push(bytes);
 		this.heldBytes += bytes.length;
+		this.#waitForReader();
 		if (this.#shared.transport.bounded || this.past <= 0) return;
 		let sum = 0, most: Stream = this;
 		for (const s of this.#shared.streams) {
@@ -134,6 +139,26 @@ class Stream implements NetConnection {
 			if (s.past > most.past) most = s;
 		}
 		if (sum > this.#shared.excess) most.cut();
+	}
+
+	#waitForReader(): void {
+		if (this.#drainTimer !== undefined) return;
+		this.#drainDue = Date.now() + DRAIN_MS;
+		this.#drainTimer = setTimeout(() => this.#expireReader(), DRAIN_MS);
+		(this.#drainTimer as { unref?: () => void }).unref?.();
+	}
+
+	#clearDrain(): void {
+		clearTimeout(this.#drainTimer);
+		this.#drainTimer = undefined;
+	}
+
+	#expireReader(): void {
+		this.cut(this.#error ?? new NetError("ECONNRESET", "the guest did not read the waiting data", "slow-reader"));
+	}
+
+	wake(): void {
+		if (this.#drainTimer !== undefined && Date.now() >= this.#drainDue) this.#expireReader();
 	}
 
 	/** Held bytes past the credit. */
@@ -175,6 +200,7 @@ class Stream implements NetConnection {
 
 	#release(): void {
 		this.#done = true;
+		this.#clearDrain();
 		this.held = [];
 		this.heldBytes = 0;
 		this.window.close();
@@ -221,6 +247,9 @@ class Stream implements NetConnection {
 
 	resume(): void {
 		if (!this.#paused || this.#done) return;
+		this.wake();
+		if (this.#done) return;
+		this.#clearDrain();
 		this.#paused = false;
 		if (performance.now() - this.#pausedAt > LONG_PAUSE_MS) this.window.shrink();
 		while (this.held.length && !this.#paused && !this.#done) {
@@ -228,6 +257,8 @@ class Stream implements NetConnection {
 			this.heldBytes -= bytes.length;
 			this.#deliver(bytes);
 		}
+		if (this.held.length) this.#waitForReader();
+		else this.#clearDrain();
 		this.#settle();
 	}
 }
@@ -249,7 +280,11 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 		if (link.state === "up" && state === "down") options.log?.("[net] the link is up again");
 		state = link.state;
 	};
-	const wake = () => { if (!closed) transport.wake?.(); };
+	const wake = () => {
+		if (closed) return;
+		for (const stream of shared.streams) stream.wake();
+		transport.wake?.();
+	};
 	const stopWatch = watchWake(wake);
 
 	return {

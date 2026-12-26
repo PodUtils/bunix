@@ -8,3 +8,9 @@ The new machine starts with a new network card. The worker discards frames queue
 If the browser cannot read the relay setting, Linux starts without a relay.
 The page shows a notice. Open the internet settings to save an address or
 clear the field. A cleared setting selects the site relay at the next start.
+
+When Linux stops reading a TCP connection, the network keeps the waiting
+bytes for five minutes. Reading some of the bytes starts a new five-minute
+period for the rest. If that period ends, the network releases the waiting
+bytes and reports a connection error. The page checks the deadline when it
+wakes. A connection with no unread bytes uses no timer for this limit.

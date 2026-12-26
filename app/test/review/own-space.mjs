@@ -70,19 +70,27 @@ function publicationCase(mode) {
 			machine.ask = async (_op, { place }) => {
 				const top = await root.getDirectoryHandle("imports", { create: true });
 				const dir = await top.getDirectoryHandle(place, { create: true });
+				const layers = [];
 				for (const n of [0, 1]) {
 					const f = await dir.getFileHandle(String(n), { create: true });
 					const w = await f.createWritable();
-					await w.write(new Uint8Array(8192).fill(24 + n));
+					const bytes = new Uint8Array(8192).fill(24 + n);
+					layers.push({ bytes: bytes.length, sha256: new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex() });
+					if (mode === "changed-layer" && n === 1) bytes[0]++;
+					await w.write(mode === "short-layer" && n === 1 ? bytes.subarray(1) : bytes);
 					await w.close();
 				}
-				return { ok: true, id: "alpine", title: "Alpine", version: "3", volumes: 2 };
+				return { ok: true, id: "alpine", title: "Alpine", version: "3", volumes: layers };
 			};
 
 			const stop = new AbortController();
 			const create = app.machines.create;
 			const noSpace = mode === "space" || mode === "busy-space";
-			const why = noSpace ? "no space for the imported record" : "stopped by the user";
+			const stagingFault = {
+				"changed-layer": "content-damaged: the staged system volume differs from the maker output",
+				"short-layer": "content-damaged: the staged system volume has the wrong size",
+			}[mode];
+			const why = stagingFault ?? (noSpace ? "no space for the imported record" : "stopped by the user");
 			let creations = 0, base;
 			app.machines.create = async function(o) {
 				creations++;
@@ -129,11 +137,11 @@ function publicationCase(mode) {
 			const afterClean = (await entries("images")).filter(n => !before.includes(n));
 			return { message, why, creations, left, helpers, imports, afterClean, kept, expectedImages };
 		}, { settings: PLAIN, mode });
-		x.eq(got.creations, mode === "stop-first" ? 0 : 2, "creation attempts");
+		x.eq(got.creations, ({ "stop-first": 0, "changed-layer": 1, "short-layer": 1 })[mode] ?? 2, "creation attempts");
 		x.eq(got.message, got.why, "the caller received the reason");
 		x.eq(got.helpers, got.kept ? [got.kept] : [], "helper records after failure");
 		x.eq(got.imports, [], "staged volumes after failure");
-		if (mode !== "space" && mode !== "busy-space") return;
+		if (mode.startsWith("stop-")) return;
 		x.eq(got.afterClean, got.expectedImages, "explicit collection can reclaim the unreferenced volumes");
 		x.eq(got.left, got.expectedImages, "unreferenced stores after the failed import returned");
 	} };
@@ -141,6 +149,8 @@ function publicationCase(mode) {
 
 await main({
 	space: publicationCase("space"),
+	"changed-layer": publicationCase("changed-layer"),
+	"short-layer": publicationCase("short-layer"),
 	"busy-space": publicationCase("busy-space"),
 	"stop-first": publicationCase("stop-first"),
 	"stop-record": publicationCase("stop-record"),

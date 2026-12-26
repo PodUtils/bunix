@@ -24,7 +24,7 @@ async function startSetup(x, tab) {
 		document.body.append(input);
 	});
 	await tab.p.setInputFiles("#review-files", info.layers.map((_, i) => join(dir, String(i))));
-	const volumes = await tab.p.evaluate(async () => {
+	const volumes = await tab.p.evaluate(async layers => {
 		const root = await (await navigator.storageBuckets.open("web-disk")).getDirectory();
 		const imports = await root.getDirectoryHandle("imports", { create: true });
 		const place = crypto.randomUUID();
@@ -44,13 +44,13 @@ async function startSetup(x, tab) {
 					if (data.t === "done") resolve(data.answer);
 					if (data.t === "error") reject(new Error(JSON.stringify(data.error)));
 				};
-				worker.postMessage({ t: "volumes", place, count: files.length, codec });
+				worker.postMessage({ t: "volumes", place, volumes: layers, codec });
 			});
 		} finally {
 			worker.terminate();
 			await imports.removeEntry(place, { recursive: true });
 		}
-	});
+	}, info.layers);
 	x.eq(volumes.map(v => v.digest), info.layers.map(v => v.sha256), "stored maker output");
 	const site = x.s.release, system = site.system;
 	const release = ownRelease(volumes, info, system, site);

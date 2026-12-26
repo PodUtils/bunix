@@ -22,10 +22,13 @@ async function check(x, mode) {
 		const imports = await root.getDirectoryHandle("imports", { create: true });
 		const place = crypto.randomUUID();
 		const stage = await imports.getDirectoryHandle(place, { create: true });
+		const volumes = [];
 		for (const n of [0, 1]) {
 			const handle = await stage.getFileHandle(String(n), { create: true });
 			const w = await handle.createWritable();
-			await w.write(new Uint8Array(repeated ? 512 : 8192).fill(repeated ? 1 : n + 1));
+			const bytes = new Uint8Array(repeated ? 512 : 8192).fill(repeated ? 1 : n + 1);
+			volumes.push({ bytes: bytes.length, sha256: new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex() });
+			await w.write(bytes);
 			await w.close();
 		}
 		const images = await root.getDirectoryHandle("images", { create: true });
@@ -48,7 +51,7 @@ async function check(x, mode) {
 				return await new Promise((resolve, reject) => {
 					w.onerror = e => reject(new Error(e.message));
 					w.onmessage = ({ data }) => {
-						if (data.t === "ready") w.postMessage({ t: "volumes", place, count, codec });
+						if (data.t === "ready") w.postMessage({ t: "volumes", place, volumes: volumes.slice(0, count), codec });
 						if (data.t === "error") resolve(data.error.code);
 						if (data.t === "done") resolve("accepted");
 					};

@@ -67,7 +67,7 @@ await main({
 				};
 				w.postMessage(order);
 			}), { pieces, total, digest });
-			x.eq(got.answer.volumes, 1, "one verified volume");
+			x.eq(got.answer.volumes, [{ bytes: total, sha256: digest }], "identity of the stored volume");
 			x.eq(got.bytes, total, "size on the browser disk");
 			x.note(`Pieces ${pieces}, stored ${total} bytes, progress ${got.notices.join(", ")}.`);
 			x.ok(got.notices.length > 0, "the page received progress");

@@ -110,7 +110,7 @@ await main({
 					await out.write(Uint8Array.from(bytes));
 					await out.close();
 				}
-				await issue("volumes", { place, count: volumes.length });
+				await issue("volumes", { place, volumes: base.map(p => ({ bytes: p.bytes, sha256: p.digest })) });
 			} finally {
 				await imports.removeEntry(place, { recursive: true });
 			}

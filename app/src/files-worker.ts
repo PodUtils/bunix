@@ -23,6 +23,7 @@ import { readEnvelope, sectionOf, type Head, type Section } from "./envelope.ts"
 import { describe, type Described } from "./image-hash.ts";
 import { holdsAll, keepImage } from "./image-store.ts";
 import { dropImport, holdImport, volumeFile } from "./import-files.ts";
+import type { Volume } from "./import-run.ts";
 import { baseOf, diskRef, sameBase, type Base, type MachineId } from "./machines.ts";
 import { base64Bytes, type Named } from "./release.ts";
 import { MAX_LAYERS, sameList, validLayers } from "../systems/layers.ts";
@@ -33,7 +34,7 @@ export type FilesOrder =
 	/** Read the image and the layers in the file, and compute their hashes and the hashes of their chunks. */
 	| { t: "hash"; file: Blob }
 	/** Keep the volumes of an import (import-files.ts). */
-	| { t: "volumes"; place: string; count: number; codec: ArrayBuffer }
+	| { t: "volumes"; place: string; volumes: Volume[]; codec: ArrayBuffer }
 	/** Check private system volumes before opening the guest. The list starts with its base. */
 	| { t: "check-own"; base: Named[]; codec: ArrayBuffer }
 	/** Export a copy of the stopped local data disk as a sparse ext4 image in a tar file. */
@@ -241,12 +242,16 @@ async function repairOwn({ base, file, codec }: FilesOrder & { t: "repair-own" }
 }
 
 /** Put the volumes of an import into the image store. */
-async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" }): Promise<Described[]> {
-	if (!Number.isInteger(count) || count < 1 || count > MAX_LAYERS + 1) throw new CodedError("content-damaged", "the system volume count is invalid");
-	const files = await Promise.all(Array.from({ length: count }, (_, n) => volumeFile(place, n))), say = progress(files.reduce((n, f) => n + f.size, 0) * 2), out: Described[] = [];
+async function keepVolumes({ place, volumes, codec }: FilesOrder & { t: "volumes" }): Promise<Described[]> {
+	if (!Array.isArray(volumes) || !volumes.length || volumes.length > MAX_LAYERS + 1) throw new CodedError("content-damaged", "the system volume count is invalid");
+	const files = await Promise.all(volumes.map((_, n) => volumeFile(place, n))), say = progress(files.reduce((n, f) => n + f.size, 0) * 2), out: Described[] = [];
 	let done = 0;
-	for (const f of files) {
-		out.push(await describe(f, (b) => say(done + b)));
+	for (const [i, f] of files.entries()) {
+		const expected = volumes[i];
+		if (f.size !== expected?.bytes) throw new CodedError("content-damaged", "the staged system volume has the wrong size");
+		const part = await describe(f, (b) => say(done + b));
+		if (part.digest !== expected.sha256) throw new CodedError("content-damaged", "the staged system volume differs from the maker output");
+		out.push(part);
 		done += f.size;
 	}
 	if (!validLayers(out.slice(1).map(p => p.digest), out[0]!.digest)) throw new CodedError("content-damaged", "the system volume list is invalid");

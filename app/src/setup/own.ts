@@ -108,7 +108,7 @@ export async function makeOwn({ app, release, source, settings, view, stop, work
 			view.step("keep");
 			const codec = await app.content.bytes(part(release, release.systems[system]!.runtime), "codec.wasm");
 			return await app.content.hold(async () => {
-				const kept = await onFiles(app.base, { t: "volumes", place, count: end.volumes, codec }, undefined, stop);
+				const kept = await onFiles(app.base, { t: "volumes", place, volumes: end.volumes, codec }, undefined, stop);
 				const plan = ownRelease(kept, end, system, release), recipe = { format: 1 as const, system, features: [], settings };
 				const id = newId();
 				return navigator.locks.request(lockName(id), { signal: stop }, async () => {

@@ -24,11 +24,16 @@ function maker(lines, exitCode = 0) {
 
 test("accept a single result after ordinary progress", async () => {
 	assert.deepEqual(await maker(["Read layer 1 of 1.", JSON.stringify({ step: "read" }), JSON.stringify(result)]),
-		{ ok: true, id: "alpine", version: "3", title: "Alpine", volumes: 1 });
+		{ ok: true, id: "alpine", version: "3", title: "Alpine", volumes: result.layers });
 });
 
 test("refuse a result describing different bytes", async () => {
 	const wrong = { ...result, layers: [{ ...result.layers[0], bytes: bytes.length + 1 }] };
+	await assert.rejects(maker([JSON.stringify(wrong)]), { code: "content-damaged" });
+});
+
+test("refuse a missing volume description", async () => {
+	const wrong = { ...result, layers: [null] };
 	await assert.rejects(maker([JSON.stringify(wrong)]), { code: "content-damaged" });
 });
 

@@ -77,7 +77,7 @@ async function publish(tab, cut = "") {
 			}
 			if (cut === "hold-staged") await new Promise(resolve => { globalThis.reviewContinue = resolve; });
 			if (cut === "quotaStore") await globalThis.reviewLimit();
-			return { ...info, volumes: files.length };
+			return { ...info, volumes: info.layers };
 		};
 		const record = await makeOwn({
 			app: bunix, release, source: new File([], "alpine.tar.gz"), settings,

@@ -38,7 +38,7 @@ export function readImportInfo(value: unknown): ImportInfo | null {
 	return { id, version, title };
 }
 
-export type ImportEnd = ({ ok: true; volumes: number } & ImportInfo) | { ok: false; code: string; detail: string };
+export type ImportEnd = ({ ok: true; volumes: Volume[] } & ImportInfo) | { ok: false; code: string; detail: string };
 
 /** One volume on its way to the drive. */
 export interface Sink {
@@ -171,8 +171,8 @@ export function runImport(vm: Vm, o: ImportOrder, open: (n: number, bytes: numbe
 				return { ok: false, code: "file-read", detail: "Setup could not read the whole file. Choose the file again and retry." };
 			}
 			if (!sent) throw new CodedError("content-damaged", "setup could not close the maker input");
-			if (r.layers.length !== got.length || got.some((v, i) => v.bytes !== r.layers[i]!.bytes || v.sha256 !== r.layers[i]!.sha256)) throw new CodedError("content-damaged", "the volumes are not those of the maker");
-			return { ok: true, id: r.id, version: r.version, title: r.title, volumes: got.length };
+			if (r.layers.length !== got.length || got.some((v, i) => v.bytes !== r.layers[i]?.bytes || v.sha256 !== r.layers[i]?.sha256)) throw new CodedError("content-damaged", "the volumes are not those of the maker");
+			return { ok: true, id: r.id, version: r.version, title: r.title, volumes: got };
 		} finally {
 			reading.abort();
 			clearInterval(watch);

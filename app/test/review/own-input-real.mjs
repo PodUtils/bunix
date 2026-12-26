@@ -71,7 +71,7 @@ test("the native maker and page accept the complete padded Alpine tar", async ()
 	const { result, bytes } = await run("");
 	assert.equal(result.ok, true);
 	assert.equal(result.id, "alpine");
-	assert.equal(result.volumes, 3);
+	assert.equal(result.volumes.length, 3);
 	assert.ok(bytes > 0);
 });
 

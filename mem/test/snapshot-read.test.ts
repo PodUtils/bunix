@@ -63,3 +63,34 @@ test("an SDK boot error retains the storage error from load", async () => {
 	for (const error of [failure, wrap(failure)]) assert.throws(() => checkRestoreRead(error), e => e === failure);
 	checkRestoreRead(wrap(new CodedError("snapshot-damaged", "frame")));
 });
+
+test("a failed rescan keeps the previous RAM file through a full-drive retry", async t => {
+	const dir = new MemDir(), bytes = new Uint8Array(PAGE).fill(17);
+	const real = dir.open.bind(dir);
+	let stalled = false;
+	dir.open = async (...args) => {
+		const file = await real(...args), read = file.read.bind(file);
+		file.read = (buf, opts) => stalled && args[0] === FILES[0] ? 0 : read(buf, opts);
+		return file;
+	};
+	const open = () => SnapFile.open(dir, new Codec(wasm));
+	const writer = await open();
+	await writer.save(bytes, undefined, "previous");
+	await writer.prove(writer.current);
+	await writer.save(new Uint8Array(2 * PAGE), undefined, "rejected");
+	stalled = true;
+	await assert.rejects(writer.reject(), { code: "disk-failed" });
+	await assert.rejects(writer.save(bytes, undefined, "retry"), { code: "disk-failed" });
+	stalled = false;
+	dir.full = true;
+	await assert.rejects(writer.save(bytes, undefined, "replacement"), { name: "QuotaExceededError" });
+	await writer.close();
+
+	dir.crash();
+	const restored = await open();
+	t.after(() => restored.close());
+	assert.equal(restored.meta(), "previous");
+	const memory = new Uint8Array(PAGE);
+	await restored.load(memory, 0);
+	assert.deepEqual(memory, bytes);
+});

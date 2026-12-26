@@ -30,14 +30,20 @@ const staleWorker = buildSync({
 		import { listName } from "./mem/src/image.ts";
 		import { BUCKET, placeOf } from "./app/src/content.ts";
 		import { base64Bytes } from "./app/src/release.ts";
-		onmessage = async ({ data: { part, codec } }) => {
+		onmessage = async ({ data: { part, codec, mode } }) => {
 			const c = new Codec(codec);
 			const s = await ChunkStore.open(await opfsDir(placeOf(part), BUCKET), c, { by: listName(c, base64Bytes(part.chunks)) });
 			try {
+				if (mode === "read") {
+					postMessage(s.complete);
+					return;
+				}
 				s.forget(0);
-				c.raw.fill(36, 0, s.length(0));
-				if (!s.store(0)) throw new Error("fixture could not write the chunk");
-				await s.finish(true);
+				if (mode === "stale") {
+					c.raw.fill(36, 0, s.length(0));
+					if (!s.store(0)) throw new Error("fixture could not write the chunk");
+					await s.finish(true);
+				}
 			} finally {
 				s.close();
 			}
@@ -92,15 +98,18 @@ await main({
 			const stillDamaged = await check(), repaired = await repair(whole), healthy = await check();
 			await images.removeEntry(base[1].tree, { recursive: true });
 			const lost = await check(), restored = await repair(whole);
-			const writeStale = () => new Promise((resolve, reject) => {
+			const changeStore = (mode) => new Promise((resolve, reject) => {
 				const w = new Worker("/stale-store.js", { type: "module" });
 				w.onerror = e => { w.terminate(); reject(new Error(e.message)); };
-				w.onmessage = () => { w.terminate(); resolve(); };
-				w.postMessage({ part: base[1], codec });
+				w.onmessage = ({ data }) => { w.terminate(); resolve(data); };
+				w.postMessage({ part: base[1], codec, mode });
 			});
-			await writeStale();
+			// The incomplete record survives a cut. The chunk and its entry are still intact.
+			await changeStore("incomplete");
+			const beforeCheck = await changeStore("read"), incomplete = await check(), reopened = await changeStore("read");
+			await changeStore("stale");
 			const stale = await check(), available = await issue("has"), fixed = await repair(whole), after = await check();
-			await writeStale();
+			await changeStore("stale");
 			const imports = await root.getDirectoryHandle("imports", { create: true });
 			const place = crypto.randomUUID(), stage = await imports.getDirectoryHandle(place, { create: true });
 			try {
@@ -115,13 +124,13 @@ await main({
 				await imports.removeEntry(place, { recursive: true });
 			}
 			const imported = await check();
-			return { absent, stale, available, imported, fixed, after, missing, initial, damaged, wrong, stillDamaged, repaired, healthy, lost, restored,
+			return { beforeCheck, incomplete, reopened, absent, stale, available, imported, fixed, after, missing, initial, damaged, wrong, stillDamaged, repaired, healthy, lost, restored,
 				current: await (await marker.getFile()).text() };
 		}, { id, base, volumes: data.map(bytes => Array.from(bytes)), whole: copy(data), other: copy([data[0], Buffer.alloc(12288, 77)]) });
 		const fault = (index, reason) => ({ index, digest: base[index].digest, reason });
-		x.eq(seen, { absent: false, stale: fault(1, "damaged"), available: false, imported: null, fixed: true, after: null, missing: fault(0, "missing"), initial: true, damaged: fault(1, "damaged"), wrong: "disk-other",
+		x.eq(seen, { beforeCheck: false, incomplete: null, reopened: true, absent: false, stale: fault(1, "damaged"), available: false, imported: null, fixed: true, after: null, missing: fault(0, "missing"), initial: true, damaged: fault(1, "damaged"), wrong: "disk-other",
 			stillDamaged: fault(1, "damaged"), repaired: true, healthy: null, lost: fault(1, "missing"), restored: true,
 			current: "written after the backup" }, "only matching private volumes are repaired");
-		x.note("Detected missing and damaged private volumes. Both repair and a repeated import replaced stale bytes that passed the store checksum. Rejected another image. Kept the current disk marker.");
+		x.note("Completed the record for a verified local volume. Detected missing and damaged private volumes. Both repair and a repeated import replaced stale bytes that passed the store checksum. Rejected another image. Kept the current disk marker.");
 	} },
 });

@@ -189,7 +189,8 @@ async function checkedVolume(store: ChunkStore, part: Named, repair = false): Pr
 			whole = false;
 		}
 	}
-	return whole && store.complete;
+	// A cut can leave all chunks intact before the final record is durable.
+	return whole && (store.complete || await store.finish(true));
 }
 
 async function checkOwn(base: Named[], codec: ArrayBuffer): Promise<FilesAnswer["check-own"]> {

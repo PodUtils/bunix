@@ -164,7 +164,15 @@ const left = (finished: boolean) => async (x: Bench) => {
 			// A look without a change record must leave the guest as r10 left it.
 			await until(t, "the question", "/Finish removing/.test(document.getElementById('notice').innerText) && !document.getElementById('notice').hidden", 10 * 60_000);
 			x.note(`the page asks: ${await notice(t)}`);
-			x.eq(await state(x, t, "before the answer"), broken, "the page waits for the answer");
+			// The guest boot service can configure apt before the page asks.
+			const before = await state(x, t, "before the answer");
+			const marked = await t.must("dpkg-query -W -f '\${db:Status-Abbrev} \${binary:Package}\\n' | awk '$1 ~ /^r[iHU]$/ {print $2}'");
+			x.ok(!!marked, "the marked packages still exist before approval");
+			const question = await notice(t);
+			for (const name of marked.split("\n")) x.ok(question.includes(name), "the question names " + name);
+			await t.p.click("#notice-buttons button:text-is('Not now')");
+			x.eq(await state(x, t, "after Not now"), before, "declining leaves the guest alone");
+			await t.p.evaluate("bunix.programs.start(bunix.session)");
 			await t.p.click("#notice-buttons button:text-is('Finish removing')");
 			await until(t, "the end of the repair", "bunix.log.some(l => /repaired/.test(l))", 10 * 60_000);
 			await gone(x, t, "after Finish removing");

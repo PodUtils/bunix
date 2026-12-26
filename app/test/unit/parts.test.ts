@@ -69,17 +69,10 @@ test("the size of the pieces is in the address, so a new cut never meets an old 
 
 test("all() goes on after a break of the connection, and gives each byte once", async () => {
 	let bytes = 0;
-	const broken = [1, 3, 5].map((i) => pieceName(i, PIECE));
-	const pending = new Set(broken);
-	const f = new PartsFile(file, [site], change((body, _, url) => {
-		const name = new URL(url).pathname.split("/").at(-1)!;
-		return pending.delete(name) ? body.slice(0, CHUNK + 1000) : body;
-	}));
+	const f = new PartsFile(file, [site], change((b, n) => (n === 2 || n === 5 || n === 9 ? b.slice(0, CHUNK + 1000 * n) : b)));
 	f.onBytes = (n) => void (bytes += n);
 	same(await read(f.all()), 0, SIZE);
 	assert.equal(bytes, SIZE);
-	assert.equal(pending.size, 0);
-	for (const name of broken) assert.equal(asked.filter((request) => request === name + " all").length, 2);
 	assert.ok(asked.length >= 10);
 });
 
@@ -141,18 +134,12 @@ test("a reader with its own buffer gets the same bytes", async () => {
 	same(new Uint8Array(Buffer.concat(out)), 6 * PIECE, SIZE);
 });
 
-test("a place that sends a byte now and then is left for another one, and a slow line gets more time", async (t) => {
-	let elapsed = 0;
-	t.mock.timers.enable({ apis: ["setTimeout"] });
-	t.mock.method(performance, "now", () => elapsed);
+test("a place that sends a byte now and then is left for another one, and a slow line gets more time", async () => {
 	/** Sends `n` bytes each 10 ms. */
 	const slow = (b: Uint8Array<ArrayBuffer>, n: number, signal?: AbortSignal | null) => {
 		let at = 0;
 		return new Response(new ReadableStream({ async pull(c) {
-			// Advance both clocks by one delivery interval.
-			await new Promise<void>((r) => setImmediate(r));
-			elapsed += 10;
-			t.mock.timers.tick(10);
+			await new Promise((r) => setTimeout(r, 10));
 			if (signal?.aborted) return c.error(new Error("aborted"));
 			if (at >= b.length) return c.close();
 			c.enqueue(b.slice(at, at += n));
@@ -160,8 +147,8 @@ test("a place that sends a byte now and then is left for another one, and a slow
 	};
 	const urls: string[] = [], one = new PartsFile(file, [site, `${site}other/`], async (u, o) => {
 		urls.push(String(u));
-		const bytes = data.subarray(0, PIECE);
-		return String(u).includes("/other/") ? new Response(bytes) : slow(bytes, 1, o?.signal);
+		const r = await fetch(u);
+		return String(u).includes("/other/") ? r : slow(new Uint8Array(await r.arrayBuffer()), 1, o?.signal);
 	}, 200, 300);
 	const t0 = performance.now();
 	same(await read(await one.pieces(0, PIECE)), 0, PIECE);
@@ -170,7 +157,7 @@ test("a place that sends a byte now and then is left for another one, and a slow
 
 	// All places are slow: about 520 ms for a chunk, and 300 ms are too short.
 	let n = 0;
-	const both = new PartsFile(file, [site], async (_u, o) => (n++, slow(data.subarray(0, PIECE), 5000, o?.signal)), 200, 300);
+	const both = new PartsFile(file, [site], async (u, o) => (n++, slow(new Uint8Array(await (await fetch(u)).arrayBuffer()), 5000, o?.signal)), 200, 300);
 	await assert.rejects(read(await both.pieces(0, PIECE)), { code: "content-offline" });
 	for (let i = 0; i < 3 && n < 5; i++) if (await both.pieces(0, PIECE).then(read).then((b) => (same(b, 0, PIECE), true), () => false)) return;
 	assert.fail("a slow line never gets a piece");

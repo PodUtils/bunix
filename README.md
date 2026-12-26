@@ -32,7 +32,7 @@ if a line does not say more.
 | Memory | After a job of 300 MB in the guest, the tab goes from 661 MiB back to 103 MiB within 60 s, with a pause of 0.4 s. |
 | Snapshots | 270 random kills of the tab or the browser gave no damaged file system and no wrong state. |
 | Network | The guest has a network card, DNS and TCP. The way out goes through the public relay of `PodUtils`. It is in work (`T-011`). |
-| Desktop | Choose it in setup: a desktop with a dock, a file manager, a text editor and Firefox, and on request programs for documents, pictures, music and video. New in this version, with the known limits below. |
+| Desktop | Choose it in setup: a desktop with a dock, a file manager, a text editor and Firefox, and on request programs for documents, pictures, music and video, and a screen reader. Add or remove programs later, also from the menu of the page. Known limits: see below. |
 
 ## How fast it is
 
@@ -67,6 +67,17 @@ of 7 runs, the kernel of upstream without our translator):
 * If the browser dies in the moment when `apt` in the terminal writes the files
   of a package, `apt` can refuse all work after it, as on a PC that loses its
   power. `sudo apt -f install` repairs it. Setup repairs this by itself.
+* If the browser closes or crashes while bunix removes a program, for example
+  Office, the removal stops halfway. After "Continue" the page says that it is
+  finished, and that is wrong: parts of the program stay on the drive, and
+  `apt` can refuse to work. Your files are safe. This repairs it in the
+  terminal: `sudo dpkg --configure -a && sudo dpkg --purge --pending`.
+  Until bunix does it by itself, leave the tab open until the removal ends.
+* If the storage of the browser is full during the first setup, setup stops
+  and the page does not say why. If nothing moves for some minutes, look
+  whether the drive of the PC is full.
+* After the drive was full, `apt` can say for about a minute that it is locked,
+  because Linux repairs its packages. Wait, then try again.
 * If the drive of the PC changes a stored byte by itself, Linux never gets the
   wrong byte: it loads that part again. Without internet, the program that
   reads it waits until the internet is back.
@@ -82,28 +93,31 @@ of 7 runs, the kernel of upstream without our translator):
 * No graphics acceleration is tested.
 * On a slow PC, a tab that you close during the first save can lose the
   programs that were open. Your files are safe.
+* A tab that you close about 2 seconds after your Linux came back can lose the
+  programs that were open. Your files are safe. In a test with a slow drive
+  (5 MB/s), 40 of 40 such closes lost them, and on a quick PC 0 of 8. When your
+  Linux comes back, leave it alone for about 10 seconds before you close the
+  tab, on a slow PC for 15. Then it is saved again. A click does not make this
+  shorter.
 * If the browser or the PC ends hard within a few seconds of your return, or of
   Linux doing something, open programs can be lost. Your files are safe.
-* After setup, load the page again before you restart Linux or change its
-  memory. Else the restart can stop at "Open the Linux disk": then load the
-  page again. Your files are safe.
 * On a slow PC, the very first line of the terminal can show characters that
   you did not type, such as `R;80R`. Press Ctrl+C, then type your command.
 
 Known limits of the new desktop:
 
-* You cannot add or remove the desktop, the web browser, the office programs or
-  the programs for pictures, music and video after setup, even if the page
-  says that it did. Choose them when you set up a Linux.
-* With a pen: after the desktop starts, a line can get lost when you begin it
-  in the first half second after the pen comes near the screen. Draw it again.
-  The repair is built and comes with the next version.
+* A Linux that an earlier version set up keeps its old desktop, also after an
+  update: a pen can lose the first line, only one program at a time has sound,
+  and "Screen reader" is not offered. Set up a new Linux to get the repairs.
+* A Linux with text only cannot get a desktop later. The page says so before
+  you install it. Set up another Linux with a desktop for that.
+* Look at what you typed in the first seconds after the desktop came back. While
+  Linux is saved, a letter can come two times (1 of 144 lines in a test), and
+  one time in our tests some letters were lost.
 * The very first start of Firefox takes about a minute, and longer on a weak
   laptop. The desktop itself opens in about 3 s.
-* Only one program in the desktop can play sound at a time. A second one stays
-  silent. The repair comes with the next version.
-* A screen reader cannot read the programs of the desktop. It can read setup
-  and the page.
+* To hear the programs of the desktop, choose "Screen reader" in setup. Our
+  tests pass with it, but no person who needs one has tried it.
 
 ## Try it
 

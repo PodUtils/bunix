@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // Cache only pictures and code requested by a visitor. Setup can run without them.
 // The caches of the page, so that the pictures go when their build goes.
-import { BEFORE, NAME as cacheName, PREFIX as prefix } from "../../app/src/sw.ts";
+import { NAME as cacheName, PREFIX as prefix } from "../../app/src/sw.ts";
 
 declare const BUILD: string;
 declare const SCENE_HASHES: Record<string, string>;
@@ -53,14 +53,7 @@ scope.addEventListener("fetch", e => {
 	if (hash) return e.respondWith(read(r, hash));
 	// An old page is open still: its own pictures, from the cache of its build.
 	const old = r.url.startsWith(scope.registration.scope) && /^p\/([0-9a-f]+)\/scene\//.exec(r.url.slice(scope.registration.scope.length))?.[1];
-	const kept = async () => {
-		for (const name of [prefix, BEFORE]) {
-			const hit = name && await caches.match(r, { cacheName: name + old }).catch(() => undefined);
-			if (hit) return hit;
-		}
-		return fetch(r);
-	};
-	if (old && old !== BUILD) e.respondWith(kept());
+	if (old && old !== BUILD) e.respondWith(caches.match(r, { cacheName: prefix + old }).catch(() => undefined).then(hit => hit ?? fetch(r)));
 });
 
 export {};

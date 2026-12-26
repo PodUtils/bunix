@@ -44,7 +44,6 @@ function guest() {
     startAgent: async () => {},
     prove: async () => {},
     frozen: false,
-    use() {},
     ending: false,
     thaw() { this.frozen = false; }
   };

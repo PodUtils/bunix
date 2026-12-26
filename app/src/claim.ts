@@ -227,25 +227,3 @@ export class Claim {
 		this.#free();
 	}
 }
-
-const TAB = "bunix.machine";
-
-/** This tab has machine `id`. */
-export function keepForTab(id: string): void {
-	try {
-		sessionStorage.setItem(TAB, id);
-	} catch {}
-}
-
-/**
- * The machine that this tab had before somebody loaded it again, or before
- * the browser opened it again after a crash. A visit from an address or a
- * bookmark is a new one, and with several machines the user chooses.
- */
-export function lastOfTab(): string | null {
-	try {
-		return (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type === "navigate" ? null : sessionStorage.getItem(TAB);
-	} catch {
-		return null;
-	}
-}

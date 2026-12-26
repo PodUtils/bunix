@@ -107,12 +107,9 @@ dialog input[type=text], dialog select { margin-top: .35rem; }
 .choices p { margin: 0 0 0 1.8rem; font-size: var(--small); }
 .menu { list-style: none; padding: 0; margin: 1rem 0 0; }
 .menu li { display: grid; grid-template-columns: 12.5rem 1fr; align-items: center; gap: 0 1rem; }
-/* Each explanation has one line on a PC, so the entries stand apart. */
-#d-more { width: min(56rem, 100vw - 2rem); max-width: none; }
-#d-more .menu li { grid-template-columns: 19rem 1fr; }
 .menu button, .menu a { text-align: left; }
 .menu span { color: var(--soft); font-size: var(--small); }
-@media (max-width: 34rem) { .menu li, #d-more .menu li { grid-template-columns: 1fr; padding-bottom: .5rem; } .menu button { min-height: 2.2rem; padding-bottom: 0; } }
+@media (max-width: 34rem) { .menu li { grid-template-columns: 1fr; padding-bottom: .5rem; } .menu button { min-height: 2.2rem; padding-bottom: 0; } }
 
 /* --- a page without a scene: one column in the middle, and the head of the page has its width --- */
 body:not([data-stage]) { --edge: max(1.15rem, 50vw - 28rem); }

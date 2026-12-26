@@ -17,7 +17,7 @@ function validAddress(address: unknown): address is string {
 
 export function relayAddresses(text: string): string[] | null {
 	const list = text.split(/[\s,]+/).filter(Boolean);
-	return list.every(validAddress) ? list.map(a => a.endsWith("/") ? a : a + "/") : null;
+	return list.every(validAddress) ? list : null;
 }
 
 export function readRelay(): RelaySetting {

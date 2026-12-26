@@ -52,7 +52,7 @@ await main({
 				server: x.s.server,
 				verifyClient({ req }: { req: IncomingMessage }) {
 					attempts.push(req.url!);
-					return req.url !== "/refuse/";
+					return req.url !== "/refuse?region=west";
 				},
 			});
 			ws.on("connection", (socket: {
@@ -143,14 +143,14 @@ await main({
 				}
 
 				const attemptsBefore = attempts.length, readsBefore = siteFileReads;
-				await restartWith(other, x.s.url.replace("http:", "ws:") + "refuse/");
+				await restartWith(other, x.s.url.replace("http:", "ws:") + "refuse?region=west");
 				await other.waitFor("bunix.session.net?.ways.length === 1 && bunix.session.net.ways[0].name === 'own'");
 				const failed = await other.sh("curl --noproxy '*' --max-time 45 -fsS http://192.0.2.1/refused");
 				assert.ok(failed.exitCode === 7 || failed.exitCode === 56, `expected a connection failure, curl returned ${failed.exitCode}`);
 				await checkStatus(other, "down");
 				const tried = attempts.slice(attemptsBefore);
 				assert.ok(tried.length > 0);
-				assert.ok(tried.every(path => path === "/refuse/"));
+				assert.ok(tried.every(path => path === "/refuse?region=west"));
 				assert.equal(siteFileReads, readsBefore);
 				x.note(`Personal relay refused. Curl exit ${failed.exitCode}. Site socket attempts 0. Site file requests 0.`);
 

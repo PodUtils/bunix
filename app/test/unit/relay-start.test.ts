@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readRelay } from "../../src/relay-setting.ts";
+import { readRelay, relayAddresses } from "../../src/relay-setting.ts";
 import type { Road } from "../../src/net-worker.ts";
 import { FakeHost, settle } from "./fakes.ts";
 import { world } from "./session-world.ts";
@@ -78,4 +78,9 @@ test("only a cleared setting enables the site relays", async t => {
 			await w.s.end();
 		}
 	}
+});
+
+test("saving relay addresses keeps each WebSocket path and query", () => {
+	const addresses = ["ws://localhost:5432/wisp", "wss://relay.invalid/ws/?region=west"];
+	assert.deepEqual(relayAddresses(addresses.join(" ")), addresses);
 });

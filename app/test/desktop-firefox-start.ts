@@ -26,7 +26,8 @@ await main({
 		await ready(t);
 		const log = "/tmp/bunix-firefox-start";
 		await t.must(`${RUN} env MOZ_LOG=nsHttp:3,sync MOZ_LOG_FILE=${log} firefox-esr`);
-		const windows = () => t.must("DISPLAY=:0 timeout 4 icesh list", "user", 10_000);
+		// The X tree includes the window class even if the page title has no browser name.
+		const windows = () => t.must("DISPLAY=:0 xwininfo -root -tree", "user", 10_000);
 		await until("a Firefox window", async () => {
 			await sleep(1500);
 			return /firefox/i.test(await windows());
@@ -43,7 +44,9 @@ await main({
 		// A command opens this address in the running profile. The HTTP trace must see it
 		// even when no server listens there. The startup check needs no outside network.
 		await t.must(`${RUN} firefox-esr --new-tab http://127.0.0.1:18080/navigation-check`);
-		await until("the explicit HTTP request", async () => (await hosts()).includes("127.0.0.1"), 120_000);
+		await until("the explicit HTTP request", async () =>
+			(await t.sh(`grep -Fq 'uri=http://127.0.0.1:18080/navigation-check' ${log}*`)).exitCode === 0, 120_000);
+		console.log("Observed the explicit loopback request.");
 		const unwanted = ["detectportal.firefox.com", "location.services.mozilla.com"];
 		x.eq(background.filter((host) => unwanted.includes(host)), [], "unsolicited portal and region checks");
 	} },

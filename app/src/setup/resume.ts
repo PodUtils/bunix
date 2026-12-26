@@ -76,7 +76,12 @@ if [ -s "$dir/keep" ]; then
 fi
 HOOK
 chmod 700 "$d/check"
-apt-get -y --no-download --auto-remove -o APT::Get::Purge=false -o DPkg::ConfigurePending=false \\
+# apt forgets automatic marks before dpkg has finished removing the packages.
+# Keep the real marks available if this transaction is cut.
+eval "$(apt-config shell marks Dir::State::extended_states/f)"
+: >"$d/marks"
+if [ -f "$marks" ]; then cp "$marks" "$d/marks"; fi
+apt-get -o "Dir::State::extended_states=$d/marks" -y --no-download --auto-remove -o APT::Get::Purge=false -o DPkg::ConfigurePending=false \\
   -o APT::Status-Fd=3 -o DPkg::Use-Pty=0 -o DPkg::Options::=--force-confold -o DPkg::Lock::Timeout=120 \\
   -o "DPkg::Pre-Install-Pkgs::=$d/check" -o "DPkg::Tools::Options::$d/check::Version=3" \\
   remove -- "$@" 3>&1 >&2

@@ -129,6 +129,26 @@ test("leave full screen directly from Send keys with a pending keyboard lock", {
 	});
 });
 
+test("leave full screen inside a guest dialog that takes the keyboard", { skip: !process.env.CHROME }, async () => {
+	await controls({ pending: true }, async p => {
+		await p.click("#m-full");
+		await wait(p, "window.pending");
+		await p.evaluate(() => {
+			const dialog = document.createElement("dialog");
+			dialog.setAttribute("aria-label", "Guest settings");
+			dialog.addEventListener("keydown", e => e.stopPropagation());
+			document.body.append(dialog);
+			dialog.showModal();
+		});
+		const dialog = p.getByRole("dialog", { name: "Guest settings" });
+		const exit = dialog.getByRole("button", { name: "Leave full screen" });
+		await exit.click({ timeout: 2000 });
+		await wait(p, "!document.fullscreenElement");
+		assert.equal(await dialog.isVisible(), true);
+		assert.equal(await exit.count(), 0);
+	});
+});
+
 test("send only the text the user confirms to the same Linux session", { skip: !process.env.CHROME }, async () => {
 	await controls({}, async p => {
 		const field = p.getByRole("textbox", { name: "Text to send to Linux" });

@@ -193,19 +193,42 @@ export class Immersive {
 		notice("keys", words.full.fewer(name));
 	}
 
+	// A modal dialog makes every button outside it inert.
+	#dialogExit = (event: Event): void => {
+		if (event.target instanceof HTMLDialogElement) this.#modalExit(event.target);
+	};
+
+	#modalExit(d: HTMLDialogElement): void {
+		if (d.id === "d-full" || !d.matches(":modal") || d.querySelector(":scope > [data-full-exit]")) return;
+		const leave = this.#leaveButton();
+		leave.dataset.fullExit = "";
+		d.append(leave);
+	}
+
+	#leaveButton(): HTMLButtonElement {
+		const leave = document.createElement("button");
+		leave.type = "button";
+		leave.textContent = "Leave full screen";
+		leave.onclick = () => { if (this.on) void document.exitFullscreen(); };
+		return leave;
+	}
+
 	#exitControl(on: boolean): void {
 		clearTimeout(this.#timer);
 		const hint = el("hint");
 		hint.replaceChildren();
 		hint.hidden = !on;
-		if (!on) return;
-		const help = document.createElement("span"), leave = document.createElement("button");
+		if (!on) {
+			document.removeEventListener("toggle", this.#dialogExit, true);
+			for (const b of document.querySelectorAll("dialog > [data-full-exit]")) b.remove();
+			return;
+		}
+		document.addEventListener("toggle", this.#dialogExit, true);
+		for (const d of document.querySelectorAll<HTMLDialogElement>("dialog:modal")) this.#modalExit(d);
+		const help = document.createElement("span"), leave = this.#leaveButton();
 		help.id = "full-exit-help";
 		leave.id = "full-exit";
-		leave.type = "button";
-		leave.textContent = "Leave full screen";
 		leave.style.pointerEvents = "auto";
-		leave.onclick = () => { if (this.on) void document.exitFullscreen(); };
 		const send = document.createElement("button");
 		send.type = "button";
 		send.textContent = "Send keys";

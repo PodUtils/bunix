@@ -11,6 +11,7 @@ import type { Note } from "../disks.ts";
 import type { GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
 import { finish, unfinished, type Finish } from "./left.ts";
+import { ADD_PACKAGES } from "./add-packages.ts";
 import { RESUME } from "./resume.ts";
 import { packageName } from "./recipe.ts";
 
@@ -108,7 +109,7 @@ for p do
   grep -Fxq -- "\${p%%:*}" /usr/lib/podos/image-packages || set -- "$@" "$p"
 done
 [ "$#" -gt 0 ] || exit 0
-plan=$(apt-get -s --auto-remove remove -- "$@")
+plan=$(apt-get -s -o APT::Get::Purge=false --auto-remove remove -- "$@")
 manual=$(apt-mark showmanual)
 removing=$(printf '%s\\n' "$plan" | awk '$1 == "Remv" {print $2}')
 asked=$(printf '%s\\n' "$@" | sed 's/:.*//')
@@ -125,12 +126,32 @@ printf '%s\\n' "$removing" | awk -v manual="$manual" -v asked="$asked" '
 		return removing;
 	}
 
-	async resumeRemoval(names: string[], allowed: string[], part: (n: number) => void): Promise<void> {
-		if (![...allowed, ...names].every(packageName)) throw new CodedError("guest-refused", "Invalid name in the saved removal.");
-		const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", RESUME, "sh", ...allowed], timeout: 300_000 });
-		if (r.exitCode !== 0) throw new CodedError("guest-refused", r.stderr.slice(-900));
-		if (r.stdout.trim() === "other") await this.run("remove", names, part);
-		else if (r.stdout.trim() !== "removed") throw new CodedError("guest-silent", "Linux did not confirm the removal.");
+	/** Stream dpkg output so a tab can show progress before the command ends. */
+	async #packages(op: "install" | "remove", names: string[], script: string, args: string[], part: (n: number) => void): Promise<string[]> {
+		if (!names.every(packageName)) throw new CodedError("guest-refused", "Invalid package name.");
+		let reply = "", detail = "";
+		const retained: string[] = [];
+		const end = await stream(this.#machine(), { file: "/bin/sh", args: ["-c", script, "sh", ...args], silence: 300_000 }, (fd, line) => {
+			if (fd === 1 && line.startsWith("keep ")) retained.push(line.slice(5));
+			else if (fd === 1) reply = line;
+			else {
+				detail = (detail + "\n" + line).slice(-1200);
+				this.onLine(line);
+			}
+		});
+		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", detail.trim() || `Linux could not finish the ${op} request.`);
+		if (reply === "other") await this.run(op, names, part);
+		else if (reply !== "done") throw new CodedError("guest-silent", `Linux did not confirm the ${op} request.`);
+		return retained;
+	}
+
+	async resumeRemoval(names: string[], allowed: string[], part: (n: number) => void): Promise<string[]> {
+		if (!allowed.every(packageName)) throw new CodedError("guest-refused", "Invalid name in the saved removal.");
+		return this.#packages("remove", names, RESUME, [...names, "--", ...allowed], part);
+	}
+
+	async installPackages(names: string[], part: (n: number) => void): Promise<void> {
+		await this.#packages("install", names, ADD_PACKAGES, names, part);
 	}
 
 	/** A manual package list can be much longer than a progress line. Read the complete result. */

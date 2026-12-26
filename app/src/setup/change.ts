@@ -22,6 +22,7 @@ export interface Change {
 	left?: string[];
 	failed?: string[];
 	kept?: string[];
+	retained?: string[];
 }
 
 export function planChange(all: Record<string, Feature>, has: string[], wants: string[]): Change {
@@ -50,12 +51,12 @@ export interface ChangeOptions {
 	};
 	stop: AbortSignal;
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "unfinished" | "finish"> & Partial<Pick<SetupOps, "removePlan" | "resumeRemoval">>;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "unfinished" | "finish"> & Partial<Pick<SetupOps, "removePlan" | "resumeRemoval" | "installPackages">>;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
 
-export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[]; kept?: string[]; unfinished?: string[] }> {
+export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[]; kept?: string[]; retained?: string[]; unfinished?: string[] }> {
 	const { system, view, stop, pause } = o, all = system.features ?? {};
 	const machine = () => {
 		const m = o.machine();
@@ -112,7 +113,8 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	};
 	/** "Done" is what Linux shows afterwards, and never only that nothing went wrong. */
 	const install = (names: string[], id: string): Promise<boolean> | true => !names.length || changeGuest("install", id, async () => {
-		await ops.run("install", names, part);
+		if (ops.installPackages) await ops.installPackages(names, part);
+		else await ops.run("install", names, part);
 		const there = await ops.present(names), no = names.filter((p) => !there.includes(p));
 		if (no.length) throw new CodedError("guest-refused", `not in Linux after the installation: ${no.join(", ")}`);
 	});
@@ -121,24 +123,25 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		let went = true;
 		return (!names.length || await changeGuest("remove", id, async () => {
 			const before = await ops.present(names);
-			if (resumed && id === change.remove[0] && ops.resumeRemoval) {
+			if (ops.resumeRemoval) {
 				let allowed = pending.removing;
+				if (!allowed && !resumed && ops.removePlan) {
+					allowed = await ops.removePlan(names);
+				}
 				if (!allowed) {
 					// Old records hold the program ID only. Include only its marked packages.
 					const owned = new Set(repairPackages(system, [id]));
 					const stay = new Set([...has().filter((x) => x !== id), ...pending.add].flatMap((x) => all[x]?.packages ?? []).concat(o.record().recipe?.packages ?? []));
 					const marked = (await ops.unfinished()).filter((p) => /^r[iHU]$/.test(p.status) && owned.has(p.name) && !stay.has(p.name) && !stay.has(p.name.split(":")[0]!));
 					allowed = [...new Set([...names, ...marked.map((p) => p.name)])];
+				}
+				if (!pending.removing) {
 					pending = { ...pending, removing: allowed, audit: [...new Set([...pending.audit, ...allowed])] };
 					await keep({ change: pending });
 				}
-				await ops.resumeRemoval(names, allowed, part);
+				const retained = await ops.resumeRemoval(names, allowed, part);
+				if (retained.length) pending = { ...pending, retained: [...new Set([...pending.retained ?? [], ...retained])] };
 			} else {
-				if (ops.removePlan && !pending.removing) {
-					const removing = await ops.removePlan(names);
-					pending = { ...pending, removing, audit: [...new Set([...pending.audit, ...removing])] };
-					await keep({ change: pending });
-				}
 				await ops.run("remove", names, part);
 			}
 			went = !before.length || (await ops.present(names)).length < before.length;
@@ -204,5 +207,5 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const open = half.filter((p) => ours.has(p.name) || ours.has(p.name.split(":")[0]!)).map((p) => p.name);
 	await keep({ change: open.length ? pending : undefined });
 	view.part(1);
-	return { left, failed, ...(kept.length ? { kept } : {}), ...(open.length ? { unfinished: open } : {}) };
+	return { left, failed, ...(pending.retained?.length ? { retained: pending.retained } : {}), ...(kept.length ? { kept } : {}), ...(open.length ? { unfinished: open } : {}) };
 }

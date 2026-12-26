@@ -12,14 +12,15 @@ const QUERY = `rows=$(dpkg-query -W -f '\${db:Status-Abbrev} \${binary:Package}\
 export const FINISH = `set -eu
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 mode=$1; shift
-configure_cut() {
+commit_journal() {
   for update in /var/lib/dpkg/updates/[0-9]*; do
     [ -f "$update" ] || return 0
-    dpkg --force-confold --configure -a
+    # An empty selection list commits dpkg's journal without running package scripts.
+    dpkg --set-selections </dev/null
     return
   done
 }
-if [ "$mode" = cut ]; then configure_cut; exit; fi
+if [ "$mode" = cut ]; then commit_journal; exit; fi
 [ "$#" -gt 0 ] || exit 0
 base=/usr/lib/podos/image-packages
 if [ ! -s "$base" ]; then
@@ -36,7 +37,7 @@ if [ "$mode" = look ]; then
 fi
 if [ "$mode" = remove ]; then
   [ "$selected" = "$(printf '%s\\n' "$@")" ] || { echo "Package state changed. Check the list again." >&2; exit 1; }
-  configure_cut
+  commit_journal
   dpkg --remove -- "$@"
   apt-get check >&2
 fi`;

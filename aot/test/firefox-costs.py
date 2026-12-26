@@ -146,25 +146,70 @@ def guest_costs(row):
            first["profileRegistry"], last["profileRegistry"]]
 
 
+def scheduler_costs(samples):
+    pending = {}
+    for row in samples:
+        fields = [k for k in ("cpuPhase", "cpuPagePhase", "phase") if k in row]
+        if not fields:
+            continue
+        field, = fields
+        key = row["trial"], row["round"], row[field]
+        if field != "phase":
+            pair = pending.setdefault(key, {})
+            if field in pair:
+                raise ValueError("repeated scheduler endpoint")
+            pair[field] = row
+            continue
+        pair = pending.pop(key, {})
+        for field, paint, label in (("cpuPhase", "windowMs", "click to toolbar"),
+                                   ("cpuPagePhase", "ms", "click to page")):
+            sample = pair[field]
+            elapsed = number(sample["elapsedMs"])
+            if not elapsed or abs(number(row[paint]) - elapsed) > 0.501:
+                raise ValueError("scheduler interval differs from paint")
+            start_lo, start_hi = sample["startOffsetMs"]
+            end_lo, end_hi = sample["endOffsetMs"]
+            if any(type(v) not in (int, float) or not math.isfinite(v)
+                   for v in (start_lo, start_hi, end_lo, end_hi)):
+                raise ValueError("invalid scheduler sample offset")
+            if not start_lo <= start_hi <= 0 <= end_lo <= end_hi:
+                raise ValueError("scheduler samples do not bracket paint")
+            worker = sample["workerSched"]
+            run = number(worker["runningMs"])
+            wait = number(worker["runQueueMs"])
+            slices = count(worker["slices"])
+            quota = "unmeasured"
+            if "boxCpu" in sample:
+                quota = sample["boxCpu"]["quota"]
+                if not re.fullmatch(r"(?:max|[1-9][0-9]*) [1-9][0-9]*", quota):
+                    raise ValueError("invalid quota")
+            yield [key[0], str(key[1]), key[2], label, quota, f"{elapsed:.3f}",
+                   f"{run:.3f}", f"{wait:.3f}", str(slices),
+                   f"{-start_lo:.3f}", f"{end_hi:.3f}"]
+    if pending:
+        raise ValueError("scheduler sample without a completed launch")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
-    parser.add_argument("--view", choices=("costs", "images", "guest", "unpack"), default="costs")
+    parser.add_argument("--view", choices=("costs", "images", "guest", "unpack", "scheduler"), default="costs")
     args = parser.parse_args()
-    reader = {"costs": costs, "images": image_costs, "guest": guest_costs, "unpack": unpack_costs}[args.view]
-    rows = []
     with args.log.open() as lines:
-        for line in lines:
-            if line.startswith('{"trial":'):
-                try:
-                    sample = json.loads(line)
-                    if "phase" in sample:
-                        rows.extend(reader(sample))
-                except (ValueError, KeyError, TypeError) as error:
-                    parser.exit(1, f"Invalid Firefox sample. {error}\n")
+        samples = (json.loads(line) for line in lines if line.startswith('{"trial":'))
+        try:
+            if args.view == "scheduler":
+                rows = list(scheduler_costs(samples))
+            else:
+                reader = {"costs": costs, "images": image_costs, "guest": guest_costs, "unpack": unpack_costs}[args.view]
+                rows = [result for sample in samples if "phase" in sample for result in reader(sample)]
+        except (ValueError, KeyError, TypeError) as error:
+            parser.exit(1, f"Invalid Firefox sample. {error}\n")
     if not rows:
         parser.error("no completed launch in the log")
     headings = {
+        "scheduler": ["Interval", "Box quota / period", "Elapsed ms", "VM thread CPU ms", "VM run queue ms", "VM time slices",
+                      "Max sampling lead ms", "Max sampling lag ms"],
         "costs": ["Interval", "Elapsed ms", "Start sample offset ms", "End sample offset ms",
                   "JIT compile ms", "JIT modules", "Pending image reads ms", "CPU 0 idle ms",
                   "Image disk bytes", "Image fetch bytes", "Data read bytes", "Data write bytes",
@@ -176,7 +221,7 @@ def main():
     }
     columns = ["Trial", "Round", "Launch", *headings[args.view]]
     print("| " + " | ".join(columns) + " |")
-    labels = {"Trial", "Launch", "Interval", "Image SHA-256", "Profile before click", "Profile after page",
+    labels = {"Box quota / period", "Trial", "Launch", "Interval", "Image SHA-256", "Profile before click", "Profile after page",
               "Start sample offset ms", "End sample offset ms"}
     print("| " + " | ".join("---" if c in labels else "---:" for c in columns) + " |")
     for row in rows:

@@ -50,6 +50,22 @@ class FirefoxCosts(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(reader["unpack_costs"](self.row))
 
+    def test_scheduler_endpoints(self):
+        toolbar = dict(trial="stock", round=1, cpuPhase="first", elapsedMs=5.2,
+                       startOffsetMs=[-1.2, -1.0], endOffsetMs=[0.1, 0.2],
+                       workerSched=dict(runningMs=3, runQueueMs=0.5, slices=2))
+        page = {k: v for k, v in toolbar.items() if k != "cpuPhase"}
+        page.update(cpuPagePhase="first", elapsedMs=10.1, boxCpu={"quota": "50000 100000"})
+        read = reader["scheduler_costs"]
+        result = list(read([toolbar, page, self.row]))
+        self.assertEqual(result[0][4:], ["unmeasured", "5.200", "3.000", "0.500", "2", "1.200", "0.200"])
+        self.assertEqual(result[1][4], "50000 100000")
+        for invalid in ([toolbar, page], [toolbar, toolbar], [toolbar, page, dict(self.row, ms=11)],
+                        [dict(toolbar, startOffsetMs=[0, 1]), page, self.row],
+                        [dict(toolbar, endOffsetMs=[0, True]), page, self.row]):
+            with self.assertRaises(ValueError):
+                list(read(invalid))
+
     def test_guest_counters(self):
         self.row["before"].update(guestNetBytes=[1, 2], profileRegistry="unobserved")
         self.row["after"].update(guestNetBytes=[13, 7], profileRegistry="present")

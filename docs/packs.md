@@ -676,6 +676,12 @@ asleep and time on other threads are outside these counters. The kernel
 can account for CPU quota throttling separately. Keep the box counters
 with the result. Use a separate run for the speed comparison.
 
+Run `python3 aot/test/firefox-costs.py LOG --view scheduler` to read both
+the toolbar and the page samples. Each row starts at the same dock click.
+The last two columns give the maximum time between the counter reads and
+the click or paint. Keep the raw CPU quota with the table. Use the runner
+receipt to verify the machine and the completed visits.
+
 For a separate diagnostic on the pinned public site, set
 `FIREFOX_WORKER_PROFILE=1` and run `node aot/test/firefox-start.mjs 1 stock`.
 Chromium samples the VM worker at a requested interval of 2 ms from before

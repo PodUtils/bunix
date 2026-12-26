@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""Verify the nine stock Firefox triplets in a completed runner log."""
+"""Verify the stock Firefox triplets in a completed runner log."""
 
 import argparse
 import json
@@ -111,13 +111,13 @@ def visit_group(lines, first_round, count, build, release, packs, host, guest_mi
     return browser, times
 
 
-def baseline(log, build, release, packs, host, guest_mib):
+def baseline(log, build, release, packs, host, guest_mib, visits=9):
     steps = runner_steps(log, host)
-    if len(steps) not in (1, 3):
-        raise ValueError("expected nine visits in one step or three groups of three")
+    if visits not in (3, 9) or len(steps) not in (1, visits // 3):
+        raise ValueError("expected one complete series or groups of three visits")
     times = {field: {p: [] for p in PHASES} for field in ("windowMs", "ms")}
     browser = None
-    count = 9 // len(steps)
+    count = visits // len(steps)
     for index, step in enumerate(steps):
         version, group = visit_group(step, 1 + index * count, count, build, release, packs, host, guest_mib)
         if browser is not None and version != browser:
@@ -153,6 +153,7 @@ def check_cpu(log, expected):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("log", type=Path)
+    p.add_argument("--visits", type=int, choices=(3, 9), default=9)
     p.add_argument("--build", required=True)
     p.add_argument("--release", required=True)
     p.add_argument("--pack", action="append", required=True)
@@ -164,7 +165,7 @@ def main():
         p.error("--cpu-percent applies to Linux")
     log = args.log.read_text().strip()
     try:
-        browser, times = baseline(log, args.build, args.release, args.pack, args.host, args.guest_mib)
+        browser, times = baseline(log, args.build, args.release, args.pack, args.host, args.guest_mib, args.visits)
         if args.host == "linux":
             check_cpu(log, args.cpu_percent)
     except (ValueError, TypeError, KeyError) as error:
@@ -176,7 +177,7 @@ def main():
     print("| Launch | Visits | Median to toolbar (s) | Median to page (s) |")
     print("| --- | ---: | ---: | ---: |")
     for phase in PHASES:
-        print(f"| {phase} | 9 | {median(times['windowMs'][phase])/1000:.3f} | {median(times['ms'][phase])/1000:.3f} |")
+        print(f"| {phase} | {args.visits} | {median(times['windowMs'][phase])/1000:.3f} | {median(times['ms'][phase])/1000:.3f} |")
 
 
 if __name__ == "__main__":

@@ -637,3 +637,6 @@ on the first line of the order. Print `cat /sys/fs/cgroup/cpu.max`. Set
 `FIREFOX_CPU_PERCENT` to 50 or 100 and run
 `sh aot/test/firefox-stock.sh linux 1`. Check both CPU observations
 and the final exit status.
+Use `firefox_baseline.py --visits 3` with the same build, release, base pack
+and expected CPU percentage to check the returned main log. The default
+verifies nine visits.

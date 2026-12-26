@@ -60,6 +60,15 @@ class FirefoxBaseline(unittest.TestCase):
             self.assertEqual(parse(log), parse(main, "linux"))
             self.assertEqual(median(parse(log)[1]["windowMs"]["first"]), 5000)
 
+    def test_three_visits(self):
+        short = group(1, 3, "linux") + "\nEXIT 0"
+        _, times = baseline(short, "b", "r", ["p"], "linux", 1024, 3)
+        self.assertEqual(times["windowMs"]["first"], [1000, 2000, 9000])
+        with self.assertRaises(ValueError):
+            parse(short, "linux")
+        with self.assertRaises(ValueError):
+            baseline(group(1, 9, "linux") + "\nEXIT 0", "b", "r", ["p"], "linux", 1024, 3)
+
     def test_incomplete_or_mixed_groups(self):
         a, b, c = self.steps
         for parts in ([a, c], [a, b, b], [a, c, b], [a, b, c.rsplit("\n", 1)[0]],

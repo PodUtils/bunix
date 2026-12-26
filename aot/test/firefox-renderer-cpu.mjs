@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: 0BSD
+// The guest worker runs in a Chromium renderer. Count CPU across its threads.
+export async function rendererSample(session, page) {
+  const askedAt = await page.evaluate('performance.now()');
+  const {processInfo} = await session.send('SystemInfo.getProcessInfo');
+  const receivedAt = await page.evaluate('performance.now()');
+  const renderers = new Map();
+  for (const {id, type, cpuTime} of processInfo) {
+    if (type !== 'renderer') continue;
+    if (!Number.isSafeInteger(id) || id <= 0 || renderers.has(id) ||
+        !Number.isFinite(cpuTime) || cpuTime < 0) throw Error('invalid renderer CPU sample');
+    renderers.set(id, cpuTime);
+  }
+  if (!renderers.size) throw Error('missing renderer CPU sample');
+  return {askedAt, receivedAt, renderers};
+}
+
+export function rendererInterval(before, after, start, end) {
+  if (!(before.askedAt <= before.receivedAt && before.receivedAt <= after.askedAt &&
+        after.askedAt <= after.receivedAt && start < end)) throw Error('invalid CPU sample interval');
+  let seconds = 0;
+  let changed = before.renderers.size !== after.renderers.size;
+  for (const [id, cpu] of after.renderers) {
+    const prior = before.renderers.get(id);
+    if (prior === undefined) changed = true;
+    else if (cpu < prior) throw Error('renderer CPU time decreased');
+    else seconds += cpu - prior;
+  }
+  return {elapsedMs: end - start, rendererCpuMs: changed ? null : Math.round(seconds * 1000),
+    changed, beforeRenderers: before.renderers.size, afterRenderers: after.renderers.size,
+    startOffsetMs: [before.askedAt - start, before.receivedAt - start],
+    endOffsetMs: [after.askedAt - end, after.receivedAt - end]};
+}

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { prepareProfile, checkPreparedProfile, emptyInitializedProfile, checkProfileBeforeClick } from './firefox-profile.mjs';
 import { dismissWelcome } from './firefox-welcome.mjs';
 import { packRetirement } from './firefox-retirement.mjs';
+import { rendererSample, rendererInterval } from './firefox-renderer-cpu.mjs';
 import { toolbarVisible } from './firefox-toolbar.mjs';
 import { Bench } from '../../app/test/case.ts';
 import { open, own, page, ready } from '../../app/test/setup-steps.ts';
@@ -177,6 +178,10 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
   await t.p.evaluate(`globalThis.firefoxClick = undefined; ${screen}.parentElement.addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})`);
   const before = {...guestBefore, ...await vmStats(t)};
   if (sampleDir) await t.p.evaluate("bunix.session.machine.ask('firefoxSampleStart')");
+  const cpuSession = process.env.FIREFOX_RENDERER_CPU === '1'
+    ? await x.b.ctx.browser().newBrowserCDPSession() : null;
+  const cpuBefore = cpuSession && await rendererSample(cpuSession, t.p);
+  let cpuToolbar;
   if (beforeClick) await beforeClick();
   await t.p.mouse.click(...at, {delay: 75});
   const start = await t.p.evaluate('globalThis.firefoxClick');
@@ -192,6 +197,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     })()`);
     windowAt ??= sample.chrome;
     contentAt = sample.content;
+    if (sample.chrome !== null && cpuSession) cpuToolbar = await rendererSample(cpuSession, t.p);
     if (sample.chrome !== null && atToolbar) await atToolbar(sample.chrome);
     if (sample.chrome !== null && sampleDir && sampleUntil === 'toolbar') {
       profile = await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");
@@ -214,6 +220,12 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
       if (process.env.PICTURES) await t.p.screenshot({path: join(process.env.PICTURES, `firefox-${phase}.png`)});
     }
     await sleep(250);
+  }
+  if (cpuSession) {
+    await cpuSession.detach();
+    assert.ok(cpuToolbar, 'no toolbar CPU sample');
+    console.log(JSON.stringify({trial, round, cpuPhase: phase,
+      ...rendererInterval(cpuBefore, cpuToolbar, start, windowAt)}));
   }
   const ms = Math.round(contentAt - start);
   const windowMs = windowAt === null ? null : Math.round(windowAt - start);

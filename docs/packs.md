@@ -601,3 +601,19 @@ word. The JSON lines file gives the guest path, function, address and
 reason for each discovered function outside the selection. Omit
 `--omissions` to print only the table. Use a solo retirement run to check
 execution and a clean paired run to measure time.
+
+For a separate CPU observation, use a stock installation in a fresh Chromium
+browser. Keep the site hash and the Linux CPU allocation with the output.
+
+```sh
+FIREFOX_RENDERER_CPU=1 node aot/test/firefox-start.mjs 1 stock
+```
+
+Each `cpuPhase` row covers the dock click through the first observed toolbar.
+`rendererCpuMs` sums host CPU time across the threads of all renderer processes
+in this browser. This includes the guest worker and the page. Several threads
+can run at once. The total can exceed the wall time. A change in the renderer
+process set gives a null total. The two offset ranges bound each counter read
+relative to its paint or click clock. The CPU count cannot assign time to one
+guest function. Use the separate instruction profile for guest code coverage.
+The stock score and paired comparison commands turn this observation off.

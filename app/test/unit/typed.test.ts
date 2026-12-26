@@ -7,12 +7,12 @@ import type { EarlyKeys } from "../../src/keys-early.ts";
 import { asksForSecret, readable, Typed } from "../../src/typed.ts";
 import { words } from "../../src/words.ts";
 
-function typed(secret = false, afterOutput = (done: () => void) => done(), pasted = (text: string) => `[${text}]`) {
+function typed(secret = false, afterOutput = (done: () => void) => done(), pasted = (text: string) => `[${text}]`, bracketed = () => true) {
 	const early: EarlyKeys = { list: [], onTake: null }, got: string[] = [], shown: string[] = [], later: (() => void)[] = [];
 	let focus = 0;
 	const key = (keys: string) => (early.list.push({ keys }), early.onTake?.());
 	early.list.push({ keys: "a" });
-	const t = new Typed({ early, afterOutput, keys: (d) => got.push(d), pasted, focus: () => focus++, show: (x) => shown.push(x), secret: () => secret, later: (fn) => later.push(fn) });
+	const t = new Typed({ early, afterOutput, bracketed, keys: (d) => got.push(d), pasted, focus: () => focus++, show: (x) => shown.push(x), secret: () => secret, later: (fn) => later.push(fn) });
 	return { t, early, got, shown, later, key, focus: () => focus };
 }
 
@@ -137,4 +137,34 @@ test("a key that the browser needs now does not go to Linux", async (t) => {
 	page.dialog = null;
 	body.dataset.view = "setup";
 	assert.equal(press("a"), null, "a page without a Linux");
+});
+
+for (const openBy of ["status", "timer"]) {
+	test(`a multiline paste after the ${openBy} waits for the shell's paste mode`, () => {
+		let brackets = false;
+		const { t, early, got, later } = typed(false, done => done(), text => brackets ? "[" + text + "]" : text, () => brackets);
+		if (openBy === "status") t.output(new TextEncoder().encode("Loading profile> "));
+		else { t.bootChecked(); later[0]!(); }
+		assert.equal(early.holding?.(), true);
+		early.list.push({ paste: "one\rtwo" });
+		early.onTake!();
+		t.input("z");
+		t.input("\x1b[24;80R");
+		assert.deepEqual(got, ["a", "\x1b[24;80R"]);
+		brackets = true;
+		t.parsed();
+		assert.deepEqual(got.slice(2), ["[one\rtwo]", "z"]);
+		assert.equal(early.holding?.(), false);
+	});
+}
+
+test("in plain mode Enter releases the paste and Ctrl+C discards it", () => {
+	const { t, early, got } = typed(false, done => done(), text => text, () => false);
+	t.open();
+	for (const key of ["\x03", "\r"]) {
+		early.list.push({ paste: "one\ntwo" });
+		early.onTake!();
+		t.input(key);
+	}
+	assert.deepEqual(got, ["a", "\x03", "one\ntwo", "\r"]);
 });

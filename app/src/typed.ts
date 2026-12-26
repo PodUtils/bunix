@@ -39,6 +39,7 @@ export interface TypedOptions {
 	keys: (data: string) => void;
 	/** What the terminal sends for a pasted text. */
 	pasted: (text: string) => string;
+	bracketed: () => boolean;
 	/** Wait until the terminal has applied the paste mode set by the guest. */
 	afterOutput: (done: () => void) => void;
 	/** The terminal gets the focus, because the user types into it. */
@@ -53,13 +54,14 @@ export interface TypedOptions {
 export class Typed {
 	#o: TypedOptions;
 	#open = false;
+	#pasteReady = false;
 	/** Counts the starts: a promise of an earlier one opens nothing. */
 	#start = 0;
 	#tail = "";
 
 	constructor(o: TypedOptions) {
 		this.#o = o;
-		o.early.holding = () => !this.#open;
+		o.early.holding = () => !this.#pasteReady;
 		o.early.onTake = () => this.#look();
 		this.#look();
 	}
@@ -67,6 +69,7 @@ export class Typed {
 	/** Linux starts, or starts again: from now on the keys wait. */
 	hold(): void {
 		this.#open = false;
+		this.#pasteReady = false;
 		this.#start++;
 		this.#tail = "";
 	}
@@ -87,14 +90,23 @@ export class Typed {
 	}
 
 	/** The shell takes keys now. */
-	open(): void {
+	open(resumed = false): void {
 		const mine = this.#start;
 		// A paste can arrive after focus, while xterm still has saved output to parse.
 		this.#o.afterOutput(() => {
-			if (mine !== this.#start || this.#open) return;
+			if (mine !== this.#start) return;
 			this.#open = true;
+			this.#pasteReady ||= resumed || this.#o.bracketed();
 			this.#look();
 		});
+	}
+
+	/** A slow login can set paste mode after a status line looked like a prompt. */
+	parsed(): void {
+		if (this.#open && !this.#pasteReady && this.#o.bracketed()) {
+			this.#pasteReady = true;
+			if (this.#o.early.list.length) this.#look();
+		}
 	}
 
 	/** Keys from the terminal itself. */
@@ -113,13 +125,27 @@ export class Typed {
 
 	#look(): void {
 		const { list } = this.#o.early;
-		if (!this.#open) {
-			const text = readable(list);
-			return this.#o.show(text && words.typed(this.#o.secret() ? "•".repeat(text.length) : text));
+		if (this.#open && list.length) {
+			this.#o.focus();
+			while (list.length) {
+				const item = list[0]!;
+				if (!this.#pasteReady && "paste" in item && /[\r\n]/.test(item.paste)) {
+					const at = list.findIndex(t => "keys" in t && (t.keys === "\r" || t.keys === "\x03"));
+					if (at < 0) break;
+					const key = list[at]!;
+					if ("keys" in key && key.keys === "\x03") {
+						list.splice(0, at);
+						continue;
+					}
+				}
+				list.shift();
+				this.#o.keys("paste" in item ? this.#o.pasted(item.paste) : item.keys);
+			}
 		}
-		this.#o.show("");
-		if (list.length) this.#o.focus();
-		for (let t; (t = list.shift());) this.#o.keys("paste" in t ? this.#o.pasted(t.paste) : t.keys);
+		if (!list.length) return this.#o.show("");
+		const text = readable(list);
+		const preview = this.#o.secret() ? "•".repeat(text.length) : text;
+		this.#o.show(text && (this.#open ? words.heldPaste(preview) : words.typed(preview)));
 	}
 }
 

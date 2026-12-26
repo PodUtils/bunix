@@ -348,6 +348,7 @@ export class App {
 	#terminal(): Screen {
 		if (this.screen) return this.screen;
 		const s = this.screen = new Screen(el("term"));
+		s.term.onWriteParsed(() => this.typed.parsed());
 		s.onInput = (d) => this.typed.input(d);
 		s.onSize = (cols, rows) => this.session?.machine?.resize(cols, rows);
 		return s;
@@ -441,7 +442,7 @@ export class App {
 		if (!filled) this.#fill(s);
 		s.machine?.resize(t.size.cols, t.size.rows);
 		t.focus();
-		if (s.how === "resumed") this.typed.open();
+		if (s.how === "resumed") this.typed.open(true);
 		this.menu.watch(s);
 		const { visits: v } = s.record;
 		this.note(`${v.resumed} of ${v.resumed + v.started} visits before went on from the saved memory`);

@@ -3,12 +3,10 @@
 // the rest of the image loads. A site with a fault for some minutes must not
 // spoil either of them.
 
-import { CodedError, faultOf, type Code } from "../../mem/src/codes.ts";
+import { CodedError, faultOf } from "../../mem/src/codes.ts";
 import type { Machine } from "../../mem/src/machine.ts";
 import type { Host } from "./host.ts";
 
-/** These say nothing about the release that the machine tries. */
-export const NOT_THE_RELEASE: Code[] = ["disk-in-use", "content-offline", "content-missing", "disk-full", "no-memory", "disk-ask", "disk-away", "disk-changed"];
 /** The time that a guest has for its first answer (ms). */
 export const PROVE = 5 * 60_000;
 /** The rest of the image loads after this time at the latest (ms). */
@@ -25,8 +23,7 @@ export async function proofOf<T>(host: Host, m: Machine, answer: Promise<T>): Pr
 	const silent = new Promise<never>((_, no) => {
 		stop = host.every(PROVE / TURNS, () => {
 			const image = m.stats?.image, miss = image?.lastMiss ?? 0;
-			// A replacement worker starts its clock again.
-			if (image?.stuckMs || (miss > 0 && miss !== last)) left = TURNS;
+			if (image?.stuckMs || miss > last) left = TURNS;
 			else if (!--left) no(new CodedError("guest-silent", `no answer in ${PROVE} ms`));
 			last = miss;
 		});
@@ -59,13 +56,6 @@ export function restOf(host: Host, m: Machine, here: () => boolean, log: (line: 
 	};
 	const stop = host.every(REST, () => (here() ? void go() : stop()));
 	return go;
-}
-
-/** Rejects when a machine closes: then no operation on it gets an answer. */
-export function closing(): PromiseWithResolvers<never> {
-	const c = Promise.withResolvers<never>();
-	c.promise.catch(() => {});
-	return c;
 }
 
 /** It resolves when the session does not start any more. */

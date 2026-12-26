@@ -14,7 +14,7 @@ import { faults, GuestOps, type Answer } from "./guest-ops.ts";
 import { loadPacks, openMachine } from "./machine-options.ts";
 import type { MachineRecord } from "./machines.ts";
 import type { NetOrder, NetReport } from "./net-worker.ts";
-import { afterStart, closing, NOT_THE_RELEASE, proofOf, restOf } from "./proof.ts";
+import { afterStart, proofOf, restOf } from "./proof.ts";
 import { RecordKeeper } from "./record.ts";
 import { Saver } from "./saver.ts";
 import type { SessionOptions, SessionState } from "./session-options.ts";
@@ -24,9 +24,20 @@ export type { SessionOptions, SessionState, Step } from "./session-options.ts";
 
 /** Faults in a row, each soon after a start, before the user must decide. */
 const FAULTS = 3, SOON_MS = 60_000;
+/** These say nothing about the release that the machine tries. */
+const NOT_THE_RELEASE: Code[] = ["disk-in-use", "content-offline", "content-missing", "disk-full", "no-memory"];
 
-/** Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
- * boot-checked, proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), storage (StorageNote), fail (Fault). */
+/** Rejects when a machine closes: then no operation on it gets an answer. */
+function closing(): PromiseWithResolvers<never> {
+	const c = Promise.withResolvers<never>();
+	c.promise.catch(() => {});
+	return c;
+}
+
+/**
+ * Events: step (Step), progress ({done, all}), state (SessionState), output (Uint8Array), stats, net (NetReport), log (string),
+ * boot-checked, proven (MachineRecord), off (Code), went-back (Code), saving ({done, all}), fail (Fault).
+ */
 export class Session extends EventTarget {
 	readonly o: SessionOptions;
 	readonly #record: RecordKeeper;
@@ -58,7 +69,6 @@ export class Session extends EventTarget {
 	#queue: Promise<unknown> = Promise.resolve();
 	#closed = closing();
 	#ends: (() => void)[];
-	#rest: () => Promise<void> = async () => {};
 
 	constructor(o: SessionOptions) {
 		super();
@@ -98,7 +108,7 @@ export class Session extends EventTarget {
 
 	/** The operations of the system of this release. */
 	#guest(): GuestOps {
-		return new GuestOps(this.system.agent, (file, args, timeout, look) => this.#live().exec({ file, args, timeout, look }));
+		return new GuestOps(this.system.agent, (file, args, timeout) => this.#live().exec({ file, args, timeout }));
 	}
 
 	#serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -123,9 +133,9 @@ export class Session extends EventTarget {
 	get typed(): boolean {
 		return this.#saver.used;
 	}
-	/** Something here is only in the memory of the guest: what the user typed, or a program that goes on by itself. */
+	/** The user has work here that only the memory of the guest has. */
 	get unsaved(): boolean {
-		return !!this.machine && !(this.state === "starting" && this.#fresh) && this.state !== "asleep" && this.system.abilities.includes("save") && (this.#saver.unsavedInput || this.machine.state !== "parked");
+		return this.typed && !!this.machine && this.state !== "asleep" && this.system.abilities.includes("save") && (this.#saver.unsavedInput || this.machine.state !== "parked");
 	}
 
 	setRelay(relay: string[]): void {
@@ -192,17 +202,14 @@ export class Session extends EventTarget {
 		if (p.protocol !== PROTOCOL) throw new CodedError("protocol", `the release speaks ${p.protocol}, the page ${PROTOCOL}`);
 		// The first start of a copy has more important things to load.
 		const packs = () => loadPacks(this.o.content, this.release, this.system, (l) => this.#emit("log", l)), golden = this.#fresh && p.golden && !o.cold, now = golden ? null : packs();
-		const own = part(release, p.runtime), [module, codec, storage] = await Promise.all([
-			o.content.wasm(part(release, p.kernel)),
-			o.content.keep(own).catch(() => {}).then(() => o.content.bytes(own, "codec.wasm")),
-			o.storage?.(this.record, release),
-		]);
+		// The scripts of the runtime come from the kept copy, whose hash was compared.
+		const own = part(release, p.runtime), [module, codec] = await Promise.all([o.content.wasm(part(release, p.kernel)), o.content.keep(own).catch(() => {}).then(() => o.content.bytes(own, "codec.wasm"))]);
 		if (run !== this.#run) return;
 		this.#emit("step", "disk");
 		let mine: Machine | null = null;
 		this.#opening = true;
 		try {
-			const { m, without } = await openMachine({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec, storage }, (x) => {
+			const { m, without } = await openMachine({ o, record: this.record, release, memoryMiB: this.memoryMiB, fresh: this.#fresh, net: this.#net, module, codec }, (x) => {
 				if (run !== this.#run) throw new CodedError("state", "the session ended during its start");
 				this.#listen(mine = this.machine = x);
 				if (o.background !== false) this.#rest = restOf(o.host, x, () => this.machine === x, (l) => this.#emit("log", l));
@@ -224,16 +231,17 @@ export class Session extends EventTarget {
 		}
 	}
 
+	/** Load the rest of the image of this machine (proof.ts). */
+	#rest: () => Promise<void> = async () => {};
+
 	/** Wait until the guest answers. Then the release is good for this machine, and the old one can go. */
 	async #prove(m: Machine): Promise<void> {
 		const { host } = this.o, trial = this.record.previous !== null, here = () => this.machine === m;
 		let s: Answer;
 		try {
 			s = await proofOf(host, m, m.ready.then(async () => {
-				const back = this.how === "resumed" ? await this.#serial(() => this.#ops.resume()).catch((e) => void this.#emit("log", (e as Error).message)) : undefined;
-				if (back?.ended) this.#emit("log", `connections of the page before that ended: ${back.ended}`);
-				// This release ran here before, and Linux has answered. The longer question would keep it busy just before its first save.
-				return this.#saver.ready(back && !trial ? Promise.resolve(back) : this.#ops.ready());
+				if (this.how === "resumed") await this.#serial(() => this.#ops.resume()).catch((e) => this.#emit("log", (e as Error).message));
+				return this.#saver.ready(this.#ops.ready());
 			}));
 		} catch (e) {
 			if (!here()) return;
@@ -255,15 +263,16 @@ export class Session extends EventTarget {
 
 	/** Linux runs, and the user works. So a drive that is full now is no reason to go back: the note waits. */
 	async #proven(m: Machine, s: Answer): Promise<void> {
-		const { host, machines } = this.o, at = host.now(), was = this.how === "resumed" ? this.record.started : null;
+		const { host, machines } = this.o, at = host.now();
 		try {
-			await this.#record.change((r) => machines.proven(r, this.how === "resumed", { at, kernel: s.kernel ?? was?.kernel ?? null, cpus: s.cpus ?? was?.cpus ?? null, memoryMiB: s.memoryMiB ?? was?.memoryMiB ?? null }));
+			await this.#record.change((r) => machines.proven(r, this.how === "resumed", { at, kernel: s.kernel ?? null, cpus: s.cpus ?? null, memoryMiB: s.memoryMiB ?? null }));
 			this.#emit("proven", this.record);
 		} catch (e) {
 			if (this.machine !== m) return;
-			this.#emit("log", `the record waits: ${faultOf(e).detail}`);
+			this.#emit("log", `the record waits: ${faultOf(e).code}: ${faultOf(e).detail}`);
 			const again = host.every(60_000, () => {
-				again(); if (this.machine === m) void this.#proven(m, s);
+				again();
+				if (this.machine === m) void this.#proven(m, s);
 			});
 		}
 	}
@@ -289,7 +298,6 @@ export class Session extends EventTarget {
 		else if (n.t === "golden") this.#emit("progress", { done: n.done, all: n.all });
 		else if (n.t === "layer") this.#emit("layer", n);
 		else if (n.t === "image" && this.#opening) this.#emit("progress", { done: n.bytes, all: 0 });
-		else if (n.t === "storage") this.#emit("storage", n);
 		else if (n.t === "saving") this.#emit("saving", { done: n.done, all: n.all });
 		else if (n.t === "no-golden") this.#emit("log", `the ready machine of the site is not used: ${n.why.code}: ${n.why.detail}`);
 	}
@@ -338,10 +346,7 @@ export class Session extends EventTarget {
 	#onView = () => {
 		const { hidden } = this.o.host.view;
 		this.#saver.look(hidden);
-		if (hidden) return;
-		// The PC can have slept: old connections to a relay are looked at now.
-		this.#net.postMessage({ t: "wake" } satisfies NetOrder);
-		void this.wake();
+		if (!hidden) void this.wake();
 	};
 
 	/** Save a quiet guest, and put it to sleep if nobody saw it for long. */
@@ -424,18 +429,15 @@ export class Session extends EventTarget {
 	saveTo(o: SaveOrder): Promise<boolean> {
 		return this.#saver.during(async () => {
 			const m = this.#live(), synced = await m.sync().catch((e) => (this.#emit("log", `sync: ${(e as Error).message}`), false));
-			return this.work("save-to", o).then(() => synced);
+			return m.ask("save-to", o).then(() => synced);
 		});
 	}
-
-	readonly work = (op: string, arg: unknown): Promise<unknown> => this.#serial(() => this.#live().ask(op, arg));
 
 	// --- orders of the user --------------------------------------------------------------
 
 	/** The user did something that does not go through write(), for example in a desktop. */
 	touched(): void {
 		this.#saver.typed();
-		this.machine?.use();
 	}
 
 	write(data: string): void {

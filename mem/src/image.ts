@@ -141,14 +141,13 @@ export class CachedImage implements BlockBase {
 		this.#waitMs = o.source.ends ? 0 : o.waitMs ?? 60000;
 		this.#source = o.source;
 		this.#unit = (o.source.piece ?? 0) / CHUNK;
+		if (!Number.isInteger(this.#unit)) throw new CodedError("content-damaged", `pieces of ${o.source.piece} bytes`);
 		this.#hashes = o.hashes ?? null;
 		this.#log = o.log ?? (() => {});
 	}
 
 	/** Open the image. It needs no network: the store has this content, or it is emptied for it. */
 	static async open(o: ImageOptions): Promise<CachedImage> {
-		const piece = o.source.piece;
-		if (piece !== undefined && (!Number.isSafeInteger(piece) || piece <= 0 || piece % CHUNK !== 0)) throw new CodedError("content-damaged", `pieces of ${piece} bytes`);
 		if (o.hashes && o.hashes.length !== Math.ceil(o.id.size / CHUNK) * CHUNK_HASH) throw new CodedError("content-damaged", "the list of hashes does not fit the image");
 		const store = await ChunkStore.open(o.dir, o.codec, { id: o.id, by: o.hashes ? listName(o.codec, o.hashes) : "" });
 		try {
@@ -239,31 +238,34 @@ export class CachedImage implements BlockBase {
 
 	/** Copy the part of a read that is in chunk `c`. False: the chunk is not here, or nobody has compared it yet. */
 	#copy(c: number, off: number, views: Uint8Array[]): boolean {
-		const pending = this.#pending.has(c);
-		let slot = pending ? undefined : this.ram.get(c);
-		if (!slot && !(this.store.writes && this.store.ready(c))) {
-			// Another writer can replace a slot. Copy from the same buffer that passed the check.
-			if (!(this.store.ready(c) || this.store.trusted) || !this.store.load(c) || !this.store.ready(c)) return false;
-			slot = this.codec.raw;
-			if (!pending) this.ram.put(c)?.set(slot);
+		if (this.#pending.has(c)) {
+			// A writer in another tab can finish first. The RAM slot still belongs to our request.
+			if (!this.store.ready(c)) return false;
+			this.#give(c, off, views);
+			return true;
 		}
-		return this.#give(c, off, views, slot);
+		let slot: Uint8Array | undefined;
+		if (!this.store.ready(c) && !(slot = this.ram.get(c))) {
+			if (!this.store.trusted || !this.store.load(c)) return false;
+			this.ram.put(c)?.set(this.codec.raw);
+		}
+		this.#give(c, off, views, slot ?? this.ram.get(c));
+		return true;
 	}
 
 	/** Copy the part of a read that is in chunk `c`, from `slot` or from the file. */
-	#give(c: number, off: number, views: Uint8Array[], slot?: Uint8Array): boolean {
+	#give(c: number, off: number, views: Uint8Array[], slot?: Uint8Array): void {
 		const from = c * CHUNK, to = from + CHUNK;
 		for (const v of views) {
 			const a = Math.max(off, from), b = Math.min(off + v.length, to);
 			if (a < b) {
 				const part = v.subarray(a - off, b - off);
 				if (slot) part.set(slot.subarray(a - from, b - from));
-				else if (!this.store.read(c, a - from, part)) return false;
+				else this.store.read(c, a - from, part);
 				this.#n[slot ? "ramHits" : "diskBytes"] += b - a;
 			}
 			off += v.length;
 		}
-		return true;
 	}
 
 	/**
@@ -301,15 +303,12 @@ export class CachedImage implements BlockBase {
 	 * it now. False: chunk `c` is not here. True: it is right.
 	 */
 	async recheck(c: number): Promise<boolean> {
-		if (this.store.detached) await this.#inTime(this.store.claim(), 0);
-		if (this.#closed || !this.store.has(c) && !this.store.refresh(c)) return false;
+		if (!this.store.has(c) && !this.store.refresh(c)) return false;
 		if (this.store.ready(c)) return true;
 		if (!this.store.load(c)) return false;
 		if (this.store.ready(c)) return true;
-		const head = this.store.id;
 		const right = await this.#inTime(chunkIsRight(this.#hashes!, c, this.codec.raw.slice(0, this.store.length(c))), 0);
-		// Taking over the store reloads its index while the digest can still be running.
-		if (this.#closed || this.store.id !== head) return false;
+		if (this.#closed) return false;
 		if (right) this.store.confirm(c);
 		else this.store.forget(c);
 		return right;

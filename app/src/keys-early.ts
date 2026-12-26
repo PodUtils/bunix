@@ -3,11 +3,9 @@
 // and long before Linux goes on or the terminal has the focus. So the keys
 // and the pasted text that would go to nobody are kept here, in their order,
 // until typed.ts gives them to the shell. It is a script of its own, because
-// the page itself is large and comes later. It also sees when that does not
-// come (loads.ts).
+// the page itself is large and comes later.
 
 import { bytesOf } from "./key-bytes.ts";
-import { loads } from "./loads.ts";
 
 export type Taken = { keys: string } | { paste: string };
 export interface EarlyKeys {
@@ -20,14 +18,6 @@ export interface EarlyKeys {
 
 const early: EarlyKeys = { list: [], onTake: null };
 (globalThis as { bunixKeys?: EarlyKeys }).bunixKeys = early;
-
-const parts = loads({
-	store: { getItem: (k) => sessionStorage.getItem(k), setItem: (k, v) => sessionStorage.setItem(k, v), removeItem: (k) => sessionStorage.removeItem(k) },
-	key: `bunix.loads:${location.pathname}`, reload: () => location.reload(), after: (ms, fn) => void setTimeout(fn, ms),
-});
-// The event of an element does not rise, but it passes here on its way down.
-addEventListener("error", (e) => e.target instanceof HTMLElement && parts.failed(e.target as HTMLElement & { type?: string; rel?: string }), true);
-addEventListener("load", () => parts.loaded());
 
 /** "Open Linux" was pressed, and the picture grows into the window. The button has the focus still, but the user is in Linux. */
 const opens = (): boolean => document.body?.dataset.cover === "in";

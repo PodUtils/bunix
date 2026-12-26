@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MachineStats } from "../../../mem/src/machine.ts";
-import { CACHE, Content, partDigest } from "../../src/content.ts";
+import { CACHE, Content } from "../../src/content.ts";
 import { part } from "../../src/release.ts";
 import { Offline } from "../../src/offline.ts";
 import { proofOf, REST, restOf } from "../../src/proof.ts";
@@ -45,19 +45,6 @@ test("a guest gets time to answer after a network wait entirely between proof sa
 	assert.equal(stopped, 1);
 });
 
-test("a trial gets time after a recovered read in a replacement worker", async () => {
-	let tick = () => {};
-	const host = { every(_ms: number, fn: () => void) { tick = fn; return () => {}; } } as unknown as Host;
-	const image = { stuckMs: 0, lastMiss: 240_000 }, machine = { stats: { image } } as unknown as Machine;
-	const answer = Promise.withResolvers<string>(), proof = proofOf(host, machine, answer.promise);
-	for (let i = 0; i < 4; i++) tick();
-	// A compacted guest has a new worker clock. Its first network wait already ended.
-	image.lastMiss = 750;
-	tick();
-	answer.resolve("ready");
-	assert.equal(await proof, "ready");
-});
-
 test("the page says that Linux starts without internet only when each part is here, and gets what is missing", async () => {
 	const { release: r, files } = await release(), s = r.systems.test!, bad = new Set([`c/${s.runtime}/codec.wasm`, `c/${s.packs[0]}/a.wasm`]), good = site(files), log: string[] = [], pauses: number[] = [];
 	const content = new Content({ page: new URL("http://site/"), pauses: [], caches: new MemCaches(), root: asRoot(new MemDir()), fetch: async (u, i) => (bad.has(new URL(String(u)).pathname.slice(1)) ? new Response("", { status: 500 }) : good(u, i)) });
@@ -97,42 +84,6 @@ test("another machine in the tab begins anew, and an end stops the tries", async
 	o.end();
 	assert.equal(await second, false);
 	assert.equal(o.state.ready, false);
-});
-
-test("handover ends a silent offline request without starting another download", async () => {
-	const { release: r, files } = await release(), s = r.systems.test!, good = site(files);
-	const entered = Promise.withResolvers<AbortSignal>(), answer = Promise.withResolvers<Response>();
-	let asked = 0;
-	const content = new Content({ page: new URL("http://site/"), caches: new MemCaches(), pauses: [], fetch: async (u, init) => {
-		if (++asked > 1) return good(u, init);
-		const signal = init!.signal!;
-		signal.addEventListener("abort", () => answer.reject(signal.reason), { once: true });
-		entered.resolve(signal);
-		return answer.promise;
-	} });
-	const offline = new Offline({ shell: async () => true, log: () => {} });
-	const keeping = offline.keep(content, r, s);
-	const signal = await entered.promise;
-	try {
-		offline.end();
-		assert.equal(signal.aborted, true);
-		assert.equal(await keeping, false);
-		assert.equal(asked, 1);
-	} finally {
-		answer.reject(new TypeError("closed"));
-		await keeping;
-	}
-});
-
-test("an ended offline check releases the previous machine's readiness", async () => {
-	const { release: r, files } = await release(), s = r.systems.test!;
-	const content = new Content({ page: new URL("http://site/"), caches: new MemCaches(), fetch: site(files) });
-	const offline = new Offline({ shell: async () => true, log: () => {} });
-	await offline.keep(content, r, s);
-	offline.stats(stats(true, 1, 1));
-	assert.equal(offline.state.ready, true);
-	offline.end();
-	assert.deepEqual(offline.state, { ready: false, missing: false, have: 0, all: 0, waits: false, noRoom: false });
 });
 
 test("a kernel recovered online can start offline after the page reports ready", async () => {
@@ -190,46 +141,6 @@ test("online startup survives a full cache but cannot certify its damaged kernel
 		o.retry();
 		assert.equal(await keeping, true);
 		assert.equal(o.state.ready, true);
-	} finally { o.end(); }
-});
-
-test("an empty cached codec prevents offline readiness until its original bytes return", async () => {
-	const { release: r, files } = await release(), s = r.systems.test!, kernel = part(r, s.kernel);
-	const codec = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
-	const entries: [string, ArrayBuffer][] = [["codec.wasm", codec.buffer], ["vm-worker.js", new TextEncoder().encode("export {};").buffer], ["cpu-worker.js", new TextEncoder().encode("export default 1;").buffer]];
-	const runtime = { ...part(r, s.runtime), files: entries.map(([f]) => f), bytes: entries.reduce((n, [, b]) => n + b.byteLength, 0), digest: await partDigest(entries) };
-	r.parts[s.runtime = runtime.digest] = runtime;
-	for (const [f, b] of entries) files.set(`c/${s.runtime}/${f}`, new Uint8Array(b));
-	const page = new URL("http://site/"), caches = new MemCaches(), good = site(files);
-	let connected = true;
-	const c = new Content({ page, caches, pauses: [], fetch: (u, i) => {
-		if (!connected) throw new TypeError("disconnected");
-		return good(u, i);
-	} });
-	await c.keep(kernel);
-	await c.keep(runtime);
-	const cache = await caches.open(CACHE), key = new URL(`c/${s.runtime}/codec.wasm`, page).href;
-	const original = await cache.match(key);
-	assert.ok(original);
-	await cache.put(key, new Response(new Uint8Array(0), { headers: { "content-type": "application/wasm" } }));
-	connected = false;
-	let paused = false;
-	const o = new Offline({ shell: async () => true, log: () => {}, pause: (_ms, signal) => new Promise<void>(resolve => {
-		paused = true;
-		signal.addEventListener("abort", () => resolve(), { once: true });
-	}) });
-	const keeping = o.keep(c, r, s);
-	try {
-		o.stats(stats(true, 1, 1));
-		await until(() => paused || o.state.ready);
-		assert.equal(o.state.ready, false, "every required runtime byte must be present");
-		assert.equal(o.state.waits, true);
-		await cache.put(key, original);
-		o.retry();
-		assert.equal(await keeping, true);
-		assert.equal(o.state.ready, true);
-		const next = new Content({ page, caches, pauses: [], fetch: async () => { throw new TypeError("disconnected"); } });
-		assert.ok(new WebAssembly.Instance(await WebAssembly.compile(await next.bytes(runtime, "codec.wasm"))) instanceof WebAssembly.Instance);
 	} finally { o.end(); }
 });
 

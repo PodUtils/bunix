@@ -4,7 +4,6 @@
 // gives the far end credit only for bytes that NetStack took, and tells the
 // guest about each end, reset and error.
 
-import { Deadline } from "./deadline.ts";
 import { Names } from "./names.ts";
 import { refused } from "./refuse.ts";
 import { NetError, type Channel, type Transport } from "./transport.ts";
@@ -13,8 +12,6 @@ import { watchWake } from "./wake.ts";
 import { Budget, RecvWindow, defaultLimits, type WindowLimits } from "./window.ts";
 
 export interface GuestNetOptions {
-	/** The open connection count or a byte counter changed. */
-	changed?: () => void;
 	log?: (line: string) => void;
 	window?: Partial<WindowLimits>;
 	/**
@@ -46,18 +43,14 @@ export interface GuestNetStats {
 export interface GuestNet extends NetBackend {
 	udp(addr: Address, ev: NetDatagramEvents): NetDatagramSocket;
 	stats(): GuestNetStats;
-	wake(): void;
 	readonly names: Names;
 	close(): void;
 }
 
 /** A guest that did not read for this long gets a small window again. */
 const LONG_PAUSE_MS = 1000;
-/** Keep a channel without progress for at most five minutes. */
-const DRAIN_MS = 300_000;
 
 interface Shared {
-	changed?: () => void;
 	transport: Transport;
 	limits: WindowLimits;
 	budget: Budget;
@@ -84,24 +77,18 @@ class Stream implements NetConnection {
 	#closing = false;
 	#error: NetError | null = null;
 	#done = false;
-	readonly #deadline = new Deadline(DRAIN_MS, () => this.cut(this.#error ?? new NetError("ECONNRESET",
-		"the connection stopped making progress", this.#paused ? "slow-reader" : undefined)));
 
 	constructor(shared: Shared, addr: Address, others: readonly string[], eager: boolean, ev: NetConnectionEvents) {
 		this.#shared = shared;
 		this.#ev = ev;
 		this.window = new RecvWindow(shared.limits, shared.budget, performance.now());
 		shared.streams.add(this);
-		this.#deadline.touch();
-		shared.changed?.();
 		this.#channel = shared.transport.open({ proto: "tcp", host: addr.host, port: addr.port, others }, this.window.size, {
 			opened: () => this.#connect(),
 			data: (bytes) => this.#data(bytes),
 			sent: (count) => {
-				if (this.#done) return;
 				this.buffered -= count;
-				if (count && !this.#paused && !this.#closing) this.#deadline.touch();
-				ev.onDrain();
+				if (!this.#done) ev.onDrain();
 			},
 			ended: () => {
 				this.#farEnded = true;
@@ -114,7 +101,6 @@ class Stream implements NetConnection {
 				if (error && this.buffered > 0) return this.#finish(error);
 				this.#closing = true;
 				this.#error = error;
-				this.#deadline.touch();
 				if (!error) this.#farEnded = true;
 				this.#settle();
 			},
@@ -126,14 +112,12 @@ class Stream implements NetConnection {
 	#connect(): void {
 		if (this.#connected || this.#done) return;
 		this.#connected = true;
-		this.#deadline.touch();
 		this.#ev.onConnect();
 	}
 
 	#data(bytes: Uint8Array): void {
-		if (this.#done) return;
 		this.#shared.received += bytes.length;
-		this.#shared.changed?.();
+		if (this.#done) return;
 		// A credit can bring bytes at once, while older ones still wait in resume().
 		if (!this.#paused && !this.held.length) return this.#deliver(bytes);
 		this.held.push(bytes);
@@ -150,19 +134,14 @@ class Stream implements NetConnection {
 	/** Held bytes past the credit. */
 	get past(): number { return this.heldBytes - this.window.size; }
 
-	wake(): void { this.#deadline.check(); }
-
-	cut(error = new NetError("ECONNRESET", "the guest reads too slowly", "slow-reader")): void {
-		if (this.#done) return;
-		this.#release();
+	cut(): void {
 		this.#channel.reset();
-		this.#ev.onClose(error);
+		this.#finish(new NetError("ECONNRESET", "the transport has no flow control and the guest reads too slowly", "slow-reader"));
 	}
 
 	#deliver(bytes: Uint8Array): void {
 		this.#ev.onData(bytes);
 		if (this.#done) return;
-		if (bytes.length) this.#deadline.touch();
 		const credit = this.window.take(bytes.length, performance.now(), this.#shared.transport.link.rttMs);
 		if (credit && !this.#farEnded) this.#channel.credit(credit);
 	}
@@ -189,12 +168,10 @@ class Stream implements NetConnection {
 
 	#release(): void {
 		this.#done = true;
-		this.#deadline.clear();
 		this.held = [];
 		this.heldBytes = 0;
 		this.window.close();
 		this.#shared.streams.delete(this);
-		this.#shared.changed?.();
 	}
 
 	write(data: Uint8Array): void {
@@ -206,7 +183,6 @@ class Stream implements NetConnection {
 		}
 		this.buffered += data.length;
 		this.#shared.sent += data.length;
-		this.#shared.changed?.();
 		// `data` is a part of one frame that NetStack copied out of the guest and
 		// does not use again. Its headers in front are the transport's headroom.
 		this.#channel.send(data);
@@ -229,16 +205,14 @@ class Stream implements NetConnection {
 	}
 
 	pause(): void {
-		if (this.#paused || this.#done) return;
+		if (this.#paused) return;
 		this.#paused = true;
 		this.#pausedAt = performance.now();
-		this.#deadline.touch();
 	}
 
 	resume(): void {
 		if (!this.#paused || this.#done) return;
 		this.#paused = false;
-		this.#deadline.touch();
 		if (performance.now() - this.#pausedAt > LONG_PAUSE_MS) this.window.shrink();
 		while (this.held.length && !this.#paused && !this.#done) {
 			const bytes = this.held.shift()!;
@@ -256,29 +230,19 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 	const names = new Names(transport);
 	const shared: Shared = {
 		transport, limits, budget: new Budget(limits.total), excess: options.excess ?? 32 << 20,
-		streams: new Set(), received: 0, sent: 0, changed: options.changed,
+		streams: new Set(), received: 0, sent: 0,
 	};
-	let state = transport.link.state, closed = false;
-	const gone = () => new NetError("ECONNRESET", "the network is closed", "closed");
+	let state = transport.link.state;
 	transport.onLink = (link) => {
 		if (link.state === "down") options.log?.("[net] the link is lost; connections wait for the next one");
 		if (link.state === "up" && state === "down") options.log?.("[net] the link is up again");
 		state = link.state;
 	};
-	const datagrams = new Map<Deadline, (error?: NetError) => void>();
-	const wake = () => {
-		if (closed) return;
-		for (const stream of shared.streams) stream.wake();
-		for (const deadline of datagrams.keys()) deadline.check();
-		transport.wake?.();
-	};
-	const stopWatch = watchWake(wake);
+	const stopWatch = transport.wake ? watchWake(() => transport.wake!()) : () => {};
 
 	return {
-		names, wake,
+		names,
 		connect(addr, ev) {
-			if (closed) return refused(ev, gone());
-			if (!shared.budget.free) return refused(ev, new NetError("EAGAIN", "all receive windows are in use"));
 			let to: ReturnType<Names["real"]>;
 			try {
 				to = names.real(addr.host);
@@ -294,7 +258,6 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 				ev.onClose(error);
 				return { send() {}, close() {} };
 			};
-			if (closed) return refuse(gone());
 			if (!transport.udp) return refuse(new NetError("ECONNREFUSED", "this network path carries no UDP", "no-udp"));
 			let host: string;
 			try {
@@ -302,41 +265,24 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 			} catch (error) {
 				return refuse(error as Error);
 			}
-			const idle: Deadline = new Deadline(DRAIN_MS, () => cut(new NetError("ETIMEDOUT", "the UDP flow was idle")));
-			const leave = () => {
-				if (done) return false;
-				done = true;
-				idle.clear();
-				datagrams.delete(idle);
-				return true;
-			};
-			const cut = (error?: NetError) => {
-				if (!leave()) return;
-				channel.reset();
-				if (error) ev.onClose(error);
-			};
 			const channel = transport.open({ proto: "udp", host, port: addr.port }, 0, {
 				opened() {},
-				data: (bytes) => {
-					if (done) return;
-					idle.touch();
-					ev.onMessage(bytes);
-				},
+				data: (bytes) => { if (!done) ev.onMessage(bytes); },
 				sent() {},
 				ended() {},
-				closed: (error) => { if (leave()) ev.onClose(error); },
-			});
-			if (!done) {
-				datagrams.set(idle, cut);
-				idle.touch();
-			}
-			return {
-				send(data) {
+				closed: (error) => {
 					if (done) return;
-					idle.touch();
-					channel.send(data);
+					done = true;
+					ev.onClose(error);
 				},
-				close: () => cut(),
+			});
+			return {
+				send: (data) => { if (!done) channel.send(data); },
+				close: () => {
+					if (done) return;
+					done = true;
+					channel.reset();
+				},
 			};
 		},
 		lookup: (name) => names.lookup(name),
@@ -350,11 +296,7 @@ export function guestNet(transport: Transport, options: GuestNetOptions = {}): G
 			return { open: shared.streams.size, held, unsent, windows, received: shared.received, sent: shared.sent };
 		},
 		close() {
-			if (closed) return;
-			closed = true;
 			stopWatch();
-			for (const stream of shared.streams) stream.cut(gone());
-			for (const cut of datagrams.values()) cut(gone());
 			transport.close();
 		},
 	};

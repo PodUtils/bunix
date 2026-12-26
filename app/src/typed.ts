@@ -64,11 +64,6 @@ export class Typed {
 		this.#look();
 	}
 
-	/** Somebody typed or pasted something that Linux does not have yet. */
-	get waits(): boolean {
-		return this.#o.early.list.length > 0;
-	}
-
 	/** Linux starts, or starts again: from now on the keys wait. */
 	hold(): void {
 		this.#open = false;

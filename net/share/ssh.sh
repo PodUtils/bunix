@@ -13,15 +13,7 @@
 set -eu
 
 main() {
-    client=ssh
-    batch=
-    if [ "${1:-}" = --sftp ]; then
-        [ "$#" -le 2 ] || { echo "Use --sftp [batch-file]." >&2; exit 64; }
-        client=sftp
-        batch=${2:-}
-        shift "$#"
-    fi
-    for p in "$client" perl openssl; do
+    for p in ssh perl openssl; do
         command -v "$p" > /dev/null || { echo "This needs the program $p, and it is not here." >&2; exit 69; }
     done
     # In no environment of another program.
@@ -51,25 +43,16 @@ main() {
     set -- -F none -i "$dir/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o UserKnownHostsFile="$dir/known" \
         -o BatchMode=yes -o PreferredAuthentications=publickey -o ConnectTimeout=30 -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias=bunix -o StrictHostKeyChecking=yes -o LogLevel=ERROR \
         -o ServerAliveInterval=150 -o ServerAliveCountMax=2 -o ProxyCommand="perl '$dir/road' go '$dir'" "$user@bunix" "$@"
-    if [ "$client" = sftp ]; then
-        # Four reads of 32 KiB leave room in the relay for SSH records and replies.
-        set -- -R 4 -B 32768 "$@"
-        if [ -n "$batch" ]; then set -- -b "$batch" "$@"; fi
-    fi
     status=0
     # With `curl | sh` the input is this script, so the keyboard comes from the terminal.
-    if [ -n "${BUNIX_STDIN:-}" ] || [ -t 0 ] || ! (: < /dev/tty) 2> /dev/null; then
-        "$client" "$@" || status=$?
-    else
-        "$client" "$@" < /dev/tty || status=$?
-    fi
+    if [ -n "${BUNIX_STDIN:-}" ] || [ -t 0 ] || ! (: < /dev/tty) 2> /dev/null; then ssh "$@" || status=$?; else ssh "$@" < /dev/tty || status=$?; fi
     exit "$status"
 }
 
 # The road to bunix: one WebSocket to the relay (podcrates, docs/wire.md, section 4).
 road() {
     cat << 'PERL'
-use strict; use warnings; use IO::Handle; use MIME::Base64; use Digest::SHA qw(sha256); use IPC::Open2; use IO::Select; use JSON::PP ();
+use strict; use warnings; use IO::Handle; use MIME::Base64; use Digest::SHA qw(sha256); use IPC::Open2; use IO::Select;
 my ($what, $dir) = @ARGV;
 sub stop { print STDERR "$_[0]\n"; exit($_[1] // 69) }
 sub put { open(my $f, '>', "$dir/$_[0]") or stop("cannot write to $dir"); binmode $f; print $f $_[1]; close $f or stop("cannot write to $dir") }
@@ -103,7 +86,7 @@ open(STDERR, '>', '/dev/null') if !$ENV{BUNIX_DEBUG};
 my @name = `openssl s_client -help 2>&1` =~ /-verify_hostname/ ? ('-verify_hostname', $host) : ();
 my $pid = open2(my $in, my $out, 'openssl', 's_client', '-quiet', '-nbio', '-verify_return_error', @name, '-connect', "$host:$port", '-servername', $host);
 binmode $_ for $in, $out, *STDIN, *STDOUT;
-sub all { my ($h, $d) = @_; while (length $d) { my $n = syswrite $h, $d; next if !defined($n) && $!{EINTR}; $n or end_with('The link is lost.'); substr($d, 0, $n) = '' } }
+sub all { my ($h, $d) = @_; while (length $d) { my $n = syswrite $h, $d; defined $n or end_with('The link is lost.'); substr($d, 0, $n) = '' } }
 sub end_with { print $say "$_[0]\r\n"; kill 'TERM', $pid; exit 69 }
 open(my $r, '<', '/dev/urandom') or stop('no random numbers'); binmode $r;
 sub random { my $d; read($r, $d, $_[0]) == $_[0] or stop('no random numbers'); $d }
@@ -119,80 +102,42 @@ until ($buf =~ /\r\n\r\n/) { sysread($in, $buf, 65536, length $buf) or end_with(
 my ($status) = $buf =~ m{^HTTP/1\.1 (\d+)};
 end_with($status && $status == 403 ? 'This code has ended. Make a new one in bunix: bunix-share ssh' : 'The relay refused the connection (' . ($status // '?') . ').') if ($status // 0) != 101;
 $buf =~ s/^.*?\r\n\r\n//s;
-my ($ready, $kind, $ended, $up, $down, $text, $size) = (0, 0, 0, '', '', '', 0);
-sub leave {
-	$SIG{ALRM} = sub { end_with('The local SSH client stopped reading.') };
-	alarm 300;
-	STDOUT->blocking(1); all(\*STDOUT, $down);
-	kill 'TERM', $pid; exit $_[0];
-}
+my ($ready, $kind, $ended, $up, $down) = (0, 0, 0, '', '');
+sub leave { STDOUT->blocking(1); all(\*STDOUT, $down); kill 'TERM', $pid; exit $_[0] }
 $_->blocking(0) for $out, \*STDOUT;
 # This never waits for a write: the relay ends a session that has 1 MiB waiting for us, and does not wait itself.
-sub some { my ($h, $d) = @_; my $n = syswrite $h, $$d; if (defined $n) { substr($$d, 0, $n) = '' } elsif (!$!{EAGAIN} && !$!{EINTR}) { end_with('The link is lost.') } }
+sub some { my ($h, $d) = @_; my $n = syswrite $h, $$d; if (defined $n) { substr($$d, 0, $n) = '' } elsif (!$!{EAGAIN}) { end_with('The link is lost.') } }
 while (1) {
 	while (length $buf >= 2) {
 		my ($a, $n) = unpack('CC', $buf); my $at = 2;
 		end_with('This is no relay.') if $n > 127;
 		if ($n == 126) { last if length $buf < 4; $n = unpack('x2 n', $buf); $at = 4 } elsif ($n == 127) { last if length $buf < 10; $n = unpack('x2 Q>', $buf); $at = 10 }
-		end_with('This is no relay.') if $n > 65536 || ($a & 0x70);
+		end_with('This is no relay.') if $n > 1 << 20;
 		last if length $buf < $at + $n;
 		my $d = substr($buf, $at, $n); substr($buf, 0, $at + $n) = '';
-		my ($op, $fin) = ($a & 15, $a & 128);
-		if ($op < 8) {
-			if ($op == 0) { $kind or end_with('Unexpected continuation.'); $op = $kind }
-			else {
-				end_with('Unexpected message.') if $kind || ($op != 1 && $op != 2);
-				$kind = $op; $size = 0; $text = '';
-			}
-			$size += $n;
-			end_with('The relay message is too large.') if $size > ($op == 1 ? 4096 : 65536);
-			$kind = 0 if $fin;
-		} elsif (!$fin || $n > 125 || $op > 10) { end_with('Unexpected control frame.') }
-		print $say "frame $op, $n bytes\r\n" if $ENV{BUNIX_DEBUG};
+		my $op = $a & 15;
+		# A part goes on with the kind of the first one.
+		if ($op == 0) { $op = $kind } elsif ($op < 8) { $kind = $op }
+		print $say "frame $op, $n bytes" . ($op == 1 || $op == 8 ? ": " . ($d =~ s/[^ -~]/./gr) : '') . "\r\n" if $ENV{BUNIX_DEBUG};
 		if ($op == 8) {
 			my $why = $n > 2 ? substr($d, 2) : '';
 			end_with('bunix is not reachable now. Is its tab open?') if !$ready;
-			my $status = $n >= 2 ? unpack('n', $d) : 1005;
-			my $lost = $kind || $status != 1000 || $why =~ /cap|lost|disconnect|timeout|pressure/;
-			print $say "The relay ended the link (WebSocket $status).\r\n" if $lost;
+			print $say "The relay ended the link: $why\r\n" if my $lost = $why =~ /cap|lost|disconnect|timeout|pressure/;
 			leave($lost ? 69 : 0);
 		} elsif ($op == 9) { $up .= frame(10, $d) }
-		elsif ($op == 1) {
-			$text .= $d;
-			next unless $fin;
-			my $msg = eval { JSON::PP::decode_json($text) };
-			end_with('Unexpected relay message.') unless ref($msg) eq 'HASH';
-			my $type = $msg->{type} // '';
-			if ($type eq 'ready' && !$ready) { $ready = 1; alarm 0 }
-			elsif ($type eq 'reject') { end_with('bunix does not take the connection. Is its tab open?') }
-			elsif ($type eq 'close') { leave($ready ? 0 : 69) }
-		}
-		elsif ($op == 2) {
-			end_with('The relay sent data before it was ready.') unless $ready;
-			$down .= $d; alarm 60 if $ended;
-		}
+		elsif ($op == 1) { if ($d =~ /"type"\s*:\s*"ready"/) { $ready = 1; alarm 0 } elsif ($d =~ /"type"\s*:\s*"(reject|close)"/) { end_with('bunix does not take the connection. Is its tab open?') if !$ready; leave(0) } }
+		elsif ($op == 2) { $down .= $d; alarm 60 if $ended }
 	}
-	my $read = IO::Select->new, my $write = IO::Select->new;
-	# Stop reading the TLS pipe when SSH or the relay stops taking our bytes.
-	$read->add($in) if length($down) < 131072 && length($up) < 65536;
+	my $read = IO::Select->new($in), my $write = IO::Select->new;
 	$read->add(\*STDIN) if $ready && !$ended && length $up < 1 << 16;
 	$write->add($out) if length $up;
 	$write->add(\*STDOUT) if length $down;
-	my ($r, $w) = IO::Select->select($read, $write, undef, 300);
-	unless ($r) { next if $!{EINTR}; end_with('The connection stopped making progress.') }
+	my ($r, $w) = IO::Select->select($read, $write) or next;
 	for my $h (@$w) { some($h, $h == $out ? \$up : \$down) }
 	for my $h (@$r) {
-		if ($h == $in) {
-			my $n = sysread($in, $buf, 65536, length $buf);
-			next if !defined($n) && $!{EINTR};
-			unless ($n) { print $say "The relay disappeared before Close.\r\n"; leave(69) }
-		} else {
-			my $n = sysread(STDIN, my $d, 32768);
-			next if !defined($n) && $!{EINTR};
-			defined $n or end_with('Cannot read the local SSH stream.');
-			if ($n) { $up .= frame(2, $d) }
-			else { $up .= frame(8, pack('n', 1000)); $ended = 1; alarm 60 }
-		}
+		if ($h == $in) { sysread($in, $buf, 262144, length $buf) or leave($ready ? 0 : 69) }
+		elsif (my $n = sysread(STDIN, my $d, 32768)) { $up .= frame(2, $d) }
+		else { $up .= frame(8, pack('n', 1000)); $ended = 1; $SIG{ALRM} = sub { kill 'TERM', $pid; exit 0 }; alarm 60 }
 	}
 }
 PERL

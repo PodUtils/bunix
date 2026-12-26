@@ -65,7 +65,7 @@ export async function park(t: Tab, x: Bench): Promise<void> {
 }
 
 /** A new Linux: the ready one of the site, or one that the user sets up with a desktop, on the layers that the page puts over the image. */
-export async function linux(x: Bench, also: string[] = [], colorScheme: "light" | "dark" = "light"): Promise<Tab> {
+export async function linux(x: Bench, also: string[] = [], colorScheme: "light" | "dark" = "light", omit: readonly string[] = []): Promise<Tab> {
 	if (!x.s.main.selections?.some((s) => s.features.includes("desktop"))) return x.first();
 	const t = await open(x);
 	await (t.p as unknown as { emulateMedia(o: object): Promise<void> }).emulateMedia({ colorScheme });
@@ -74,7 +74,12 @@ export async function linux(x: Bench, also: string[] = [], colorScheme: "light" 
 		await setupUntil(t, `a page after ${was}`, `document.getElementById("setup").dataset.page !== ${JSON.stringify(was)}`, 20_000);
 		if ((was = await page(t)) === "progress") break;
 		if (was === "use") await t.p.click("#use-desktop");
-		if (was === "features") for (const id of also) if (!await t.p.evaluate(`document.getElementById("feature-${id}").checked`)) await t.p.click(`#feature-${id}`);
+		if (was === "features") {
+			for (const id of [...also, ...omit]) {
+				const checked = await t.p.evaluate<boolean, string>((name) => (document.getElementById("feature-" + name) as HTMLInputElement).checked, id);
+				if (checked !== also.includes(id)) await t.p.click(`#feature-${id}`);
+			}
+		}
 		await t.p.click("#setup button.main");
 	}
 	await installed(x, t);

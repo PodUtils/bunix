@@ -7,6 +7,18 @@ import { linux, ready, RUN, until } from "./desktop-steps.ts";
 import { sleep } from "./site.ts";
 
 await main({
+	"firefox-off": { async run(x) {
+		const selections = x.s.main.selections ?? [];
+		const exclusive = selections.filter(s => s.features.includes("browser")).flatMap(s => s.layers)
+			.filter(layer => !selections.some(s => !s.features.includes("browser") && s.layers.includes(layer)));
+		x.ok(exclusive.length > 0, "the site offers a Firefox layer");
+		const t = await linux(x, [], "light", ["browser"]);
+		await t.p.click("#m-desktop");
+		await ready(t);
+		x.eq(await t.p.evaluate("bunix.record.features.includes('browser')"), false, "the saved browser choice");
+		await t.must("! command -v firefox-esr && ! pgrep -x firefox-esr && test ! -e /etc/firefox-esr/web-desktop.js && test ! -e /usr/share/web-desktop/start.html");
+		x.eq(exclusive.reduce((bytes, digest) => bytes + x.s.sentOf(digest), 0), 0, "bytes of Firefox layers sent");
+	} },
 	"firefox-start": { async run(x) {
 		const t = await linux(x, ["browser"]);
 		await t.waitRunning();

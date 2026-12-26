@@ -48,7 +48,17 @@ export async function startWorkerProfile(browser, url) {
   }
 }
 
-export function workerSamples(profile) {
+export function workerSamples(profile, kernelUrl) {
+  const urls = new Set();
+  let streamed = false;
+  for (const {callFrame: frame} of profile.nodes) {
+    if (kernelUrl && frame.url === kernelUrl) streamed = true;
+    if (!frame.url.startsWith('wasm://')) continue;
+    if (/^\$?user_mode_loop$/.test(frame.functionName) ||
+        (!kernelUrl && /^\$?z_erofs_zstd_decompress$/.test(frame.functionName))) urls.add(frame.url);
+  }
+  // Prefer the release asset. A module compiled from bytes can have an opaque URL.
+  const source = streamed ? kernelUrl : urls.size === 1 ? urls.values().next().value : null;
   const byId = new Map(profile.nodes.map(n => [n.id, n]));
   const parent = new Map();
   for (const node of profile.nodes) {
@@ -58,14 +68,14 @@ export function workerSamples(profile) {
     }
   }
   const counts = new Map();
-  let unpack = 0;
+  let unpack = 0, kernelLeaves = 0;
   const classified = new Map();
   function inUnpack(id) {
     const path = new Set();
     while (!classified.has(id) && id !== undefined) {
       if (path.has(id) || !byId.has(id)) throw Error('invalid worker profile stack');
       const frame = byId.get(id).callFrame;
-      if (/^\$?z_erofs_zstd_decompress$/.test(frame.functionName) && frame.url.startsWith('wasm://')) {
+      if (/^\$?z_erofs_zstd_decompress$/.test(frame.functionName) && frame.url === source) {
         classified.set(id, true);
         break;
       }
@@ -82,9 +92,13 @@ export function workerSamples(profile) {
   for (const id of profile.samples) {
     if (inUnpack(id)) unpack++;
     const frame = byId.get(id).callFrame;
-    const name = (frame.url.startsWith('wasm://') ? 'wasm ' : '') + (frame.functionName || '(unnamed)');
+    const kernel = frame.url === source;
+    if (kernel) kernelLeaves++;
+    const prefix = kernel ? 'kernel ' : frame.url.startsWith('wasm://') ? 'wasm ' : '';
+    const name = prefix + (frame.functionName || '(unnamed)');
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  return {samples: profile.samples.length, erofsZstdSamples: unpack,
+  return {samples: profile.samples.length, kernelLeafSamples: source ? kernelLeaves : null,
+    erofsZstdSamples: source ? unpack : null,
     top: [...counts].sort((a, b) => b[1] - a[1]).slice(0, 12)};
 }

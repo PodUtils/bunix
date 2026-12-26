@@ -213,8 +213,12 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     if (sample.chrome !== null && finishProfile) {
       const profile = await finishProfile();
       const stop = await now(t);
+      const kernel = x.s.main.kernel;
+      const file = x.s.release.parts[kernel].files.find(f => f.endsWith('.wasm'));
+      assert.ok(file, 'the release has no kernel module');
+      const kernelUrl = new URL(`c/${kernel}/${file}`, x.s.url).href;
       console.log(JSON.stringify({trial, round, workerProfile: phase,
-        startBoundMs: profileStart - start, stopBoundMs: stop - windowAt, ...workerSamples(profile)}));
+        startBoundMs: profileStart - start, stopBoundMs: stop - windowAt, ...workerSamples(profile, kernelUrl)}));
       finishProfile = null;
     }
     if (sample.chrome !== null && cpuSession) cpuToolbar = await rendererSample(cpuSession, t.p, sampleBox, scheduler);

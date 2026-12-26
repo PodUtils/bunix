@@ -659,7 +659,12 @@ For a separate diagnostic on the pinned public site, set
 Chromium samples the VM worker at a requested interval of 2 ms from before
 the click until the first observed toolbar. The result gives the number of
 samples with a Wasm frame named `z_erofs_zstd_decompress` on the stack,
-including its callees. It also lists the most frequent leaf functions.
+including its callees. Chromium can use the kernel asset URL when it
+compiles the module from a response. For an opaque Wasm URL, the reader
+identifies the kernel by its `user_mode_loop` frame. An unidentified
+kernel gives a null count. The result also lists the most frequent leaf
+functions and counts samples with a leaf in the kernel module. That
+module includes the CPU emulator.
 The clock bounds include profiler setup and collection. Counts describe
 the sampled stacks. Scheduling and profiler overhead prevent a conversion
 to exact elapsed seconds. The scored runs disable worker profiling.

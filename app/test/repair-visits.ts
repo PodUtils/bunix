@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: 0BSD
+// Run with the browser test settings. For roundtrip set OLD_SITE to the old page.
+import { existsSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { readSite, Switch } from "./builds.ts";
+import { main, type Bench } from "./case.ts";
+import { leave, open, press, until } from "./setup-steps.ts";
+import { type Tab } from "./site.ts";
+
+const prompt = (label: string) => '#notice-buttons button:text-is(' + JSON.stringify(label) + ')';
+const check = "set -e; cat /home/user/keep; dpkg --audit; apt-get check >/dev/null; echo apt-ok";
+
+// This small package comes from the test. No download is needed.
+const fixture = `set -eu
+d=$(mktemp -d)
+mkdir -p "$d/DEBIAN" "$d/etc"
+printf '%s\\n' 'Package: review-local' 'Version: 1' 'Architecture: all' 'Maintainer: Test <test@example.invalid>' 'Description: repair test' >"$d/DEBIAN/control"
+echo /etc/review-local.conf >"$d/DEBIAN/conffiles"
+echo default >"$d/etc/review-local.conf"
+cat >"$d/DEBIAN/postrm" <<'HOOK'
+#!/bin/sh
+set -eu
+n=$(cat /home/user/hook-count 2>/dev/null || echo 0)
+echo $((n+1)) >/home/user/hook-count
+sync
+if [ -f /home/user/pause-hook ] && [ "$n" -lt 2 ]; then sleep 45; fi
+if [ -f /home/user/fill-hook ] && [ ! -f /home/user/filled ]; then
+  dd if=/dev/urandom of=/home/user/fill bs=1M count=96 conv=fsync status=none
+  touch /home/user/filled
+fi
+HOOK
+chmod 755 "$d/DEBIAN/postrm"
+dpkg-deb --build "$d" /tmp/review-local.deb >/dev/null
+dpkg -i /tmp/review-local.deb >/dev/null
+echo edited >/etc/review-local.conf
+echo mine >/home/user/keep
+sync`;
+
+const marked = "printf 'review-local purge\\n' | dpkg --set-selections; sync";
+
+async function ask(t: Tab): Promise<void> {
+	await until(t, "the removal question", "!document.getElementById('notice').hidden && document.getElementById('notice-text').innerText.includes('review-local')", 120_000);
+	await t.p.click(prompt("Finish removing"));
+}
+
+async function start(x: Bench): Promise<Tab> {
+	const t = await x.first();
+	await t.waitRunning();
+	await t.must(fixture);
+	return t;
+}
+
+async function restart(x: Bench, t: Tab): Promise<Tab> {
+	await leave(x, t);
+	await x.browser();
+	const next = await open(x);
+	await next.waitRunning();
+	return next;
+}
+
+async function checked(x: Bench, t: Tab): Promise<void> {
+	x.eq(await t.must(check), "mine\napt-ok", "the user file and apt");
+	x.eq(await t.must("test ! -e /etc/review-local.conf && echo gone"), "gone", "the approved purge");
+	x.eq(await t.p.evaluate("bunix.record.change ?? null"), null, "the page record");
+}
+
+async function cuts(x: Bench) {
+	let t = await start(x);
+	await t.must("touch /home/user/pause-hook; " + marked);
+	t = await restart(x, t);
+	for (let i = 1; i <= 2; i++) {
+		await ask(t);
+		const ran = await t.must(`for n in $(seq 1 50); do [ "$(cat /home/user/hook-count 2>/dev/null)" = ${i} ] && { pgrep -fx 'sleep 45'; exit; }; sleep 1; done; exit 1`);
+		x.ok(!!ran, "the package script is still waiting");
+		x.eq(await t.p.evaluate("bunix.session.machine.sync()"), true, "the guest wrote its counter");
+		x.note("killed during package script " + i);
+		x.b.kill("browser");
+		await x.b.gone();
+		await x.browser();
+		t = await open(x, "kill");
+		await t.mayStartAnew("cut during the package script");
+	}
+	await ask(t);
+	await until(t, "the answer", "bunix.log.some(l => l.includes('repaired what a cut'))", 120_000);
+	await checked(x, t);
+}
+
+async function full(x: Bench) {
+	let t = await start(x);
+	await t.must("touch /home/user/fill-hook; " + marked);
+	t = await restart(x, t);
+	await t.waitFor("bunix.session.machine.stats.offline", 240_000);
+	const cdp = await x.b.ctx.newCDPSession(t.p);
+	const origin = new URL(x.s.url).origin;
+	const used = Number(await t.p.evaluate("navigator.storage.estimate().then(x => x.usage)"));
+	await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: used + 8 * 1024 ** 2 });
+	try {
+		await ask(t);
+		await t.waitFor("document.getElementById('notice').dataset.id === 'space' && document.getElementById('notice-buttons').innerText.includes('Try again')", 240_000);
+		x.note("the disk reported no space during the removal");
+	} finally {
+		await cdp.send("Storage.overrideQuotaForOrigin", { origin });
+	}
+	await t.p.click(prompt("Try again"));
+	await t.waitFor("bunix.log.some(l => l.includes('repaired what a cut'))", 240_000);
+	await checked(x, t);
+}
+
+// Serve both releases' content at the same origin. Leave service workers enabled.
+function site(x: Bench, label: string, dir: string, other: string): string {
+	const dest = x.dir + "-" + label;
+	mkdirSync(join(dest, "c"), { recursive: true });
+	for (const f of readdirSync(dir)) if (f !== "c") symlinkSync(join(dir, f), join(dest, f));
+	for (const from of [dir, other]) for (const f of readdirSync(join(from, "c"))) {
+		if (!existsSync(join(dest, "c", f))) symlinkSync(join(from, "c", f), join(dest, "c", f));
+	}
+	return dest;
+}
+
+async function visit(x: Bench, t: Tab, show: Switch, dir: string): Promise<Tab> {
+	await leave(x, t);
+	await show.to(dir);
+	const build = readSite(dir).site.build;
+	for (let i = 0; i < 4; i++) {
+		await x.browser();
+		t = await open(x);
+		await t.waitRunning();
+		if (await t.p.evaluate("bunix.site.build") === build) return t;
+		await t.waitFor("navigator.serviceWorker.getRegistration().then(r => !!r?.waiting)", 90_000);
+		await leave(x, t);
+	}
+	throw new Error("the next build did not open");
+}
+
+async function roundtrip(x: Bench) {
+	const old = process.env.OLD_SITE!, now = process.env.OUT!;
+	const before = site(x, "before", old, now), after = site(x, "after", now, old);
+	const show = new Switch(x, before);
+	try {
+		await show.to(before);
+		let t = await start(x);
+		x.eq(await t.p.evaluate("bunix.site.build"), readSite(old).site.build, "the old build");
+		t = await visit(x, t, show, after);
+		// Wait for the startup check to finish even if it has no notice.
+		await t.p.evaluate("bunix.programs.start(bunix.session)");
+		x.eq(await t.p.evaluate("document.querySelector('#notice:not([hidden])[data-id=programs]')?.innerText ?? ''"), "", "a clean machine");
+		x.eq(await t.must(check), "mine\napt-ok", "before the change");
+		await t.must(marked);
+		t = await restart(x, t);
+		await ask(t);
+		await t.waitFor("bunix.log.some(l => l.includes('repaired what a cut'))", 120_000);
+		await checked(x, t);
+		t = await visit(x, t, show, before);
+		await checked(x, t);
+		x.note("clean old Linux opened, the approved package was purged, and the old page reopened it");
+	} finally {
+		show.end();
+	}
+}
+
+async function mixed(x: Bench) {
+	const t = await open(x);
+	await press(x, t, ["welcome"]);
+	await t.p.click("#setup button.main");
+	await t.waitRunning();
+	await t.must("echo mine >/home/user/keep; sync");
+	await t.p.click("#m-more");
+	await t.p.click("[data-do=programs]");
+	await t.p.click("#features-all");
+	await t.p.click("#feature-browser");
+	await t.p.click("#feature-simple-look");
+	await t.p.click("#setup button.main");
+	await t.waitFor("bunix.record?.change?.remove.includes('browser') || bunix.session?.record.change?.remove.includes('browser')");
+	const b = await x.tab();
+	await b.p.click("text=Move to this tab");
+	await b.waitRunning();
+	// A fast run can finish before the handover.
+	if (await b.p.evaluate("!!bunix.record.change")) {
+		await b.p.click(prompt("Continue"));
+		await until(b, "the change", "document.getElementById('setup').dataset.page === 'ready'", 240_000);
+	}
+	x.eq(await b.must(check), "mine\napt-ok", "the user file and apt");
+	x.eq(await b.must("test -s /etc/systemd/user/web-desktop-wm.service.d/simple.conf && ! command -v firefox-esr && echo good"), "good", "both choices");
+	x.eq(await b.p.evaluate("bunix.record.features.toSorted()"), ["desktop", "simple-look"], "both choices saved");
+}
+
+await main({ cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });

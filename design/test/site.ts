@@ -14,7 +14,7 @@ import type { GuideArchive } from "../site/archive.ts";
 import { checkSaveChoice } from "../site/test/save-choice.ts";
 import { checkRelayDetail } from "../site/test/relay-detail.ts";
 import { checkStartHelp } from "../site/test/start-help.ts";
-import { checkSetupGuides } from "../site/test/setup-guides.ts";
+import { checkProgramHelp, checkSetupGuides } from "../site/test/setup-guides.ts";
 import { checkSetupSpace } from "../site/test/setup-space.ts";
 import { checkFileHelp } from "../site/test/file-help.ts";
 // The browser suite runs the same packer without starting a guest.
@@ -300,7 +300,7 @@ try {
 			contents: `import { Steps, showProblems, notice, dropNotice, show } from "./app/src/ui.ts";
 				import { attachPageHelp } from "./app/src/help.ts";
 				import { drawFrame } from "./app/src/setup/frame.ts";
-				import { text } from "./app/src/setup/words.ts";
+				import { scene } from "./app/src/scene.ts";
 				import { drawChoice, OwnProgress } from "./app/src/setup/own-page.ts";
 				const steps = new Steps();
 				addEventListener("test-start", () => { dropNotice(); steps.begin("Starting Linux", "cold"); });
@@ -311,11 +311,12 @@ try {
 				attachPageHelp(() => null);
 				showProblems("Startup checks", ["space", "disk-full", "state"].map(id => ({id, stops:true, text:id, steps:[]})));
 				addEventListener("test-notice", e => notice(e.detail, "A notice"));
-				addEventListener("test-programs-finished", () => {
+				addEventListener("test-programs", ({detail: page}) => {
 					dropNotice();
-					drawFrame(document.getElementById("setup"), ["features","progress"], "ready", {
-						title: text.programs.done, body: [], main: { text:text.programs.back, run:() => show("machine") }
-					});
+					scene.tell({life: "awake"});
+					const back = document.createElement("button");
+					back.id = "setup-back";
+					drawFrame(setup, ["features","progress"], page, {title: page, body: [], side: [back]});
 					show("setup");
 				});`,
 		},
@@ -337,15 +338,8 @@ try {
 		const href = await product.locator("#notice a").evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href));
 		assert.deepEqual(href, [`${origin}/help/${route}/`], `notice ${id}`);
 	}
-	await product.evaluate(() => {
-		Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
-		dispatchEvent(new Event("test-programs-finished"));
-	});
-	await product.keyboard.press("Alt+Shift+F1");
+	await checkProgramHelp(product);
 	const finished = product.locator("#page-help");
-	assert.ok(await finished.isVisible());
-	assert.equal(await finished.locator("[data-guide]").getAttribute("href"), "help/programs/", "completed program changes have their own next action");
-	assert.match(await finished.innerText(), /Back to Linux/);
 	await product.evaluate(() => dispatchEvent(new Event("test-import")));
 	await finished.getByRole("heading", { name: words.panel.ownChoice[0] }).waitFor();
 	await product.locator("#own-get").click();

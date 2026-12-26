@@ -112,7 +112,8 @@ function currentTopic(release: Release | null): Topic {
 			if (!scene.now.done.includes("desktop")) return w.readyText;
 			return [w.ready[0], w.ready[1], guideForPrograms(scene.now.done)];
 		}
-		if (page === "progress" && setup.querySelector("#setup-back")) return w.programs;
+		if (page === "features" && scene.now.life === "awake") return w.programs;
+		if (page === "progress" && setup.querySelector("#setup-back")) return w.changingPrograms;
 		if (page === "summary" || page === "progress") {
 			const [title, text] = w[page];
 			return [title, text, guideForPrograms(scene.now.features)];

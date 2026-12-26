@@ -4,12 +4,14 @@
 
 ## Change programs in this computer
 
+If you changed a file that belongs to a program you plan to remove, copy that file to your home folder first. Linux can delete the program’s files during removal. It can also remove other packages that need the program.
+
 1. In the bar below a running Linux, choose “More”. Choose “Add or remove programs” if it appears.
 1. Tick the programs to add. Clear the tick beside a program to remove it. Read the list of changes and the download size before choosing “Apply”.
 1. To work while the programs change, choose “Back to Linux, keep going”. Open “Add or remove programs” again to check progress.
 1. When you see “Program changes finished”, check whether any program failed its test. Choose “Back to Linux”.
 
-Removing a program can also remove packages that need it. Read the list before you apply the changes. If a program you want is unavailable here, you can keep this computer and [set up another one](/help/computers/).
+If a program you want is unavailable here, you can keep this computer and [set up another one](/help/computers/).
 
 ## If the tab closed while removing a program
 

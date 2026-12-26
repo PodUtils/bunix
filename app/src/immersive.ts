@@ -295,9 +295,13 @@ export class Immersive {
 		send.type = "button";
 		send.textContent = "Send text";
 		send.disabled = true;
-		field.oninput = () => { send.disabled = !field.value; };
+		let composing = false;
+		const update = () => { send.disabled = composing || !field.value; };
+		field.addEventListener("compositionstart", () => { composing = true; update(); });
+		field.addEventListener("compositionend", () => { composing = false; update(); });
+		field.oninput = update;
 		send.onclick = () => {
-			if (!field.value || !session || session !== this.#app.session || document.body.dataset.view !== "machine" || desktop === el("desktop").hidden) {
+			if (composing || !field.value || !session || session !== this.#app.session || document.body.dataset.view !== "machine" || desktop === el("desktop").hidden) {
 				return notice("keys", "Select the Linux window, then enter the text again.");
 			}
 			const text = field.value;

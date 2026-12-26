@@ -94,7 +94,7 @@ async function layouts(x: Bench, surface: "terminal" | "desktop", trial: "native
 		await t.must(`/usr/lib/podos/web-desktop run -- l3afpad ${file}`);
 		await until("the editor", async () => (await t.sh("DISPLAY=:0 timeout 2 icesh -f getWindowTitle", "user")).stdout.includes("layout-matrix"));
 	}
-	await p.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	if (trial === "paste" || trial === "native") await p.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 	const cdp = await p.context().newCDPSession(p);
 	await cdp.send("Browser.setPermission", {
 		origin: new URL(x.s.url).origin, permission: { name: "keyboard-lock" }, setting: "granted",

@@ -172,6 +172,29 @@ test("send only the text the user confirms to the same Linux session", { skip: !
 	});
 });
 
+test("send committed input once and discard a cancelled composition", { skip: !process.env.CHROME }, async () => {
+	await controls({}, async (p, ctx) => {
+		await p.evaluate("mode.settings()");
+		const field = p.getByRole("textbox", { name: "Text to send to Linux" });
+		const send = p.getByRole("button", { name: "Send text", exact: true });
+		const cdp = await ctx.newCDPSession(p);
+		const compose = (text: string) => cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+		await field.focus();
+		await compose("ni");
+		assert.equal(await field.inputValue(), "ni");
+		assert.equal(await send.isDisabled(), true);
+		await compose("");
+		assert.equal(await field.inputValue(), "");
+		assert.equal(await send.isDisabled(), true);
+		await compose("ni");
+		await cdp.send("Input.insertText", { text: "你" });
+		assert.equal(await field.inputValue(), "你");
+		assert.deepEqual(await p.evaluate("received"), []);
+		await send.click();
+		assert.deepEqual(await p.evaluate("received"), ["你"]);
+	});
+});
+
 test("use the selected exit shortcut when storage is full", { skip: !process.env.CHROME }, async () => {
 	await controls({ pending: true }, async p => {
 		await p.evaluate(`Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };

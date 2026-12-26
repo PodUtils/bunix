@@ -25,7 +25,10 @@ echo $((n+1)) >/home/user/hook-count
 sync
 if [ -f /home/user/pause-hook ] && [ "$n" -lt 2 ]; then sleep 45; fi
 if [ -f /home/user/refuse-hook ]; then echo "cannot finish the test removal" >&2; exit 1; fi
-if [ -f /home/user/fill-hook ] && [ ! -f /home/user/filled ]; then
+if [ -f /home/user/fill-each-hook ]; then
+  target=$(mktemp /home/user/fill.XXXXXX)
+  dd if=/dev/urandom of="$target" bs=1M count=192 conv=fsync status=none
+elif [ -f /home/user/fill-hook ] && [ ! -f /home/user/filled ]; then
   dd if=/dev/urandom of=/home/user/fill bs=1M count=96 conv=fsync status=none
   touch /home/user/filled
 fi
@@ -88,12 +91,12 @@ async function cuts(x: Bench) {
 
 async function full(x: Bench, cuts = 0) {
 	let t = await start(x);
-	await t.must("touch /home/user/fill-hook; " + marked);
+	await t.must("touch /home/user/" + (cuts ? "fill-each-hook" : "fill-hook") + "; " + marked);
 	t = await restart(x, t);
 	await t.waitFor("bunix.session.machine.stats.offline", 240_000);
 	const origin = new URL(x.s.url).origin;
-	const used = Number(await t.p.evaluate("navigator.storage.estimate().then(x => x.usage)"));
 	for (let i = 0; i <= cuts; i++) {
+		const used = Number(await t.p.evaluate("navigator.storage.estimate().then(x => x.usage)"));
 		const cdp = await x.b.ctx.newCDPSession(t.p);
 		await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: used + 8 * 1024 ** 2 });
 		await ask(t);

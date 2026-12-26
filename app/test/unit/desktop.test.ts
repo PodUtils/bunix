@@ -6,7 +6,7 @@ import { DesktopSlot } from "../../src/desktop.ts";
 import type { App } from "../../src/main.ts";
 import type { MachineRecord } from "../../src/machines.ts";
 
-test("two view changes during a pending write leave the terminal visible", async () => {
+test("a later click or a guest fault cancels a pending desktop switch", async () => {
 	const nodes = new Map<string, { hidden: boolean; textContent: string; onclick?: () => void }>();
 	const element = (id: string) => {
 		let node = nodes.get(id);
@@ -35,6 +35,14 @@ test("two view changes during a pending write leave the terminal visible", async
 		await new Promise<void>((done) => setImmediate(done));
 		assert.equal(element("term").hidden, false);
 		assert.equal(element("m-desktop").textContent, "Start desktop");
+
+		element("m-desktop").onclick!();
+		session.dispatchEvent(new CustomEvent("off", { detail: "guest-fault" }));
+		assert.deepEqual(writes.slice(2).map((w) => w.view), [{ misses: 0 }, null]);
+		writes[2]!.finish();
+		writes[3]!.finish();
+		await new Promise<void>((done) => setImmediate(done));
+		assert.equal(element("desktop").hidden, true);
 	} finally {
 		if (previous) Object.defineProperty(globalThis, "document", previous);
 		else Reflect.deleteProperty(globalThis, "document");

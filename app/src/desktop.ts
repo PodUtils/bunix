@@ -142,7 +142,11 @@ export class DesktopSlot {
 
 	/** Linux ended. After a fault the next start shows the terminal: the desktop can be what makes the fault. */
 	#off(s: Session, why: string): void {
-		if (lastView(s)) void this.#remember(s, why === "guest-fault" ? null : { misses: 0, off: true });
+		if (this.#app.session !== s) return;
+		const desktop = this.#pending ?? this.#visible;
+		this.#turn++;
+		this.#pending = null;
+		if (desktop || lastView(s)) void this.#remember(s, desktop && why !== "guest-fault" ? { misses: 0, off: true } : null);
 	}
 
 	async #remember(s: Session, seen: Seen | null): Promise<void> {

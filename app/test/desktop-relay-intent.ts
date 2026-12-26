@@ -15,14 +15,20 @@ await main({
 			refused: { host: "background.invalid", port: 443, count: 1 }
 		} }))`);
 		const prompted = () => t.p.evaluate<boolean, void>("document.getElementById('notice').dataset.id === 'relay' && !document.getElementById('notice').hidden");
+		const typedBefore = await t.p.evaluate("bunix.session.typed");
+		const noticeBefore = await prompted();
 		await report();
-		x.eq(await prompted(), false, "an idle service");
+		const idleNotice = await prompted();
 		await t.type("echo 42");
 		await t.waitText(/\n42\n/);
 		await report();
 		const staleNotice = await prompted();
+		const typedAfter = await t.p.evaluate("bunix.session.typed");
 		await t.p.click("#s-net");
-		x.eq(await t.p.evaluate("document.getElementById('d-relay').open"), true, "the user asked for network settings");
-		x.eq(staleNotice, false, "unrelated typing did not request the old connection");
+		const settings = await t.p.evaluate("document.getElementById('d-relay').open");
+		console.log(JSON.stringify({ typedBefore, noticeBefore, idleNotice, typedAfter, staleNotice, settings }));
+		x.eq({ noticeBefore, idleNotice, staleNotice, settings },
+			{ noticeBefore: false, idleNotice: false, staleNotice: false, settings: true },
+			"only the click on network status asks for relay settings");
 	} },
 });

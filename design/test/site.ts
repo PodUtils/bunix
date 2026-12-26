@@ -274,6 +274,10 @@ try {
 				import { attachPageHelp } from "./app/src/help.ts";
 				import { drawFrame } from "./app/src/setup/frame.ts";
 				import { text } from "./app/src/setup/words.ts";
+				import { drawChoice, OwnProgress } from "./app/src/setup/own-page.ts";
+				const setup = document.getElementById("setup");
+				addEventListener("test-import", () => drawChoice(setup, {name:"", no:""}, () => {}, () => {}));
+				addEventListener("test-import-progress", () => new OwnProgress(setup, () => {}));
 				attachPageHelp(() => null);
 				showProblems("Startup checks", ["space", "disk-full", "state"].map(id => ({id, stops:true, text:id, steps:[]})));
 				addEventListener("test-notice", e => notice(e.detail, "A notice"));
@@ -312,6 +316,13 @@ try {
 	assert.ok(await finished.isVisible());
 	assert.equal(await finished.locator("[data-guide]").getAttribute("href"), "help/programs/", "completed program changes have their own next action");
 	assert.match(await finished.innerText(), /Back to Linux/);
+	await product.evaluate(() => dispatchEvent(new Event("test-import")));
+	await finished.getByRole("heading", { name: words.panel.ownChoice[0] }).waitFor();
+	await product.locator("#own-get").click();
+	await finished.getByText("That isn't the name of a container image.", { exact: false }).waitFor();
+	assert.equal(await finished.locator("[data-guide]").getAttribute("href"), "help/own-linux/");
+	await product.evaluate(() => dispatchEvent(new Event("test-import-progress")));
+	await finished.getByText(words.panel.ownProgress[1]).waitFor();
 	await product.keyboard.press("Escape");
 	assert.ok(await finished.isHidden());
 	await product.close();

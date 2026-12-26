@@ -110,7 +110,7 @@ export const en = {
 
 export const topics = [
 	["first-steps","text-only"], ["programs","windows-files","internet","keyboard","commands","speed"],
-	["saving","computers","setup-file","privacy","remove","questions"],
+	["saving","computers","setup-file","own-linux","privacy","remove","questions"],
 	["developers/how","developers/build","developers/host","developers/report","developers/contribute"]
 ]
 export type Fault = keyof typeof en.faults

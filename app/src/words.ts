@@ -32,6 +32,8 @@ const EN = {
 		guestKeys: "Click inside Linux to type there. Click the bar below Linux to use the page controls. Press Escape to close help.",
 		welcome: ["Set up Linux", "If the recommendation lists a desktop and a web browser, choose “Install the recommended Linux” for Firefox. Otherwise choose “Choose my own setup” and look for Web browser.", "first-steps"],
 		noBrowser: ["Choose your programs", "This setup does not offer Firefox. Choose “Choose my own setup” to see the programs available here.", "programs"],
+		ownChoice: ["Bring your own Linux", "Choose a file with a whole Linux system for 64-bit ARM, or enter the name of a public container image for that processor.", "own-linux"],
+		ownProgress: ["Keep this tab open", "Setup is making a computer from your Linux. You can use another tab. If you close this one, you will need to start the import again.", "own-linux"],
 		textSetup: ["Use Linux with a terminal", "This setup does not offer Firefox. You can use a terminal to type commands. Choose “Choose my own setup” to check your settings before installing.", "text-only"],
 		system: ["Choose a Linux system", "Read the descriptions and choose the system you want. The Firefox guide tells you which choice can run the browser on this site.", "first-steps"],
 		use: ["Choose how to use Linux", "Choose “Desktop” for windows and a program menu. Choose “Text only” to type commands at a prompt.", "first-steps"],

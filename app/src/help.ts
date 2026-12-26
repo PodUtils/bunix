@@ -62,9 +62,11 @@ function currentTopic(release: Release | null): Topic {
 		const id = document.querySelector<HTMLElement>("#problem-list [data-problem]")?.dataset.problem ?? "unknown";
 		return [w.problem, w.problemText, faultGuide(id)];
 	}
+	const ownChoice = view === "setup" && setup.querySelector("#own-file");
 	const trouble = view === "setup" && setup.querySelector<HTMLElement>(".trouble:not([hidden])");
 	if (trouble) {
 		const text = trouble.querySelector("p")?.textContent || trouble.textContent || w.problemText;
+		if (ownChoice) return [w.problem, text, "own-linux"];
 		const code = body.dataset.sceneTrouble;
 		return [w.problem, text, code ? faultGuide(code) : history.state?.file ? "setup-file" : "programs"];
 	}
@@ -72,7 +74,9 @@ function currentTopic(release: Release | null): Topic {
 	if (!notice.hidden && notice.dataset.topic) {
 		return [w.notice, document.getElementById("notice-text")!.textContent || w.problemText, notice.dataset.topic];
 	}
+	if (view === "setup" && setup.querySelector('[data-step="helper"]')) return w.ownProgress;
 	if (!navigator.onLine) return w.offline;
+	if (ownChoice) return w.ownChoice;
 	if (view === "machine") {
 		const net = document.getElementById("s-net")!.dataset.state;
 		if (net === "off") return w.offline;
@@ -144,7 +148,7 @@ export function attachPageHelp(release: () => Release | null): void {
 		panel.hidden = false;
 		title.focus({ preventScroll: false });
 		observer.observe(document.body, { attributes: true, attributeFilter: ["data-view", "data-scene-trouble"] });
-		observer.observe(document.getElementById("setup")!, { attributes: true, attributeFilter: ["data-page"] });
+		observer.observe(document.getElementById("setup")!, { attributes: true, subtree: true, attributeFilter: ["data-page", "hidden"] });
 		observer.observe(document.getElementById("s-net")!, { attributes: true, attributeFilter: ["data-state"] });
 		for (const id of ["desktop", "m-desktop", "notice"]) observer.observe(document.getElementById(id)!, { attributes: true, attributeFilter: ["hidden", "data-topic"] });
 		window.addEventListener("online", update);

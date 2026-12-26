@@ -12,7 +12,9 @@ Open bunix in an up-to-date Chrome or Edge on your PC. Setup checks the browser 
 
 ## May I close the tab during installation?
 
-Yes. Closing the tab pauses setup. Open the page again in the same browser to continue.
+When you install a system offered by bunix, closing the tab pauses setup. Open bunix again in the same browser to continue.
+
+If the screen says “Making a computer from your Linux”, keep the tab open. Closing it means starting the import again. [Read about bringing your own Linux](/help/own-linux/).
 
 ## What if the first installation stops moving?
 

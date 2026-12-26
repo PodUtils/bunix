@@ -47,7 +47,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 			ops: {
 				can: () => true,
 				finish: async (how) => (did.push(`finish ${how}`), ""),
-				unfinished: async () => o.half ?? [],
+				unfinished: async () => { w.beforeGuest("audit"); return o.half ?? []; },
 				order: async (program) => void did.push(program.join(" ")),
 				present: async (names) => names.filter((n) => there.has(n)),
 				run: async (op, args) => {
@@ -212,4 +212,24 @@ test("\"finished\" is what the package manager shows: else the change stays and 
 	const add = world({ half: [{ name: "mine", removal: false }] });
 	assert.deepEqual(await add.go({ add: ["code"], remove: [] }), { left: [], failed: [] }, "a package of the user is not this change");
 	assert.equal(add.record.change, undefined);
+});
+
+test("Continue keeps the unfinished package until its state changes", async () => {
+	const half = [{ name: "gcc", removal: false }];
+	const w = world({ has: ["python"], half });
+	const first = await w.go({ add: ["code"], remove: ["python"] });
+	assert.deepEqual(first.unfinished, ["gcc"]);
+	assert.ok(w.record.change);
+	const next = await w.go(w.record.change);
+	assert.deepEqual(next.unfinished, ["gcc"], "dpkg still reports the same unfinished package");
+	assert.ok(w.record.change);
+});
+
+test("a failed final package query keeps the change for the next visit", async () => {
+	const w = world();
+	w.beforeGuest = (op) => {
+		if (op === "audit") throw new CodedError("disk-full", "the package state is unavailable");
+	};
+	await w.go({ add: ["code"], remove: [] }).catch(() => {});
+	assert.ok(w.record.change, "a failed query did not confirm that the change finished");
 });

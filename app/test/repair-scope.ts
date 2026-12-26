@@ -46,7 +46,11 @@ function guest(t: TestContext, states: Record<string, string>) {
 		assert.ok(before.includes(held));
 		writeFileSync(file, before.replace(held, "Package: " + name + "\nStatus: deinstall ok installed"));
 	};
-	return { run, markForRemoval, settings: (name: string) => existsSync(join(root, "etc", name + ".conf")) };
+	const status = (name: string) => {
+		const records = readFileSync(join(db, "status"), "utf8").split("\n\n");
+		return records.find((r) => r.startsWith("Package: " + name + "\n"))?.match(/^Status: (.*)$/m)?.[1];
+	};
+	return { run, status, markForRemoval, settings: (name: string) => existsSync(join(root, "etc", name + ".conf")) };
 }
 
 test("a cut page addition preserves configuration from an unrelated terminal removal", (t) => {
@@ -69,4 +73,17 @@ test("a clean installed or held package needs no question", (t) => {
 	const g = guest(t, { "installed-pkg": "install ok installed", "held-pkg": "hold ok installed" });
 	assert.equal(g.run("look"), "");
 	assert.ok(g.settings("installed-pkg") && g.settings("held-pkg"));
+});
+
+for (const state of ["deinstall ok half-installed", "deinstall ok installed", "purge ok installed"]) {
+	test("a terminal selection alone does not imply a lost page request: " + state, (t) => {
+		const g = guest(t, { "terminal-pkg": state });
+		assert.equal(g.run("look"), "");
+	});
+}
+
+test("opening a machine leaves the user's half-configured package alone", (t) => {
+	const g = guest(t, { "user-pkg": "install ok half-configured" });
+	g.run("look");
+	assert.equal(g.status("user-pkg"), "install ok half-configured");
 });

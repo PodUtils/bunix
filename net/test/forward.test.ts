@@ -407,7 +407,7 @@ test("an end is seen with no credit left, after the bytes in front of it, and a 
 	assert.deepEqual(log, ["open", "relay-lost"]);
 });
 
-test("a guest that ends its upload while it takes the last answer does not wait 2 minutes", async () => {
+test("a guest that ends its upload while it takes the last answer does not wait 2 minutes", async t => {
 	const log: string[] = [];
 	net();
 	const channel = open!.open({ proto: "tcp", host: "192.0.2.1", port: 22 }, 1e6, {
@@ -417,7 +417,7 @@ test("a guest that ends its upload while it takes the last answer does not wait 
 			channel.end();
 		},
 	});
-	await ticks(20);
+	await t.waitFor(() => assert.deepEqual(log, ["open"]));
 	mock.timers.enable({ apis: ["setTimeout"] });
 	void Socket.all[0]!.stream(1);
 	await flush();

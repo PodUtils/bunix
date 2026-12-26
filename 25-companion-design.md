@@ -7,6 +7,18 @@ The ordinary tab is the first-run product. No install is required. Later choices
 
 On the installed kernel, save a personal relay for the next cold start. Editing the setting leaves open programs on their current connection. Show the running relay and the saved choice separately. A memory resume can open saved files locally. Keep live switching and networked memory reuse unavailable until the installed device passes their separate tests. The start sequence, worker messages, screen text and release tests are in [One connection for this Linux](25a-one-route.md).
 
+At each start from disk, the page reads the relay setting before it creates the network worker. Use these rules for the relay part of Automatic.
+
+| Result of the read | Relay choice for this start |
+| --- | --- |
+| No saved setting, or the empty list written by the released dialog | Use the site relay configuration. |
+| Valid personal list | Use only those relay addresses. Leave the discovery file unset even if every personal relay refuses. |
+| Storage error, invalid JSON or invalid list member | Disable both relay sources. Show “Cannot read the saved relay”. Keep the file and the setting. Offer to edit the list or clear it to use the site default at the next disk start. Cancel makes no change. |
+
+A relay error leaves other Automatic services governed by their own settings. Show the relay error separately from Linux offline status. Serialize settings edits across tabs with one Web Lock for the relay setting. Under that lock compare the stored value with the one shown before replacing or clearing it. A read error leaves the setting untouched. If another tab repaired it, show the current value and require a new decision.
+
+On the main host, boot the shipping page with a damaged setting. Read a saved file. Send a guest request that requires a relay. Count site discovery requests and relay socket attempts separately. Both counts must be zero. Repeat with a valid but refusing personal relay. Count its attempt and require zero site attempts. Repair the setting in a second tab while the first tab has the error dialog open. Confirm that the first tab preserves the repair. After a confirmed cold start, the first guest HTTP request must reach the chosen relay without a retry. Clearing the setting must restore the site relay at the next disk start.
+
 ## 2. Authority and wire contract
 
 The page owns the guest, its disk and the requested route. The packaged extension owns the consent screen, browser permissions and Stop. The optional static helper owns each Windows socket, listener, binding and its limits. A separate installer owns driver setup and removal. The data process runs as a standard user. It has no shell, file operation, update verb or general control listener. Use browser-launched native stdio. Trial 4 E measured 141 MB/s toward the extension and 937 MB/s over loopback WebSocket in a single echo series. Guest throughput, laptop CPU and energy remain unmeasured. Stdio avoids a listening control endpoint.

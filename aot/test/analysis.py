@@ -2,6 +2,7 @@
 """Regression tests for dataflow and profile selection."""
 
 import json
+import struct
 import sys
 import tempfile
 import unittest
@@ -48,6 +49,21 @@ class AnalysisTest(unittest.TestCase):
 			image = Image(Elf(path))
 			self.assertEqual(image.keys, [start, second])
 			self.assertEqual([f.start for f in image.select({start, second})], image.keys)
+
+	def test_function_scan_across_pages(self):
+		first, second = 0x400000, 0x401000
+		ret = 0xd65f03c0
+		# Each ADRP and ADD pair points into the other executable segment.
+		forward = struct.pack("<3I", 0xb0000001, 0x91001021, ret)
+		back = struct.pack("<4I", ret, 0xf0ffffe2, 0x91002042, ret)
+		with tempfile.TemporaryDirectory() as tmp:
+			path = Path(tmp, "guest")
+			path.write_bytes(elf(first, [(first, forward, 5, 0), (second, back, 5, 0)]))
+			image = Image(Elf(path))
+			self.assertEqual(image.keys, [first, first + 8, second + 4])
+			self.assertFalse(image.cache)
+			self.assertEqual(image.insn(first).v, second)
+			self.assertEqual(image.insn(second + 4).v, first)
 
 	def test_counts_of_both_page_images(self):
 		profile = Profile([])

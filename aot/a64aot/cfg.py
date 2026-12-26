@@ -3,7 +3,7 @@
 
 import bisect
 
-from .dec import decode, Insn, sx
+from .dec import adr_target, decode, Insn, sx
 
 ENDS = {"b", "bl", "bc", "cbz", "tbz", "br", "blr", "ret", "svc", "bad"}
 MAX_BLOCK = 128
@@ -102,7 +102,7 @@ class Image:
                 if w >> 26 == 0x25:
                     start(pc + sx(w, 26) * 4)
                 elif w & 0x9f000000 == 0x90000000:          # ADRP, then ADD
-                    page[w & 31] = self.insn(pc).v
+                    page[w & 31] = adr_target(pc, w)
                 elif w & 0xffc00000 == 0x91000000:
                     if w >> 5 & 31 in page:
                         start(page[w >> 5 & 31] + (w >> 10 & 4095))

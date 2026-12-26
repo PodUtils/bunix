@@ -100,13 +100,16 @@ def gen(pc, w):
     return Insn(pc, w, "gen", t, t)
 
 
+def adr_target(pc, w):
+    imm = sx((w >> 5 & 0x7ffff) << 2 | (w >> 29 & 3), 21)
+    return (pc & ~4095) + (imm << 12) if w >> 31 else pc + imm
+
+
 def dp_imm(pc, w):
     sf, rd, rn = w >> 31, w & 31, w >> 5 & 31
     k = w >> 23 & 7
     if k < 2:
-        imm = sx((w >> 5 & 0x7ffff) << 2 | (w >> 29 & 3), 21)
-        v = (pc & ~4095) + (imm << 12) if sf else pc + imm
-        return Insn(pc, w, "adr", (), (z(rd),), rd=z(rd), v=v)
+        return Insn(pc, w, "adr", (), (z(rd),), rd=z(rd), v=adr_target(pc, w))
     if k == 2:
         sub, s = w >> 30 & 1, w >> 29 & 1
         imm = (w >> 10 & 4095) << (12 if w >> 22 & 1 else 0)

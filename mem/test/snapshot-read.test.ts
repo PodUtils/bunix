@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: 0BSD
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Codec, PAGE } from "../src/codec.ts";
+import { FILES, SnapFile } from "../src/snapfile.ts";
+import { DATA } from "../src/snaphead.ts";
+import { codecWasm, MemDir } from "./util.ts";
+
+const wasm = codecWasm();
+for (const fault of ["slot", "metadata", "frame"]) {
+	test("a stalled " + fault + " read keeps the published save", async t => {
+		const dir = new MemDir(), open = () => SnapFile.open(dir, new Codec(wasm));
+		const bytes = new Uint8Array(PAGE).fill(42);
+		const writer = await open();
+		await writer.save(bytes, undefined, "published");
+		await writer.prove(writer.current);
+		await writer.close();
+		const original = dir.bytes(FILES[0]).slice();
+		const real = dir.open.bind(dir);
+		let stalled = true, hits = 0;
+		dir.open = async (...args) => {
+			const file = await real(...args), read = file.read.bind(file);
+			file.read = (buf, opts) => {
+				const at = opts.at;
+				if (stalled && args[0] === FILES[0] &&
+					(fault === "slot" ? at < DATA : fault === "metadata" ? at > DATA : at === DATA)) {
+					hits++;
+					return 0;
+				}
+				return read(buf, opts);
+			};
+			return file;
+		};
+		let error: unknown;
+		try {
+			const snap = await open();
+			try {
+				if (snap.present) await snap.prove(snap.current);
+				else {
+					// A worker that found no save can start cold. Stop its first replacement.
+					dir.full = true;
+					await snap.save(new Uint8Array(PAGE), undefined, "replacement");
+				}
+			} finally { await snap.close(); }
+		} catch (e) { error = e; }
+		stalled = false;
+		assert.ok(hits > 0);
+		const again = await open();
+		t.after(() => again.close());
+		assert.equal(again.meta(), "published");
+		assert.deepEqual(dir.bytes(FILES[0]), original);
+		await again.verify();
+		assert.equal((error as { code?: string })?.code, "disk-failed");
+	});
+}

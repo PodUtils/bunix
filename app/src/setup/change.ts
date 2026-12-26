@@ -177,7 +177,8 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 			else if (!installed.includes(id)) features = [...installed, id];
 		}
 		if (features.includes(id)) kept.push(id);
-		pending = await prepare({ ...pending, remove: pending.remove.slice(1), removing: undefined, kept: [...kept] }, features);
+		pending = { ...pending, remove: pending.remove.slice(1), removing: undefined, kept: [...kept] };
+		if (!resumed) pending = await prepare(pending, features);
 		await keep({ features, change: pending });
 	}
 	for (const id of change.add) {

@@ -217,10 +217,6 @@ export class SetupOps {
 		await heal(this.#machine());
 	}
 
-	unfinished(): Promise<{ name: string; removal: boolean }[]> {
-		return unfinished(this.#machine());
-	}
-
 	/** Before a removal: does a program that the user installed by hand need one of these? */
 	async #asked(args: string[]): Promise<void> {
 		const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", TAKES, "sh", ...args], timeout: 120_000 }), needed = r.stdout.split("\n").filter(Boolean);

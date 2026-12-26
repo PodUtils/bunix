@@ -64,18 +64,14 @@ of 7 runs, the kernel of upstream without our translator):
 * When your Linux moves to another tab, or when you open it again later,
   downloads and other connections that were running stop. Start them again.
   "Sleep" in the same tab does not cut them.
-* If the browser dies in the moment when `apt` in the terminal writes the files
-  of a package, `apt` can refuse all work after it, as on a PC that loses its
-  power. `sudo apt -f install` repairs it. Setup repairs this by itself.
-* If the browser closes or crashes while bunix removes a program, for example
-  Office, the removal stops halfway. After "Continue" the page says that it is
-  finished, and that is wrong: parts of the program stay on the drive, and
-  `apt` can refuse to work. Your files are safe. This repairs it in the
-  terminal: `sudo dpkg --configure -a && sudo dpkg --purge --pending`.
-  Until bunix does it by itself, leave the tab open until the removal ends.
-* If the storage of the browser is full during the first setup, setup stops
-  and the page does not say why. If nothing moves for some minutes, look
-  whether the drive of the PC is full.
+* If the browser closes while you use apt in the terminal, apt can report an
+  interrupted installation on your next visit. Read its message. If it asks
+  you to run `sudo dpkg --configure -a`, do that before the next installation.
+* If the browser closes while setup changes programs, choose **Continue** on
+  the next visit. Setup checks the saved request against the current package
+  choices. It asks for help if it cannot finish that request.
+* If browser storage fills during setup, free space on the drive or delete a
+  copy of Linux you no longer need. Choose **Try again** to continue setup.
 * After the drive was full, `apt` can say for about a minute that it is locked,
   because Linux repairs its packages. Wait, then try again.
 * If the drive of the PC changes a stored byte by itself, Linux never gets the
@@ -106,13 +102,13 @@ of 7 runs, the kernel of upstream without our translator):
 
 Known limits of the new desktop:
 
-* A Linux that an earlier version set up keeps its old desktop, also after an
-  update: a pen can lose the first line, only one program at a time has sound,
-  and "Screen reader" is not offered. Set up a new Linux to get the repairs.
-* A Linux with text only can get a desktop later, under "Add or remove
-  programs". That needs the internet, a few minutes and one restart of Linux.
-* If the browser closes while programs are being added or removed, choose
-  "Continue" at your next visit. Linux finishes the change from where it was.
+* When a tested desktop update is available for your Linux image, open
+  **Add or remove programs** to install it. Until you update, the old desktop
+  can miss the first pen stroke and limit sound to one program at a time.
+  Its program list can also omit the screen reader.
+* A text-only Linux can get a desktop under **Add or remove programs** when
+  a tested package is available for its image. It needs internet access and
+  one restart of Linux.
 * Look at what you typed in the first seconds after the desktop came back. While
   Linux is saved, a letter can come two times (1 of 144 lines in a test), and
   one time in our tests some letters were lost.

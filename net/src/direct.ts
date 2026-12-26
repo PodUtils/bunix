@@ -26,6 +26,7 @@ export const OPEN_HOSTS: Sources = Object.fromEntries([
 ].map((host) => [host, `https://${host}`]));
 
 export interface DirectOptions {
+	changed?: () => void;
 	log?: (line: string) => void;
 	fetch?: typeof fetch;
 }
@@ -120,17 +121,25 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 	/** A connection through the inner backend to the real address of `name`. */
 	function through(name: string, port: number, ev: NetConnectionEvents, first: Uint8Array[] = []): NetConnection {
 		let conn: NetConnection | null = null, dead = false, paused = false, ended = false;
+		const cut = () => {
+			dead = true;
+			first.length = 0;
+			open.delete(cut);
+			ev.onClose(new NetError("ECONNRESET", "the network is closed", "closed"));
+		};
+		open.add(cut);
 		inner.lookup(name).then((addresses) => {
+			open.delete(cut);
 			if (dead) return;
 			conn = inner.connect({ host: addresses[0]!, port }, ev);
 			if (paused) conn.pause();
 			for (const bytes of first.splice(0)) conn.write(bytes);
 			if (ended) conn.end();
-		}, (error) => { if (!dead) ev.onClose(error as Error); });
+		}, (error) => { open.delete(cut); if (!dead) ev.onClose(error as Error); });
 		return {
-			write(bytes) { if (conn) conn.write(bytes); else first.push(bytes); },
+			write(bytes) { if (conn) conn.write(bytes); else if (!dead) first.push(bytes); },
 			end() { ended = true; conn?.end(); },
-			destroy() { dead = true; conn?.destroy(); },
+			destroy() { dead = true; first.length = 0; open.delete(cut); conn?.destroy(); },
 			pause() { paused = true; conn?.pause(); },
 			resume() { paused = false; conn?.resume(); },
 			get buffered() { return conn?.buffered ?? first.reduce((n, b) => n + b.length, 0); },
@@ -285,6 +294,7 @@ export function directFetch(inner: NetBackend, sources: Sources = OPEN_HOSTS, op
 						if (!value.length) continue;
 						done += value.length;
 						direct.bytes += value.length;
+					options.changed?.();
 						if (chunked) emit(text.encode(`${value.length.toString(16)}\r\n`));
 						emit(value);
 						if (chunked) emit(text.encode("\r\n"));

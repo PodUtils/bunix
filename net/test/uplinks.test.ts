@@ -34,17 +34,45 @@ test("a silent way: the next one starts beside it and carries the connection, on
 	assert.deepEqual(count(r), [1, 1]);
 	const [slow, fast] = [r.ways.a!.far[0]!, r.ways.b!.far[0]!];
 	fast.events.opened();
+	assert.deepEqual(r.net.state().map(s => s.state), ["ready", "ready"]);
+	fast.write(Buffer.from("answer"));
 	assert.deepEqual([slow.reset, slow.got.length, Buffer.concat(fast.got).toString()], [true, 0, "hello"]);
+	assert.deepEqual(r.net.state().map(s => s.state), ["ready", "works"]);
 	// The late answer of the slow one changes nothing.
 	slow.events.opened();
-	fast.write(Buffer.from("answer"));
+	assert.deepEqual(r.net.state().map(s => s.state), ["ready", "works"]);
 	assert.deepEqual([guest.log, guest.text], [["connect"], "answer"]);
+});
+
+test("a relay needs another reply after wake or after its last link goes idle", async () => {
+	const r = rig(["a"]);
+	const { conn, guest } = await r.connect();
+	const way = r.ways.a!, peer = way.far[0]!;
+	peer.events.opened();
+	peer.write(Buffer.from("first"));
+	assert.equal(r.net.state()[0]!.state, "works");
+
+	r.net.wake!();
+	assert.equal(r.net.state()[0]!.state, "ready");
+	conn.write(Buffer.from("still connected"));
+	assert.equal(Buffer.concat(peer.got).toString(), "still connected");
+	assert.equal(r.net.state()[0]!.state, "ready");
+	peer.write(Buffer.from("second"));
+	assert.equal(r.net.state()[0]!.state, "works");
+	assert.equal(guest.text, "firstsecond");
+
+	conn.destroy();
+	way.link = { state: "idle", rttMs: 0 };
+	way.onLink!(way.link);
+	assert.equal(r.net.state()[0]!.state, "ready");
+	assert.deepEqual(count(r), [1]);
 });
 
 test("a way that fails gives the connection to the next one at once, and then gets no new ones", async () => {
 	const r = rig(), { guest } = await r.connect();
 	r.ways.a!.far[0]!.events.closed(new NetError("EHOSTUNREACH", "away"));
 	r.ways.b!.far[0]!.events.opened();
+	r.ways.b!.far[0]!.write(Buffer.from("answer"));
 	assert.deepEqual(guest.log, ["connect"]);
 	for (let i = 0; i < 30; i++) await r.connect();
 	assert.deepEqual(count(r), [1, 31]);
@@ -66,6 +94,7 @@ test("a way that was out gets one connection later, with a good way soon beside 
 	mock.timers.tick(400);
 	assert.deepEqual(count(r), [2, 3]);
 	r.ways.a!.far[1]!.events.opened();
+	r.ways.a!.far[1]!.write(Buffer.from("answer"));
 	assert.equal(r.net.state()[0]!.state, "works");
 });
 
@@ -111,6 +140,19 @@ test("UDP takes a way that carries it", async () => {
 	r.net.open({ proto: "udp", host: "192.0.2.1", port: 53 }, 0, { opened() {}, data() {}, sent() {}, ended() {}, closed() {} });
 	await settle();
 	assert.deepEqual([r.net.udp, count(r)], [true, [0, 1]]);
+	const way = r.ways.b!, socket = way.far[0]!;
+	socket.events.opened();
+	assert.equal(r.net.state()[1]!.state, "ready");
+	socket.events.data(Buffer.from("reply"));
+	assert.equal(r.net.state()[1]!.state, "works");
+	way.link = { state: "down", rttMs: 0 };
+	way.onLink!(way.link);
+	assert.equal(r.net.state()[1]!.state, "fails");
+	way.link = { state: "up", rttMs: 0 };
+	way.onLink!(way.link);
+	assert.equal(r.net.state()[1]!.state, "ready");
+	socket.events.data(Buffer.from("another reply"));
+	assert.equal(r.net.state()[1]!.state, "works");
 });
 
 test("bytes that the guest writes in the moment of the opening come after the earlier ones", async () => {

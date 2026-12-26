@@ -40,7 +40,7 @@ export interface UplinkOptions {
 
 export interface UplinkState {
 	name: string;
-	/** `ready`: not used yet. `fails`: it did not answer; one connection tries it again later. */
+	/** `ready`: no reply confirmed this way yet. `fails`: it did not answer; one connection tries it again later. */
 	state: "ready" | "works" | "slow" | "fails";
 	/** The usual time to open a connection, in ms; 0: not known. */
 	openMs: number;
@@ -72,6 +72,7 @@ class Way {
 	 * one address one after the other, so with others in front it takes longer.
 	 */
 	openMs = 0;
+	confirmed = false;
 	opening = 0;
 	bytes = 0;
 	outUntil = 0;
@@ -85,8 +86,8 @@ class Way {
 	/** It is time for one connection to see whether it works again. */
 	get due(): boolean { return this.out && Date.now() >= this.outUntil; }
 
-	good(ms: number): void {
-		this.openMs = this.openMs ? this.openMs * 0.8 + ms * 0.2 : ms;
+	good(ms?: number): void {
+		if (ms !== undefined) this.openMs = this.openMs ? this.openMs * 0.8 + ms * 0.2 : ms;
 		this.outUntil = 0;
 		this.#wait = AGAIN_MS;
 	}
@@ -95,6 +96,7 @@ class Way {
 		this.openMs = this.openMs ? this.openMs * 0.8 + ms * 0.2 : ms * 2;
 	}
 	bad(): void {
+		this.confirmed = false;
 		this.outUntil = Date.now() + this.#wait;
 		this.#wait = Math.min(this.#wait * 2, AGAIN_MOST_MS);
 	}
@@ -162,7 +164,10 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 		shown = now;
 		self.onState?.();
 	}
-	for (const way of ways) way.uplink.transport.onLink = changed;
+	for (const way of ways) way.uplink.transport.onLink = (link) => {
+		if (link.state !== "up") way.confirmed = false;
+		changed();
+	};
 
 	function open(target: Target, credit: number, events: ChannelEvents): Channel {
 		const queue = order(target), tried: Try[] = [], early: Uint8Array[] = [];
@@ -201,13 +206,13 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 				opened() {
 					open = true;
 					const took = mine.settle();
-					// The first datagram has no answer yet, so it says nothing about the way.
-					if (target.proto === "tcp") way.good(took);
 					if (winner || over) return channel.reset();
 					if (state === "closed") {
 						channel.reset();
 						return lose(new NetError("ECONNRESET", "the network is closed", "closed"));
 					}
+					// The first datagram has no answer yet, so it says nothing about the way.
+					if (target.proto === "tcp") way.good(took);
 					winner = channel;
 					clearTimeout(timer);
 					for (const other of tried) {
@@ -223,6 +228,12 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 				},
 				data(bytes) {
 					if (winner !== channel || over) return;
+					// A relay can accept the socket before it reaches the target.
+					if (bytes.length && (!way.confirmed || way.out)) {
+						way.confirmed = true;
+						way.good();
+						changed();
+					}
 					way.bytes += bytes.length;
 					events.data(bytes);
 				},
@@ -238,6 +249,8 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 					running--;
 					way.channels.delete(channel);
 					if (winner === channel) {
+						// An open socket can still be waiting for its first reply.
+						if (error) way.confirmed = false;
 						if (!over) events.closed(error);
 						over = true;
 						return changed();
@@ -309,14 +322,21 @@ export function uplinks(list: readonly Uplink[], options: UplinkOptions = {}): U
 			throw last ?? new NetError("EAGAIN", "no way out resolves names", "no-way");
 		},
 		named: (name) => options.rules?.().some((r) => r.host !== undefined && about(r, name)) ?? false,
-		wake() { for (const way of ways) way.uplink.transport.wake?.(); },
+		wake() {
+			// After sleep the PC can be on another network.
+			if (ways.some(w => w.confirmed)) {
+				for (const way of ways) way.confirmed = false;
+				changed();
+			}
+			for (const way of ways) way.uplink.transport.wake?.();
+		},
 		close() {
 			state = "closed";
 			for (const way of ways) way.uplink.transport.close();
 		},
 		state: () => ways.map((w) => {
-			const { name, transport } = w.uplink, down = transport.link.state === "down";
-			const kind = w.out || down ? "fails" : !w.openMs ? "ready" : w.openMs > 1500 ? "slow" : "works";
+			const { name, transport } = w.uplink, down = transport.link.state === "down" || transport.link.state === "closed";
+			const kind = w.out || down ? "fails" : !w.confirmed ? "ready" : w.openMs > 1500 ? "slow" : "works";
 			return { name, state: kind, openMs: Math.round(w.openMs), open: w.channels.size, bytes: w.bytes };
 		}),
 	};

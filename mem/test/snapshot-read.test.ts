@@ -174,3 +174,40 @@ for (const [operation, address] of [["load", DATA], ["prove", DATA + FRAME_HEAD]
 		assert.deepEqual(restored, page);
 	});
 }
+
+test("one bad metadata read keeps the previous save when the next save runs out of space", async t => {
+	const dir = new MemDir(), open = () => SnapFile.open(dir, new Codec(wasm));
+	const page = new Uint8Array(PAGE).fill(42);
+	const writer = await open();
+	await writer.save(page, undefined, "published");
+	await writer.prove(writer.current);
+	await writer.close();
+
+	const original = dir.open.bind(dir);
+	let injected = false;
+	dir.open = async (...args) => {
+		const file = await original(...args), read = file.read.bind(file);
+		file.read = (dst, pos) => {
+			const count = read(dst, pos);
+			if (!injected && args[0] === FILES[0] && pos.at > DATA && count) {
+				injected = true;
+				dst[0]! ^= 1;
+			}
+			return count;
+		};
+		return file;
+	};
+	const next = await open();
+	assert.equal(injected, true);
+	dir.full = true;
+	await assert.rejects(next.save(new Uint8Array(PAGE), undefined, "replacement"), { name: "QuotaExceededError" });
+	await next.close();
+	dir.crash();
+
+	const restored = await open();
+	t.after(() => restored.close());
+	assert.equal(restored.meta(), "published");
+	const loaded = new Uint8Array(PAGE);
+	await restored.load(loaded, 0);
+	assert.deepEqual(loaded, page);
+});

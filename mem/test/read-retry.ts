@@ -6,7 +6,7 @@ import { Chrome, profile, Tab, TestSite } from "../../app/test/site.ts";
 import { workerSite } from "./review/checkpoint-site.ts";
 
 const fault = process.argv[2] ?? "stall-frame";
-assert.ok(["stall-frame", "fail-size", "fail-reject", "once-frame"].includes(fault));
+assert.ok(["stall-frame", "fail-size", "fail-reject", "once-frame", "once-meta"].includes(fault));
 const worker = "/tools/pair-worker.js";
 const site = await new TestSite(workerSite("pair-worker.ts", worker)).start();
 const dir = profile("read-retry-" + fault);
@@ -23,12 +23,12 @@ try {
 	const attempt = await Tab.open(browser, site, `
 		globalThis.bunixTest = { machine: { vmWorker: "${worker}?${fault}" } };
 		globalThis.replies = [];
-		globalThis.frameFaults = 0;
+		globalThis.changedReads = [];
 		globalThis.Worker = class extends Worker {
 			constructor(...args) {
 				super(...args);
 				this.addEventListener("message", ({ data }) => {
-					if (data?.t === "log" && data.msg === "test changed one RAM frame read") frameFaults++;
+					if (data?.t === "log" && data.msg?.startsWith("test changed one RAM ")) changedReads.push(data.msg);
 					if (data?.t === "boot") replies.push(data.ok ? { ok: true } : { ok: false, resume: data.resume, code: data.error?.code });
 				});
 			}
@@ -37,8 +37,9 @@ try {
 	const replies = await attempt.p.evaluate("replies");
 	console.log(JSON.stringify(replies));
 	let resumed = attempt;
-	if (fault === "once-frame") {
-		assert.equal(await attempt.p.evaluate("frameFaults"), 1);
+	if (fault === "once-frame" || fault === "once-meta") {
+		const part = fault === "once-frame" ? "frame" : "metadata";
+		assert.deepEqual(await attempt.p.evaluate("changedReads"), [`test changed one RAM ${part} read`]);
 		assert.deepEqual(replies, [{ ok: true }]);
 	} else {
 		assert.deepEqual(replies, [{ ok: false, resume: false, code: "disk-failed" }]);

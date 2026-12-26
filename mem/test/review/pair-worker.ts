@@ -75,7 +75,8 @@ let loading = false;
 const failSize = query.has("fail-size"), stallFrame = query.has("stall-frame");
 const failReject = query.has("fail-reject");
 let badFrameOnce = query.has("once-frame");
-if (stallFrame || failSize || failReject || badFrameOnce) {
+let badMetaOnce = query.has("once-meta");
+if (stallFrame || failSize || failReject || badFrameOnce || badMetaOnce) {
 	const load = SnapFile.prototype.load;
 	SnapFile.prototype.load = async function (...args) {
 		loading = true;
@@ -93,6 +94,12 @@ SnapFile.open = (dir, codec, wait) => open.call(SnapFile, {
 			read(buf, opts) {
 				if (loading && stallFrame && opts.at >= DATA && buf.length === FRAME_HEAD) return 0;
 				const n = f.read(buf, opts);
+				// Replay reads the JSON metadata before it reads the first frame.
+				if (loading && badMetaOnce && opts.at >= DATA && n && buf[0] === 0x7b) {
+					self.postMessage({ t: "log", msg: "test changed one RAM metadata read" });
+					buf[0] ^= 1;
+					badMetaOnce = false;
+				}
 				if (loading && (failReject || badFrameOnce) && opts.at >= DATA && n === FRAME_HEAD) {
 					if (badFrameOnce) self.postMessage({ t: "log", msg: "test changed one RAM frame read" });
 					buf[0]! ^= 1;

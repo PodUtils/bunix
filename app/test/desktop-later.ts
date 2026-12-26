@@ -6,6 +6,8 @@
 //   remove       the desktop goes again: its programs, its files and the room; what the user has chosen stays
 //   cuts, cuts-settings, cuts-end
 //                the browser is killed at many moments of the installation: Linux is well, and the installation goes on
+//   readd        the desktop button comes back after removal and addition in one visit
+//   rollback     a desktop added to an r10 Linux stays visible after r10 opens its list
 //   old          the same in a Linux that the version OLD_SITE has made
 //   tab, line, full   as cuts, with a closed tab, a lost line and a full drive in Linux
 //   update       a Linux with the desktop of OLD_SITE (a layer) gets the newer one
@@ -84,7 +86,7 @@ const looks = (theme: Theme) => (x: Bench) => asInSetup(x, theme, async () => {
 	return t;
 });
 
-async function remove(x: Bench): Promise<void> {
+async function remove(x: Bench, readd = false): Promise<void> {
 	const t = await textOnly(x), room = async () => Number(await t.must("apt-get clean; sync; df -Pm / | awk 'NR == 2 { print $3 }'"));
 	// A program that the desktop needs too, but the user wanted it before. And one that they install by hand.
 	await t.must("apt-get update -q >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends fonts-dejavu-core sl >/dev/null 2>&1; apt-get clean");
@@ -111,6 +113,13 @@ async function remove(x: Bench): Promise<void> {
 	x.eq(await t.must("cat /var/lib/bunix/keep"), "mine", "unrelated files stay");
 	x.eq(await t.p.evaluate("[bunix.record.features, document.getElementById('m-desktop').checkVisibility()]"), [[], false], "the record, and the button of the desktop");
 	x.match(await t.must(WELL), /^mine\n[^]*\npackages\nrunning$/);
+	if (readd) {
+		await begin(x, t, ["desktop"]);
+		await until(t, "the desktop is back", "document.getElementById('setup').dataset.page === 'ready'", 20 * 60_000);
+		await t.p.click("#setup button.main");
+		x.eq(await t.must("dpkg-query -W -f '${db:Status-Abbrev}' bunix-desktop"), "ii", "desktop installed again");
+		x.eq(await t.p.evaluate("document.getElementById('m-desktop').checkVisibility()"), true, "desktop button in the same visit");
+	}
 }
 
 /** Moments of the installation, by what Linux says at them. */
@@ -316,10 +325,10 @@ async function updated(x: Bench, cut: boolean): Promise<void> {
 	}
 }
 
-async function old(x: Bench): Promise<void> {
+async function old(x: Bench, rollback = false): Promise<void> {
 	const was = process.env.OLD_SITE, now = process.env.OUT!;
 	if (!was) throw new Error("OLD_SITE: the files of the version before");
-	const from = deployed(`${x.dir}-old`, was, was), to = deployed(`${x.dir}-new`, now, now, was), show = new Switch(x, from);
+	const from = deployed(`${x.dir}-old`, was, was, now), to = deployed(`${x.dir}-new`, now, now, was), show = new Switch(x, from);
 	try {
 		await show.to(from);
 		let t = await textOnly(x);
@@ -329,10 +338,27 @@ async function old(x: Bench): Promise<void> {
 		t = await newPage(x, to);
 		await add(x, t, ["desktop"]);
 		x.eq(await t.p.evaluate("bunix.record.features"), ["desktop"], "the record");
+		if (rollback) {
+			const good = await t.must(WELL);
+			await t.parked();
+			await leave(x, t);
+			await show.to(from);
+			t = await newPage(x, from);
+			await programs(t);
+			await t.p.click("#setup button.main");
+			x.eq(await t.p.evaluate("bunix.session.record.features.includes('desktop')"), false, "r10 removed the desktop from the record");
+			await t.parked();
+			await leave(x, t);
+			await show.to(to);
+			t = await newPage(x, to);
+			await until(t, "the desktop button after r10", "document.getElementById('m-desktop').checkVisibility()", 30_000);
+			x.eq(await t.p.evaluate("bunix.session.record.features.includes('desktop')"), true, "the record follows Linux");
+			x.eq(await t.must(WELL), good, "Linux and the user files after both versions");
+		}
 	} finally {
 		show.end();
 		for (const d of [from, to]) rmSync(d, { recursive: true, force: true });
 	}
 }
 
-if (process.argv[1]?.endsWith("desktop-later.ts")) await main({ light: { run: looks("light") }, dark: { run: looks("dark") }, remove: { run: remove }, cuts: { run: cuts(EARLY) }, "cuts-settings": { run: cuts(SETTINGS) }, "cuts-end": { run: cuts(END) }, old: { run: old }, tab: { run: (x) => broken(x, "tab") }, line: { run: (x) => broken(x, "line") }, full: { run: (x) => broken(x, "full") }, update: { run: (x) => updated(x, false) }, "update-cut": { run: (x) => updated(x, true) } });
+if (process.argv[1]?.endsWith("desktop-later.ts")) await main({ light: { run: looks("light") }, dark: { run: looks("dark") }, remove: { run: remove }, readd: { run: (x) => remove(x, true) }, rollback: { run: (x) => old(x, true) }, cuts: { run: cuts(EARLY) }, "cuts-settings": { run: cuts(SETTINGS) }, "cuts-end": { run: cuts(END) }, old: { run: old }, tab: { run: (x) => broken(x, "tab") }, line: { run: (x) => broken(x, "line") }, full: { run: (x) => broken(x, "full") }, update: { run: (x) => updated(x, false) }, "update-cut": { run: (x) => updated(x, true) } });

@@ -156,9 +156,12 @@ export function runImport(vm: Vm, o: ImportOrder, open: (n: number, bytes: numbe
 			const r = resultOf(end);
 			if (r?.ok === false) return r;
 			if (!r || silent || p.exitCode !== 0) throw new CodedError("guest-silent", silent ? `the maker said nothing for ${o.silence / 1000} s` : `the maker ended with ${p.exitCode}: ${end.slice(0, 200)}`);
-			if (!await input || silent || (typeof o.source !== "string" && readBytes !== o.source.size)) {
-				throw new CodedError("content-damaged", "setup could not read the complete source");
+			const sent = await input;
+			if (silent) throw new CodedError("guest-silent", "the maker stopped responding while reading the source");
+			if (typeof o.source !== "string" && (!sent || readBytes !== o.source.size)) {
+				return { ok: false, code: "file-read", detail: "Setup could not read the whole file. Choose the file again and retry." };
 			}
+			if (!sent) throw new CodedError("content-damaged", "setup could not close the maker input");
 			if (r.layers.length !== got.length || got.some((v, i) => v.bytes !== r.layers[i]!.bytes || v.sha256 !== r.layers[i]!.sha256)) throw new CodedError("content-damaged", "the volumes are not those of the maker");
 			return { ok: true, id: r.id, version: r.version, title: r.title, volumes: got.length };
 		} finally {

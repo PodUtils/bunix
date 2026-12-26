@@ -78,17 +78,14 @@ test("a complete read preserves the maker's reason for refusing the file", async
 	assert.deepEqual(await importFile(false, refusal), refusal);
 });
 
-test("an import cannot succeed after the selected file reports a read error", async () => {
-	const answer = await importFile(true, ok).catch(e => {
-		assert.ok(e instanceof Error);
-		return { ok: false };
+for (const [failure, fails, size] of [["read error", true, 3], ["early EOF", false, 4]]) {
+	test(`a selected file with ${failure} tells the user to select it again`, async () => {
+		const result = await importFile(fails, ok, size);
+		assert.equal(result.ok, false);
+		assert.equal(result.code, "file-read");
+		assert.match(result.detail, /choose the file again/i);
 	});
-	assert.equal(answer.ok, false, "the page accepted a file after its input stream failed");
-});
-
-test("a clean pipe close must include every byte of the selected file", async () => {
-	await assert.rejects(importFile(false, ok, 4), { code: "content-damaged" });
-});
+}
 
 test("a maker refusal still explains a short file", async () => {
 	const refusal = { ok: false, code: "archive", detail: "incomplete archive" };

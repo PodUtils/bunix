@@ -10,8 +10,9 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { AUTOREMOVE, before, bring, desktopVersion, free, heal, INSTALL, LinuxSpaceError, newer, removal } from "./bring.ts";
+import { AUTOREMOVE, before, bring, cleanMarks, desktopVersion, free, heal, INSTALL, LinuxSpaceError, newer, removal } from "./bring.ts";
 import { finish, unfinished, type Finish } from "./left.ts";
+import { RESUME, RESUME_DESKTOP } from "./resume.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -100,6 +101,49 @@ export class SetupOps {
 		return Object.hasOwn(this.#agent.limits, op);
 	}
 
+	/** Ask apt for the names before the first write by dpkg. */
+	async removePlan(names: string[]): Promise<string[]> {
+		const m = this.#machine();
+		const script = `set -eu
+export LC_ALL=C
+command -v apt-get >/dev/null || exit 0
+for p do
+  shift
+  grep -Fxq -- "\${p%%:*}" /usr/lib/podos/image-packages || set -- "$@" "$p"
+done
+[ "$#" -gt 0 ] || exit 0
+plan=$(apt-get -s --auto-remove remove -- "$@")
+manual=$(apt-mark showmanual)
+removing=$(printf '%s\\n' "$plan" | awk '$1 == "Remv" {print $2}')
+asked=$(printf '%s\\n' "$@" | sed 's/:.*//')
+printf '%s\\n' "$removing" | awk -v manual="$manual" -v asked="$asked" '
+  BEGIN {n=split(manual,a,"\\n"); for(i=1;i<=n;i++){sub(/:.*/,"",a[i]); keep[a[i]]=1}
+         n=split(asked,a,"\\n"); for(i=1;i<=n;i++) delete keep[a[i]]}
+  NF {name=$1; sub(/:.*/,"",name); if(keep[name]) print "needed " $1; else print $1}'`;
+		const args = ["-c", script, "sh", ...names];
+		const program = names.includes("bunix-desktop") ? removal("/bin/sh", args) : { file: "/bin/sh", args };
+		const r = await m.exec({ ...program, timeout: 120_000 });
+		if (r.exitCode !== 0) throw new CodedError("guest-refused", r.stderr.slice(-600));
+		const removing = r.stdout.trim().split("\n").filter(Boolean);
+		const needed = removing.filter((p) => p.startsWith("needed ")).map((p) => p.slice(7));
+		if (needed.length) throw new Refusal({ op: "remove", ok: false, ms: 0, faults: [{ step: "remove", code: "needed" }], needed });
+		if (!removing.every(packageName)) throw new CodedError("guest-refused", "Linux returned an invalid package name");
+		return removing;
+	}
+
+	async resumeRemoval(names: string[], allowed: string[], part: (n: number) => void): Promise<string[]> {
+		if (![...allowed, ...names].every(packageName)) throw new CodedError("guest-refused", "Invalid name in the saved removal.");
+		const m = this.#machine(), desktop = names.includes("bunix-desktop");
+		if (desktop) await cleanMarks(m);
+		const program = desktop ? removal("/bin/sh", ["-c", RESUME_DESKTOP, "sh", names.join(" "), ...allowed])
+			: { file: "/bin/sh", args: ["-c", RESUME, "sh", ...allowed] };
+		const r = await m.exec({ ...program, timeout: 300_000 });
+		if (r.exitCode !== 0) throw new CodedError("guest-refused", r.stderr.slice(-900));
+		if (r.stdout.trim() === "other") return (await this.run("remove", names, part)).stayed ?? [];
+		if (r.stdout.trim() !== "removed") throw new CodedError("guest-silent", "Linux did not confirm the removal.");
+		return desktop ? free(m) : [];
+	}
+
 	/** A manual package list can be much longer than a progress line. Read the complete result. */
 	async manual(): Promise<string[] | null> {
 		if (!this.can("manual")) return null;
@@ -169,7 +213,7 @@ export class SetupOps {
 		return finish(this.#machine(), how);
 	}
 
-	unfinished(): Promise<{ name: string; removal: boolean }[]> {
+	unfinished(): ReturnType<typeof unfinished> {
 		return unfinished(this.#machine());
 	}
 
@@ -205,11 +249,6 @@ export class SetupOps {
 		const end = await stream(this.#machine(), { ...removal("/bin/sh", ["-c", AUTOREMOVE]), silence: (this.#agent.limits.remove ?? 600) * 1000 }, (_, s) => this.onLine(s));
 		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", `the removal of what is left ended with ${end.code ?? "a signal"}`);
 		return { op, ok: true, ms: 0, faults: [] };
-	}
-
-	/** What a cut leaves unfinished is set up, before anything else. */
-	async heal(): Promise<void> {
-		await heal(this.#machine());
 	}
 
 	/** Before a removal: does a program that the user installed by hand need one of these? */

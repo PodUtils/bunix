@@ -19,7 +19,7 @@ test("a change removes first what needs another one, and adds what is needed fir
 	assert.deepEqual(packagesOnlyOf(all, "python", ["python", "code"]), ["python3"], "git stays for the other one");
 });
 
-function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean ; half?: { name: string; removal: boolean }[]; /** What the record says, when it differs from Linux. */ record?: string[] } = {}) {
+function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean ; half?: { name: string; removal: boolean; status?: string }[]; /** What the record says, when it differs from Linux. */ record?: string[]; removePlan?: (names: string[]) => Promise<string[]> } = {}) {
 	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
 	const machine = { sync: async () => true }, there = new Set((o.has ?? []).flatMap((id) => all[id]!.packages));
 	let record = {
@@ -47,10 +47,11 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 			},
 			file: async () => new Uint8Array(),
 			ops: {
+				removePlan: o.removePlan,
 				can: () => true,
 				install: async (f) => (await w.run("install", f.packages)).packages!,
 				finish: async (how) => (did.push(`finish ${how}`), ""),
-				unfinished: async () => o.half ?? [],
+				unfinished: async () => { w.beforeGuest("audit"); return (o.half ?? []).map((p) => ({ status: "rH", ...p })); },
 				order: async (program) => void did.push(program.join(" ")),
 				update: async () => void (await w.run("install", ["update"])),
 				present: async (names) => names.filter((n) => there.has(n)),
@@ -120,7 +121,7 @@ test("handover during the guest flush leaves the plan with the next owner", asyn
 	w.machine.sync = async () => { w.stop.abort(new Error("the machine moved")); return true; };
 	await assert.rejects(w.go(plan), /the machine moved/);
 	assert.deepEqual(w.did.filter((x) => !x.startsWith("finish")), ["install gcc git"]);
-	assert.deepEqual(w.writes, [{ change: plan }]);
+	assert.deepEqual(w.writes, [{ change: { ...plan, audit: ["gcc", "git"] } }]);
 	assert.deepEqual(w.record.features, []);
 });
 
@@ -167,7 +168,7 @@ test("the release dependencies determine removal order for any recorded feature 
 
 test("a program that another one of the user needs stays, and the question comes at once with the names", async () => {
 	const w = world({ has: ["python"] }), asked: unknown[] = [];
-	w.beforeGuest = () => { throw new Refusal({ op: "remove", ok: false, ms: 1, faults: [{ step: "remove", code: "needed", exit: 1 }], needed: ["client"] }); };
+	w.beforeGuest = (op) => { if (op === "remove") throw new Refusal({ op: "remove", ok: false, ms: 1, faults: [{ step: "remove", code: "needed", exit: 1 }], needed: ["client"] }); };
 	w.answer = (code, id, needed) => (asked.push([code, id, needed]), "skip");
 	const end = await w.go({ add: [], remove: ["python"] });
 	assert.deepEqual([asked, end.kept, w.did.filter((x) => !x.startsWith("finish")).length, w.record.features], [[["guest-refused", "python", ["client"]]], ["python"], 1, ["python"]]);
@@ -185,7 +186,7 @@ test("a program that Linux does not show afterwards is neither added nor removed
 test("nothing to install is not added, and nothing to remove is not removed", async () => {
 	const w = world({ has: ["layer"] });
 	assert.deepEqual(await w.go({ add: ["empty"], remove: ["layer"] }), { left: ["empty"], failed: [], kept: ["layer"] });
-	assert.deepEqual([w.did, w.record.features], [["finish look"], ["layer"]]);
+	assert.deepEqual([w.did, w.record.features], [[], ["layer"]]);
 });
 
 test("a switch counts as off only when its test fails", async () => {
@@ -218,15 +219,52 @@ test("a removal that was cut is finished although the program is not there any m
 	assert.deepEqual([w.record.features, w.record.change], [[], undefined]);
 	const fresh = world({ has: [] });
 	await fresh.go({ add: [], remove: ["python"] });
-	assert.deepEqual(fresh.did, ["finish look"], "without a cut, what is not there is not removed");
+	assert.deepEqual(fresh.did, [], "without a cut, what is not there is not removed");
 });
 
 test("\"finished\" is what the package manager shows: else the change stays and says which packages", async () => {
 	const half = [{ name: "git", removal: true }, { name: "mine", removal: false }];
 	const w = world({ has: ["python"], half });
-	assert.deepEqual(await w.go({ add: [], remove: ["python"] }), { left: [], failed: [], unfinished: ["git"], broken: ["mine"] });
-	assert.deepEqual(w.record.change, { add: [], remove: [], kept: [] });
+	assert.deepEqual(await w.go({ add: [], remove: ["python"] }), { left: [], failed: [], unfinished: ["git"] });
+	assert.deepEqual(w.record.change, { add: [], remove: [], kept: [], audit: ["python3", "git"] });
 	const add = world({ half: [{ name: "mine", removal: false }] });
-	assert.deepEqual(await add.go({ add: ["code"], remove: [] }), { left: [], failed: [], broken: ["mine"] }, "a package of the user is not this change");
+	assert.deepEqual(await add.go({ add: ["code"], remove: [] }), { left: [], failed: [] }, "a package of the user is not this change");
 	assert.equal(add.record.change, undefined);
+});
+
+test("Continue keeps the unfinished package until its state changes", async () => {
+	const half = [{ name: "gcc", removal: false }];
+	const w = world({ has: ["python"], half });
+	const first = await w.go({ add: ["code"], remove: ["python"] });
+	assert.deepEqual(first.unfinished, ["gcc"]);
+	assert.ok(w.record.change);
+	const next = await w.go(w.record.change);
+	assert.deepEqual(next.unfinished, ["gcc"], "dpkg still reports the same unfinished package");
+	assert.ok(w.record.change);
+});
+
+test("a failed final package query keeps the change for the next visit", async () => {
+	const w = world();
+	w.beforeGuest = (op) => {
+		if (op === "audit") throw new CodedError("disk-full", "the package state is unavailable");
+	};
+	await w.go({ add: ["code"], remove: [] }).catch(() => {});
+	assert.ok(w.record.change, "a failed query did not confirm that the change finished");
+});
+
+test("a saved removal still runs when dpkg has only a half-installed package", async () => {
+	const change = { add: [], remove: ["python"] };
+	const w = world({ has: [], change, half: [{ name: "python3", removal: true, status: "rH" }] });
+	await w.go(change);
+	assert.ok(w.did.includes("remove python3 git"));
+	assert.ok(w.record.change);
+});
+
+test("each removal is first saved with the names apt plans to take", async () => {
+	const w = world({ has: ["web", "python"], removePlan: async (names) => [...names, "library"] });
+	await w.go({ add: [], remove: ["web", "python"] });
+	for (const [id, names] of [["web", ["django", "library"]], ["python", ["python3", "git", "library"]]] as const) {
+		const first = w.writes.find((x) => x.change?.remove[0] === id);
+		assert.deepEqual(first?.change?.removing, names);
+	}
 });

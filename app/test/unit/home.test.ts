@@ -146,6 +146,22 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 		} finally { await p.close(); }
 	});
 
+	it("a failed package check leaves Continue and the reason on the page", async () => {
+		const p = await page();
+		try {
+			await p.evaluate(`(async () => {
+				session.record = { ...first, change: { add: [], remove: [], audit: ["gcc"] } };
+				session.set = async x => { session.record = { ...session.record, ...x }; };
+				session.machine = { exec: async () => ({ exitCode: 2, stdout: "", stderr: "cannot read package state" }) };
+				await programs.run(session.record.change);
+			})()`);
+			assert.match(await p.locator("#setup").innerText(), /Program changes are not finished/);
+			assert.match(await p.locator("#setup").innerText(), /cannot read package state/);
+			assert.equal(await p.getByRole("button", { name: "Continue", exact: true }).isVisible(), true);
+			assert.deepEqual(await p.evaluate("session.record.change.audit"), ["gcc"]);
+		} finally { await p.close(); }
+	});
+
 	it("Linux shows when a background program change needs an answer", async () => {
 		const p = await page();
 		try {

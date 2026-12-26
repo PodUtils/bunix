@@ -55,7 +55,7 @@ async function removing(t: Tab, k: number): Promise<void> {
 	const seen = new Set<string>();
 	for (const end = Date.now() + 10 * 60_000; seen.size < k; await sleep(10)) {
 		for (const l of await t.p.evaluate("(document.querySelector('#setup-say pre')?.textContent ?? '').split('\\n').filter(l => /^Removing /.test(l))") as string[]) seen.add(l);
-		if (await page(t) === "ready" || Date.now() > end) throw new Error(`no cut: ${seen.size} lines`);
+		if (await page(t) === "ready" || Date.now() > end || await t.p.evaluate("!!document.querySelector('#setup .trouble:not([hidden]) button')")) throw new Error(`no cut: ${seen.size} lines. ${await text(t)}`);
 	}
 }
 
@@ -73,7 +73,8 @@ async function killed(x: Bench): Promise<Tab> {
 async function goOn(x: Bench, t: Tab): Promise<void> {
 	await until(t, "the notice", "!document.getElementById('notice').hidden && /still changing/.test(document.getElementById('notice').innerText)", 10 * 60_000);
 	await t.p.click("#notice-buttons button:text-is('Continue')");
-	await until(t, "the end", "document.getElementById('setup').dataset.page === 'ready'", 15 * 60_000);
+	await until(t, "the end or a refusal", "document.getElementById('setup').dataset.page === 'ready' || !!document.querySelector('#setup .trouble:not([hidden]) button')", 15 * 60_000);
+	x.note(String(await t.p.evaluate("bunix.log.slice(-8).join('\\n')")));
 	x.match(await text(t), /Program changes finished/);
 	await gone(x, t, "after Continue");
 }
@@ -90,10 +91,14 @@ const cut = (k: number, twice = false) => async (x: Bench) => {
 	await removing(t, k);
 	t = await killed(x);
 	if (twice) {
-		// Again, while the repair of the first cut works.
-		await until(t, "the repair", "!document.getElementById('notice').hidden && /repairing a program change/.test(document.getElementById('notice').innerText)", 60_000);
-		await sleep(1500);
-		x.note(`second cut while the page says: ${await notice(t)}`);
+		await until(t, "Continue", "!document.getElementById('notice').hidden && /still changing/.test(document.getElementById('notice').innerText)", 60_000);
+		// Hold the first resumed apt call inside its dpkg hook.
+		await t.must(`echo 'DPkg::Pre-Invoke { "if test ! -e /home/user/repair-cut; then touch /home/user/repair-cut; sync; sleep 30; fi"; };' >/etc/apt/apt.conf.d/99-test-cut; sync`);
+		await t.p.click("#notice-buttons button:text-is('Continue')");
+		await until(t, "the repair message after Continue", "document.body.dataset.view === 'setup' && document.getElementById('setup').innerText.includes('repairing a program change')", 30_000);
+		await t.must("for n in $(seq 1 90); do test ! -e /home/user/repair-cut || { pgrep -x apt-get; exit; }; sleep 1; done; exit 1", "root", 120_000);
+		x.eq(await t.p.evaluate("bunix.session.machine.sync()"), true, "the second cut reached disk");
+		x.note("second cut inside the resumed apt call");
 		t = await killed(x);
 	}
 	await goOn(x, t);
@@ -157,10 +162,18 @@ const left = (finished: boolean) => async (x: Bench) => {
 		}
 		if (!finished) await goOn(x, t);
 		else {
-			// No change is in the record. The next start makes apt answer, and asks about the rest.
+			// A look without a change record must leave the guest as r10 left it.
 			await until(t, "the question", "/Finish removing/.test(document.getElementById('notice').innerText) && !document.getElementById('notice').hidden", 10 * 60_000);
 			x.note(`the page asks: ${await notice(t)}`);
-			x.eq((await state(x, t, "before the answer")).endsWith("apt=ok"), true, "apt answers before the answer");
+			// The guest boot service can configure apt before the page asks.
+			const before = await state(x, t, "before the answer");
+			const marked = await t.must("dpkg-query -W -f '\${db:Status-Abbrev} \${binary:Package}\\n' | awk '$1 ~ /^r[iHU]$/ {print $2}'");
+			x.ok(!!marked, "the marked packages still exist before approval");
+			const question = await notice(t);
+			for (const name of marked.split("\n")) x.ok(question.includes(name), "the question names " + name);
+			await t.p.click("#notice-buttons button:text-is('Not now')");
+			x.eq(await state(x, t, "after Not now"), before, "declining leaves the guest alone");
+			await t.p.evaluate("bunix.programs.start(bunix.session)");
 			await t.p.click("#notice-buttons button:text-is('Finish removing')");
 			await until(t, "the end of the repair", "bunix.log.some(l => /repaired/.test(l))", 10 * 60_000);
 			await gone(x, t, "after Finish removing");

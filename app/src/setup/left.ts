@@ -1,33 +1,51 @@
 // SPDX-License-Identifier: 0BSD
-// A cut in an installation or a removal leaves a Linux with apt half done, and
-// apt then refuses everything. Releases up to ten could also say "finished"
-// and forget a removal that was cut. dpkg itself still knows what is half done.
-
+// Check the guest package database before the page reports completion.
 import { CodedError } from "../../../mem/src/codes.ts";
 import type { Machine } from "../../../mem/src/machine.ts";
 
-/**
- * "cut": the page knows that a change was cut, so what dpkg still has marked
- * for removal goes. "remove": the same, because the user asked. "look": only
- * the repair that apt asks for, and the names of what is marked. Nothing needs
- * the network. The repair of the system itself goes first (guest-repair.service).
- */
 export type Finish = "cut" | "remove" | "look";
 
-export const FINISH = `export LC_ALL=C DEBIAN_FRONTEND=noninteractive
-command -v dpkg >/dev/null || exit 0
-cut() { [ -n "$(ls /var/lib/dpkg/updates)" ]; }
-[ "$1" != look ] || cut || grep -qE '^Status: ((deinstall|purge) [a-z-]+ (half-|unpacked|installed|triggers)|[a-z]+ [a-z-]+ half-)' /var/lib/dpkg/status || exit 0
-n=0; while pgrep -x 'dpkg|apt|apt-get' >/dev/null && [ $n -lt 120 ]; do sleep 1; n=$((n + 1)); done
-pgrep -x 'dpkg|apt|apt-get' >/dev/null && exit 0
-! cut && [ -z "$(dpkg --audit)" ] || dpkg --force-confold --force-confdef --configure -a >&2 || :
-names=$(dpkg-query -W -f '\${db:Status-Abbrev} \${Package}\\n' | awk '$1 ~ /^(r[HUFWti]|p[HUFWtic])/ { print $2 }')
-[ -n "$names" ] || exit 0
-if [ "$1" = look ]; then echo "$names"; else dpkg --purge $names 2>&1; fi`;
+// Read the full query before filtering it. A failed query must reach the page.
+const QUERY = `rows=$(dpkg-query -W -f '\${db:Status-Abbrev} \${binary:Package}\\n') || exit 1
+[ -n "$rows" ] || exit 1`;
 
-/** Packages that are not whole. "r" or "p" first: a removal is not finished. */
-const HALF = `command -v dpkg-query >/dev/null || exit 0
-dpkg-query -W -f '\${db:Status-Abbrev} \${Package}\\n' | awk '$1 !~ /^([ih]i|.[nc])/ { print $1, $2 }'`;
+export const FINISH = `set -eu
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+mode=$1; shift
+configure_cut() {
+  for update in /var/lib/dpkg/updates/[0-9]*; do
+    [ -f "$update" ] || return 0
+    dpkg --force-confold --configure -a
+    return
+  done
+}
+if [ "$mode" = cut ]; then configure_cut; exit; fi
+[ "$#" -gt 0 ] || exit 0
+base=/usr/lib/podos/image-packages
+if [ ! -s "$base" ]; then
+  [ "$mode" = look ] && exit 0
+  echo "The image package list is missing." >&2
+  exit 1
+fi
+${QUERY}
+marked=$(printf '%s\\n' "$rows" | awk '$1 ~ /^r[iHU]$/ {print $2}')
+selected=$(printf '%s\\n' "$@" | awk -v marked="$marked" 'BEGIN {n=split(marked,a,"\\n"); for(i=1;i<=n;i++) ok[a[i]]=1} FILENAME != "-" {base[$0]=1; next} {name=$0; sub(/:.*/,"",name)} ok[$0] && !base[name]' "$base" -)
+if [ "$mode" = look ]; then
+  printf '%s' "$selected"
+  exit 0
+fi
+if [ "$mode" = remove ]; then
+  [ "$selected" = "$(printf '%s\\n' "$@")" ] || { echo "Package state changed. Check the list again." >&2; exit 1; }
+  configure_cut
+  dpkg --remove -- "$@"
+  apt-get check >&2
+fi`;
+
+const HALF = `set -eu
+if [ ! -d /var/lib/dpkg ] && { command -v apk || command -v pacman; } >/dev/null; then echo checked; exit 0; fi
+${QUERY}
+printf '%s\\n' "$rows" | awk '$1 !~ /^([ih]i|.[nc])$/ { print $1, $2 }'
+echo checked`;
 
 const sh = async (m: Machine, script: string, args: string[], timeout: number): Promise<string> => {
 	const r = await m.exec({ file: "/bin/sh", args: ["-c", script, "sh", ...args], timeout });
@@ -35,11 +53,17 @@ const sh = async (m: Machine, script: string, args: string[], timeout: number): 
 	return r.stdout;
 };
 
-/** "look": the names that are still marked for removal. Else what dpkg said. */
-export const finish = (m: Machine, how: Finish): Promise<string> => sh(m, FINISH, [how], 300_000);
+export const finish = (m: Machine, how: Finish, names: string[] = []): Promise<string> => sh(m, FINISH, [how, ...names], 300_000);
 
-export const unfinished = async (m: Machine): Promise<{ name: string; removal: boolean }[]> =>
-	(await sh(m, HALF, [], 60_000)).split("\n").filter(Boolean).map((l) => ({ name: l.split(" ")[1]!, removal: /^[rp]/.test(l) }));
+export const unfinished = async (m: Machine): Promise<{ name: string; removal: boolean; status: string }[]> => {
+	const lines = (await sh(m, HALF, [], 60_000)).trimEnd().split("\n");
+	if (lines.pop() !== "checked") throw new CodedError("guest-silent", "Linux did not confirm the package state");
+	return lines.map((line) => {
+		const [status, name] = line.split(" ");
+		if (!name || !status) throw new CodedError("guest-refused", "Linux returned an incomplete package state");
+		return { name, removal: /^[rp]/.test(status), status };
+	});
+};
 
 /** Who holds the lock of the package manager. Empty: nobody. */
 const BUSY = `f=/var/lib/dpkg/lock-frontend

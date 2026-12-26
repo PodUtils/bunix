@@ -7,6 +7,7 @@ import type { MachineRecord } from "../machines.ts";
 import type { Feature, System } from "../release.ts";
 import { closure } from "./choices.ts";
 import { Refusal, SetupOps } from "./guest.ts";
+import { repairPackages } from "./repair-list.ts";
 import { changes } from "./here.ts";
 import { patiently, type Asks } from "./patient.ts";
 
@@ -16,6 +17,10 @@ export interface Change {
 	/** Put the newer package of the desktop over the desktop that is there. */
 	update?: boolean;
 	testing?: string;
+	/** Names to check even after the last operation has left the queue. */
+	audit?: string[];
+	/** The current removal as planned by apt before it starts. */
+	removing?: string[];
 	left?: string[];
 	failed?: string[];
 	kept?: string[];
@@ -55,7 +60,7 @@ export interface ChangeOptions {
 	file: (part: string) => Promise<Uint8Array>;
 	/** The desktop package of the release, for `update`. */
 	desktop?: Feature;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "install" | "update"> & Partial<Pick<SetupOps, "finish" | "heal" | "unfinished">>;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "install" | "update" | "unfinished" | "finish"> & Partial<Pick<SetupOps, "removePlan" | "resumeRemoval">>;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -67,8 +72,6 @@ export interface Changed {
 	stayed?: string[];
 	/** Packages of this change that are not finished. The change stays in the record, and can go on. */
 	unfinished?: string[];
-	/** Other packages that are not set up completely. */
-	broken?: string[];
 }
 
 export async function runChange(o: ChangeOptions, change: Change): Promise<Changed> {
@@ -88,11 +91,29 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 	// This change was begun before and cut. It is finished from its own record:
 	// a program that is half removed is not "there" any more, and still has to go.
 	const resumed = !!o.record().change;
-	let pending: Change = plan;
+	const ids = [...change.add, ...change.remove, ...(change.update ? ["desktop"] : [])];
+	const audit = change.audit ?? [...new Set(ids.flatMap((id) => all[id]?.packages ?? []))];
+	let pending = { ...plan, audit };
+	// A tab can take over as soon as this record is visible. Save the apt
+	// names together with the operation, before the first guest write.
+	const prepare = async (next: typeof pending, installed: string[]): Promise<typeof pending> => {
+		const id = next.remove[0];
+		if (!ops.removePlan || !id || !all[id] || !installed.includes(id)) return next;
+		if (installed.some((other) => other !== id && closure(all, [other]).includes(id))) return next;
+		const names = packagesOnlyOf(all, id, [...installed, ...next.add], o.record().recipe?.packages);
+		if (!names.length) return next;
+		try {
+			const removing = await ops.removePlan(names);
+			return { ...next, removing, audit: [...new Set([...next.audit, ...removing])] };
+		} catch (e) {
+			// Keep the request. The removal step retries and shows the refusal.
+			view.line((e as Error).message);
+			return next;
+		}
+	};
+	if (!resumed) pending = await prepare(pending, has());
 	await keep({ change: pending });
-	// Where this does not work, the steps below say why.
-	if (resumed) await ops.heal?.().catch((e: Error) => view.log(`programs: ${e.message}`));
-	await ops.finish?.(resumed ? "cut" : "look").then((said) => resumed && said && view.line(said.slice(-2000)), (e: Error) => view.line(e.message));
+	if (resumed && (change.add.length || change.remove.length)) await ops.finish("cut");
 	const of = change.add.length + change.remove.length + (change.update ? 1 : 0);
 	let n = 0;
 	const show = (id: string, what: "add" | "remove" | "test" | "update") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
@@ -121,7 +142,26 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 		let went = true;
 		return (!names.length || await changeGuest("remove", id, async () => {
 			const before = await ops.present(names);
-			stayed.push(...(await ops.run("remove", names, part))?.stayed ?? []);
+			if (resumed && id === change.remove[0] && ops.resumeRemoval) {
+				let allowed = pending.removing;
+				if (!allowed) {
+					// Old records hold the program ID only. Include only its marked packages.
+					const owned = new Set(repairPackages(system, [id]));
+					const stay = new Set([...has().filter((x) => x !== id), ...pending.add].flatMap((x) => all[x]?.packages ?? []).concat(o.record().recipe?.packages ?? []));
+					const marked = (await ops.unfinished()).filter((p) => /^r[iHU]$/.test(p.status) && owned.has(p.name) && !stay.has(p.name) && !stay.has(p.name.split(":")[0]!));
+					allowed = [...new Set([...names, ...marked.map((p) => p.name)])];
+					pending = { ...pending, removing: allowed, audit: [...new Set([...pending.audit, ...allowed])] };
+					await keep({ change: pending });
+				}
+				stayed.push(...await ops.resumeRemoval(names, allowed, part));
+			} else {
+				if (ops.removePlan && !pending.removing) {
+					const removing = await ops.removePlan(names);
+					pending = { ...pending, removing, audit: [...new Set([...pending.audit, ...removing])] };
+					await keep({ change: pending });
+				}
+				stayed.push(...(await ops.run("remove", names, part)).stayed ?? []);
+			}
 			went = !before.length || (await ops.present(names)).length < before.length;
 		})) && went;
 	};
@@ -139,20 +179,23 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 	};
 	const order = async (program: string[] | undefined, id: string): Promise<boolean> =>
 		!program || changeGuest("switch a program", id, () => ops.order(program));
-	if (resumed && ops.heal) await ops.heal().catch((e: Error) => view.log(`programs: ${e.message}`));
 	for (const id of change.remove) {
 		n++;
 		const installed = has();
 		let features = installed;
 		// Of a resumed removal, the record can have lost what Linux still has a part of.
-		const some = () => patient("look at a program", async () => (await ops.present(all[id]!.packages)).length > 0, id);
+		const some = () => patient("look at a program", async () => {
+			if (pending.removing?.length || (await ops.present(all[id]!.packages)).length) return true;
+			const scope = new Set(repairPackages(system, [id]));
+			return (await ops.unfinished()).some((p) => /^r[iHU]$/.test(p.status) && scope.has(p.name));
+		}, id);
 		if (all[id] && (installed.includes(id) || resumed && await some()) && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
 			show(id, "remove");
 			if (await off(id)) features = installed.filter((x) => x !== id);
 			else if (!installed.includes(id)) features = [...installed, id];
 		}
 		if (features.includes(id)) kept.push(id);
-		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept], ...(stayed.length ? { stayed: [...stayed] } : {}) };
+		pending = await prepare({ ...pending, remove: pending.remove.slice(1), removing: undefined, kept: [...kept], ...(stayed.length ? { stayed: [...stayed] } : {}) }, features);
 		await keep({ features, change: pending });
 	}
 	if (change.update) {
@@ -186,13 +229,10 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<Chang
 		await keep({ change: pending });
 	}
 	// "Finished" is what the package manager shows, and nothing less.
-	const half = await ops.unfinished?.().catch((e: Error) => (view.log(`programs: ${e.message}`), [])) ?? [];
-	const ours = new Set([...change.add, ...change.remove].flatMap((id) => all[id]?.packages ?? []));
-	const taking = change.remove.length > 0;
-	const unfinished = half.filter((p) => ours.has(p.name) || taking && p.removal).map((p) => p.name);
-	const broken = half.map((p) => p.name).filter((name) => !unfinished.includes(name));
-	// What the user chose to keep or to leave out is not asked again.
-	await keep({ change: unfinished.length && !kept.length && !left.length ? pending : undefined });
+	const half = await ops.unfinished();
+	const ours = new Set(pending.audit);
+	const open = half.filter((p) => ours.has(p.name) || ours.has(p.name.split(":")[0]!)).map((p) => p.name);
+	await keep({ change: open.length ? pending : undefined });
 	view.part(1);
-	return { left, failed, ...(kept.length ? { kept } : {}), ...(stayed.length ? { stayed } : {}), ...(unfinished.length ? { unfinished } : {}), ...(broken.length ? { broken } : {}) };
+	return { left, failed, ...(kept.length ? { kept } : {}), ...(stayed.length ? { stayed } : {}), ...(open.length ? { unfinished: open } : {}) };
 }

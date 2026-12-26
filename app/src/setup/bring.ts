@@ -45,7 +45,9 @@ if [ -s ${DIR}/package.deb ]; then
 	*) dpkg --force-depends --force-confold --force-confdef -i ${DIR}/package.deb ;;
 	esac
 fi
-[ -z "$(ls /var/lib/dpkg/updates)$(dpkg --audit)" ] || dpkg --force-confold --force-confdef --configure -a`;
+for update in /var/lib/dpkg/updates/[0-9]*; do
+	[ ! -f "$update" ] || { dpkg --force-confold --force-confdef --configure -a; exit $?; }
+done`;
 /** Our package is not known to apt at all any more: what only it needed still goes. */
 export const AUTOREMOVE = `export LC_ALL=C DEBIAN_FRONTEND=noninteractive; apt-get -y -q --auto-remove purge -o DPkg::Lock::Timeout=300`;
 /**
@@ -88,21 +90,19 @@ sync`;
 /** apt drops automatic marks before dpkg finishes. Keep the user's marks across a cut. */
 const REMOVE = `set -eu
 export LC_ALL=C
-mkdir -p /var/lib/bunix && cd /var/lib/bunix
-# Restore marks held by an earlier version.
-[ ! -s desktop-keep ] || xargs apt-mark auto <desktop-keep >/dev/null
-rm -f desktop-keep
+state=/var/lib/bunix
 d=$(mktemp -d /run/bunix-remove.XXXXXX)
 trap 'rm -r "$d"' EXIT
 eval "$(apt-config shell marks Dir::State::extended_states/f status Dir::State::status/f)"
 if [ -f "$marks" ]; then cp "$marks" "$d/before"; else : >"$d/before"; fi
 cp "$d/before" "$d/marks"
 cp "$status" "$d/status"
-export marks status d
+export BUNIX_APT_MARKS="$marks" BUNIX_DPKG_STATUS="$status"
 cat >"$d/check" <<'CHECK'
 #!/bin/sh
-if [ -f "$marks" ]; then cmp -s "$marks" "$d/before"; else [ ! -s "$d/before" ]; fi &&
-cmp -s "$status" "$d/status" || { echo "The package selections changed. Try again." >&2; exit 1; }
+dir=\${0%/*}
+if [ -f "$BUNIX_APT_MARKS" ]; then cmp -s "$BUNIX_APT_MARKS" "$dir/before"; else [ ! -s "$dir/before" ]; fi &&
+cmp -s "$BUNIX_DPKG_STATUS" "$dir/status" || { echo "The package selections changed. Try again." >&2; exit 1; }
 CHECK
 chmod 700 "$d/check"
 printf 'Dir::State::extended_states "%s/marks";\\n' "$d" >"$d/apt.conf"
@@ -110,11 +110,13 @@ printf 'DPkg::Pre-Invoke:: "%s/check";\\n' "$d" >>"$d/apt.conf"
 export APT_CONFIG="$d/apt.conf"
 eval "$(apt-config shell working Dir::State::extended_states/f)"
 [ "$working" = "$d/marks" ] || { echo "apt could not use the temporary package marks" >&2; exit 1; }
+# A previous version held some packages in the real marks file.
+[ ! -s "$state/desktop-keep" ] || xargs apt-mark auto <"$state/desktop-keep" >/dev/null
 # Protect automatic packages that the desktop installation did not bring.
 p=bunix-desktop; dpkg-query -W $p >/dev/null 2>&1 || p=
 apt-get -s --auto-remove remove $p >"$d/plan"
 awk '$1 == "Remv" && $2 != "bunix-desktop" { print $2 }' "$d/plan" | sed 's/:.*//' | sort -u >"$d/names"
-: >"$d/brought"; [ ! -e desktop-brought ] || sort -u desktop-brought >"$d/brought"
+: >"$d/brought"; [ ! -e "$state/desktop-brought" ] || sort -u "$state/desktop-brought" >"$d/brought"
 comm -23 "$d/names" "$d/brought" >"$d/keep"
 [ ! -s "$d/keep" ] || xargs apt-mark manual <"$d/keep" >/dev/null
 "$@"`;
@@ -124,7 +126,10 @@ export const removal = (file: string, args: string[]) => ({ file: "/bin/sh", arg
 /** After a successful removal, report the desktop packages the user chose to keep. */
 const FREE = `set -e
 export LC_ALL=C
+[ -d /var/lib/bunix ] || { echo "?"; exit 0; }
 cd /var/lib/bunix
+[ ! -s desktop-keep ] || xargs apt-mark auto <desktop-keep >/dev/null
+rm -f desktop-keep
 case $(dpkg-query -W -f '\${db:Status-Abbrev}' bunix-desktop 2>/dev/null) in [ih]?*) exit 0 ;; esac
 [ -e desktop-brought ] || { echo "?"; exit 0; }
 apt-mark showmanual | sed 's/:.*//' | sort -u >desktop-manual

@@ -5,7 +5,7 @@
 // known (machines.ts). So a bad file, a full drive or a closed tab never
 // harms a machine that is there.
 
-import { BLOCK, CLUSTER, CLUSTER_BLOCKS } from "../../disk/src/format.ts";
+import { BLOCK, CLUSTER, CLUSTER_BLOCKS, popcount } from "../../disk/src/format.ts";
 import { fix, type Fixed } from "../../disk/src/moment.ts";
 import { opfsHome } from "../../disk/src/opfs.ts";
 import { openDisk } from "../../disk/src/home.ts";
@@ -310,42 +310,60 @@ function pax(key: string, value: string): string {
 	return n + field;
 }
 
-/** GNU sparse tar 1.0. Store only clusters with data. A tar reader restores the gaps. */
-async function writeDataImage(d: Fixed, out: FileSystemWritableFileStream): Promise<void> {
-	const extents: { at: number; bytes: number }[] = [];
-	let used = 0;
-	for (const { c } of d.parts()) {
-		const at = c * CLUSTER, bytes = Math.min(CLUSTER, d.size - at), last = extents.at(-1);
-		if (last && last.at + last.bytes === at) last.bytes += bytes;
-		else extents.push({ at, bytes });
-		used += bytes;
+/** Each line pair gives the offset and length of a run of mapped blocks. */
+function* sparseEntries(d: Fixed): Generator<string> {
+	let start = 0, end = 0;
+	for (const { c, parts } of d.parts()) {
+		const mask = parts.reduce((bits, p) => bits | p.mask, 0);
+		for (let i = 0; i < CLUSTER_BLOCKS; i++) {
+			if (!(mask & (1 << i))) continue;
+			const at = c * CLUSTER + i * BLOCK;
+			if (at !== end) {
+				if (end > start) yield `${start}\n${end - start}\n`;
+				start = at;
+			}
+			end = at + BLOCK;
+		}
 	}
-	extents.push({ at: d.size, bytes: 0 });
-	const map = ascii.encode(extents.length + "\n" + extents.map(e => `${e.at}\n${e.bytes}\n`).join(""));
+	if (end > start) yield `${start}\n${end - start}\n`;
+	yield `${d.size}\n0\n`;
+}
+
+/** GNU sparse tar 1.0. The data follows the map in disk order. */
+async function writeDataImage(d: Fixed, out: FileSystemWritableFileStream): Promise<void> {
+	// Size the map before the header. A fragmented disk can have millions of runs.
+	let count = 0, mapBytes = 0;
+	for (const entry of sparseEntries(d)) {
+		count++;
+		mapBytes += entry.length;
+	}
+	let batch = count + "\n";
+	mapBytes += batch.length;
+	const used = d.blocks * BLOCK;
 	const meta = ascii.encode(pax("GNU.sparse.major", "1") + pax("GNU.sparse.minor", "0") +
 		pax("GNU.sparse.name", "data.img") + pax("GNU.sparse.realsize", String(d.size)));
-	const padded = async (bytes: Uint8Array<ArrayBuffer>) => {
-		await out.write(bytes);
-		await out.write(new Uint8Array(sector(bytes.length) - bytes.length));
-	};
 	await out.write(tarHeader("PaxHeaders/data.img", "x", meta.length));
-	await padded(meta);
-	await out.write(tarHeader("GNUSparseFile/data.img", "0", sector(map.length) + used));
-	await padded(map);
-	const packed = new Uint8Array(CLUSTER), cluster = new Uint8Array(CLUSTER), say = progress(used);
+	await out.write(meta);
+	await out.write(new Uint8Array(sector(meta.length) - meta.length));
+	await out.write(tarHeader("GNUSparseFile/data.img", "0", sector(mapBytes) + used));
+	for (const entry of sparseEntries(d)) {
+		batch += entry;
+		if (batch.length >= 16 * 1024) {
+			await out.write(ascii.encode(batch));
+			batch = "";
+		}
+	}
+	if (batch) await out.write(ascii.encode(batch));
+	await out.write(new Uint8Array(sector(mapBytes) - mapBytes));
+	const packed = new Uint8Array(CLUSTER), say = progress(used);
 	let done = 0;
 	for (const { c, parts } of d.parts()) {
-		const mask = await d.read(c, parts, packed);
-		cluster.fill(0);
-		for (let i = 0, at = 0; i < CLUSTER_BLOCKS; i++) if (mask & (1 << i)) {
-			cluster.set(packed.subarray(at, at + BLOCK), i * BLOCK);
-			at += BLOCK;
-		}
-		const bytes = Math.min(CLUSTER, d.size - c * CLUSTER);
-		await out.write(cluster.subarray(0, bytes));
+		const bytes = popcount(await d.read(c, parts, packed)) * BLOCK;
+		await out.write(packed.subarray(0, bytes));
 		say(done += bytes);
 	}
-	await out.write(new Uint8Array(sector(used) - used + 1024));
+	if (done !== used) throw new CodedError("disk-damaged", "the data disk block count differs from its map");
+	await out.write(new Uint8Array(1024));
 }
 
 async function saveOwnData(o: FilesOrder & { t: "save-own-data" }): Promise<true> {

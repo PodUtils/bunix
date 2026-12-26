@@ -139,13 +139,22 @@ export function writeFull(f: SyncFile, buf: Uint8Array, at: number): void {
 	}
 }
 
+/** A size query can fail while the saved bytes are still intact. */
+export function snapshotSize(f: SyncFile): number {
+	try {
+		return f.getSize();
+	} catch (cause) {
+		throw new CodedError("disk-failed", "cannot read the size of the saved memory", { cause });
+	}
+}
+
 /** A read that stops inside the file says nothing about the validity of the save. */
 export function readSnapshot(f: SyncFile, buf: Uint8Array, at: number): boolean {
 	try {
 		if (readFull(f, buf, at)) return true;
-		if (at + buf.length > f.getSize()) return false;
 	} catch (cause) {
 		throw new CodedError("disk-failed", "cannot read the saved memory", { cause });
 	}
+	if (at + buf.length > snapshotSize(f)) return false;
 	throw new CodedError("disk-failed", "the read stopped inside the saved memory file");
 }

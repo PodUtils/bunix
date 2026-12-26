@@ -9,8 +9,8 @@ import { DATA } from "../src/snaphead.ts";
 import { codecWasm, MemDir } from "./util.ts";
 
 const wasm = codecWasm();
-for (const fault of ["slot", "metadata", "frame"]) {
-	test("a stalled " + fault + " read keeps the published save", async t => {
+for (const fault of ["slot", "metadata", "frame", "size"]) {
+	test("a failed " + fault + " read keeps the published save", async t => {
 		const dir = new MemDir(), open = () => SnapFile.open(dir, new Codec(wasm));
 		const bytes = new Uint8Array(PAGE).fill(42);
 		const writer = await open();
@@ -22,10 +22,18 @@ for (const fault of ["slot", "metadata", "frame"]) {
 		let stalled = true, hits = 0;
 		dir.open = async (...args) => {
 			const file = await real(...args), read = file.read.bind(file);
+			if (fault === "size" && args[0] === FILES[0]) {
+				const size = file.getSize.bind(file);
+				file.getSize = () => {
+					if (!stalled) return size();
+					hits++;
+					throw new DOMException("file size unavailable", "NotReadableError");
+				};
+			}
 			file.read = (buf, opts) => {
 				const at = opts.at;
 				if (stalled && args[0] === FILES[0] &&
-					(fault === "slot" ? at < DATA : fault === "metadata" ? at > DATA : at === DATA)) {
+					(fault === "slot" ? at < DATA : fault === "metadata" ? at > DATA : fault === "frame" && at === DATA)) {
 					hits++;
 					return 0;
 				}

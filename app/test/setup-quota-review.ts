@@ -5,7 +5,7 @@ import { main, type Bench } from "./case.ts";
 import { open, page } from "./setup-steps.ts";
 import { sleep } from "./site.ts";
 
-async function quota(x: Bench) {
+async function quota(x: Bench, early: boolean) {
 	const t = await open(x);
 	const recipe = { format: 1, system: "debian", features: [], settings: PLAIN, commands: [
 		"echo run >> ~/runs; echo begin-write; sleep 8; dd if=/dev/urandom of=~/payload bs=1M count=160 conv=fsync status=none && sha256sum ~/payload > ~/check",
@@ -22,11 +22,13 @@ async function quota(x: Bench) {
 		await t.waitFor(box + "?.innerText.includes('any more room')", 240_000);
 		const asked = await t.p.evaluate(box + ".innerText");
 		x.note(String(asked));
-		await t.p.click("#setup .trouble button:text-is('Try again')");
-		// The user tried before freeing enough space. They still need a question.
-		await sleep(5000);
-		hidden = !await t.p.evaluate(box + "?.innerText.includes('Try again')");
-		x.note("retry visible while the origin was still full: " + !hidden);
+		if (early) {
+			await t.p.click("#setup .trouble button:text-is('Try again')");
+			// The user tried before freeing enough space. They still need a question.
+			await sleep(5000);
+			hidden = !await t.p.evaluate(box + "?.innerText.includes('Try again')");
+			x.note("retry visible while the origin was still full: " + !hidden);
+		}
 	} finally {
 		await cdp.send("Storage.overrideQuotaForOrigin", { origin });
 	}
@@ -39,4 +41,4 @@ async function quota(x: Bench) {
 	x.eq(hidden, false, "Try again stays available while the disk is stalled");
 }
 
-await main({ quota: { run: quota } });
+await main({ quota: { run: (x) => quota(x, true) }, freed: { run: (x) => quota(x, false) } });

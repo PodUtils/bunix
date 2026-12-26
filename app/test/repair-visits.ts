@@ -24,6 +24,7 @@ n=$(cat /home/user/hook-count 2>/dev/null || echo 0)
 echo $((n+1)) >/home/user/hook-count
 sync
 if [ -f /home/user/pause-hook ] && [ "$n" -lt 2 ]; then sleep 45; fi
+if [ -f /home/user/refuse-hook ]; then echo "cannot finish the test removal" >&2; exit 1; fi
 if [ -f /home/user/fill-hook ] && [ ! -f /home/user/filled ]; then
   dd if=/dev/urandom of=/home/user/fill bs=1M count=96 conv=fsync status=none
   touch /home/user/filled
@@ -104,6 +105,19 @@ async function full(x: Bench) {
 	await t.p.click(prompt("Try again"));
 	await t.waitFor("bunix.log.some(l => l.includes('repaired what a cut'))", 240_000);
 	await checked(x, t);
+}
+
+async function refused(x: Bench) {
+	let t = await start(x);
+	await t.must("touch /home/user/refuse-hook; " + marked);
+	t = await restart(x, t);
+	await ask(t);
+	await t.waitFor("bunix.log.some(l => l.includes('the repair of the packages ended with'))");
+	x.note("dpkg refused the purge");
+	x.eq(await t.must("test -e /etc/review-local.conf && echo present"), "present", "the purge failed");
+	const words = await t.p.evaluate("document.querySelector('#notice:not([hidden])')?.innerText ?? ''");
+	x.note("notice after refusal: " + JSON.stringify(words));
+	x.match(String(words), /couldn.t|failed|unfinished|try again/i, "the refusal is visible to the user");
 }
 
 // Serve both releases' content at the same origin. Leave service workers enabled.
@@ -247,4 +261,4 @@ async function unrelated(x: Bench) {
 	x.eq(result.stdout.trim(), "edited\nri", "the pending addition preserves the terminal removal and its settings");
 }
 
-await main({ clean: { run: clean }, terminal: { run: terminal }, unrelated: { run: unrelated }, cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });
+await main({ refused: { run: refused }, clean: { run: clean }, terminal: { run: terminal }, unrelated: { run: unrelated }, cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });

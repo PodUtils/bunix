@@ -133,10 +133,10 @@ export interface Action {
 
 interface Notice { id: string; text: string; actions: Action[]; closeText: string }
 let regular: Notice | null = null;
-let stalled: Notice | null = null;
+let storage: Notice | null = null;
 
 function drawNotice(): void {
-	const n = stalled ?? regular, box = el("notice");
+	const n = storage ?? regular, box = el("notice");
 	box.hidden = !n;
 	if (!n) return;
 	box.dataset.id = n.id;
@@ -150,20 +150,19 @@ function drawNotice(): void {
 
 export function notice(id: string, text: string, actions: Action[] = [], closeText = "Close"): void {
 	const n = { id, text, actions, closeText };
-	if (id === "space" && !closeText) stalled = n;
+	if (id === "space") storage = n;
 	else {
-		if (id === "space") stalled = null;
 		regular = n;
-		if (stalled) return;
+		if (storage) return;
 	}
 	drawNotice();
 }
 
 export function dropNotice(id?: string): void {
-	const before = stalled ?? regular;
-	if (!id || id === stalled?.id) stalled = null;
+	const before = storage ?? regular;
+	if (!id || id === storage?.id) storage = null;
 	if (!id || id === regular?.id) regular = null;
-	if (before !== (stalled ?? regular)) drawNotice();
+	if (before !== (storage ?? regular)) drawNotice();
 }
 
 /** A sentence over the terminal while the machine cannot take keys; "" removes it. */

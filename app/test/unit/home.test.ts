@@ -166,6 +166,13 @@ describe("machine choices in the browser", { skip: !process.env.CHROME }, () => 
 			await p.evaluate('saved.resolve({ exitCode: 2, stdout: "", stderr: "the repair timed out" })');
 			const visible = await p.locator("#notice:not([hidden])").allInnerTexts();
 			assert.match(visible.join(" "), /free up space/i);
+			await p.evaluate(`(() => {
+				const disk = new BroadcastChannel("web-disk:" + first.id + "/main");
+				disk.postMessage({ type: "space", state: "ok" });
+				disk.close();
+			})()`);
+			await p.getByRole("button", { name: "Check again" }).waitFor();
+			assert.match(await p.locator("#notice").innerText(), /the repair timed out/);
 		} finally { await p.close(); }
 	});
 

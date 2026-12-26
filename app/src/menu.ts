@@ -187,6 +187,7 @@ export class Menu {
 
 	watch(s: Session): void {
 		this.#disk?.close();
+		dropNotice("space");
 		const disk = this.#disk = new DiskControl(diskRef(s.record.id));
 		disk.onReport = (r) => {
 			if (r.type === "error") notice("disk", words.diskError, [{ text: words.saveFile, run: () => this.do("save") }]);

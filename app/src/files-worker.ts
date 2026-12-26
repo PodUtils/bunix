@@ -5,7 +5,7 @@
 // known (machines.ts). So a bad file, a full drive or a closed tab never
 // harms a machine that is there.
 
-import { BLOCK, CLUSTER, CLUSTER_BLOCKS, popcount } from "../../disk/src/format.ts";
+import { BLOCK, CLUSTER, CLUSTER_BLOCKS, CURRENT, popcount } from "../../disk/src/format.ts";
 import { fix, type Fixed } from "../../disk/src/moment.ts";
 import { opfsHome } from "../../disk/src/opfs.ts";
 import { openDisk } from "../../disk/src/home.ts";
@@ -271,16 +271,27 @@ async function keepVolumes({ place, volumes, codec }: FilesOrder & { t: "volumes
 	return out;
 }
 
-/** The disk code can settle a checkpoint on open. Give it a private working copy. */
-async function copyDiskDirectory(from: FileSystemDirectoryHandle, to: FileSystemDirectoryHandle): Promise<void> {
-	for await (const [name, entry] of (from as FileSystemDirectoryHandle & { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-		if (entry.kind === "directory") await copyDiskDirectory(entry, await to.getDirectoryHandle(name, { create: true }));
-		else {
-			const file = await (entry as FileSystemFileHandle).getFile();
-			const out = await to.getFileHandle(name, { create: true });
-			await file.stream().pipeTo(await out.createWritable());
-		}
-	}
+async function copyFile(from: FileSystemFileHandle, to: FileSystemDirectoryHandle): Promise<void> {
+	const file = await from.getFile(), out = await to.getFileHandle(from.name, { create: true });
+	await file.stream().pipeTo(await out.createWritable());
+}
+
+/** Open a private copy. Let the disk reader select the current generation before copying its files. */
+async function openRecoveryDisk(ref: ReturnType<typeof diskRef>, work: FileSystemDirectoryHandle) {
+	const { dir } = await diskDir(ref), home = opfsHome(work, { flushWorker: false, syncNames: false });
+	await copyFile(await dir.getFileHandle(CURRENT), work);
+	return openDisk({
+		...home,
+		async dir(name, create) {
+			if (create) throw new CodedError("disk-damaged", "recovery needs an existing disk");
+			const source = await dir.getDirectoryHandle(name);
+			const copy = await work.getDirectoryHandle(name, { create: true });
+			for await (const entry of (source as FileSystemDirectoryHandle & { values(): AsyncIterable<FileSystemHandle> }).values()) {
+				if (entry.kind === "file") await copyFile(entry as FileSystemFileHandle, copy);
+			}
+			return home.dir(name, false);
+		},
+	}, { ...ref, size: 0 });
 }
 
 const ascii = new TextEncoder();
@@ -373,8 +384,7 @@ async function saveOwnData(o: FilesOrder & { t: "save-own-data" }): Promise<true
 		const imports = await root.getDirectoryHandle("imports", { create: true });
 		const work = await imports.getDirectoryHandle(place, { create: true });
 		try {
-			await copyDiskDirectory((await diskDir(ref)).dir, work);
-			const { disk } = await openDisk(opfsHome(work, { flushWorker: false }), { ...ref, size: 0 });
+			const { disk } = await openRecoveryDisk(ref, work);
 			try {
 				const base = baseOf(disk.super.identity);
 				if (!base || !sameBase(base, o.base)) throw new CodedError("disk-other", "the data disk belongs to another system");

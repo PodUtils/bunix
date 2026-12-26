@@ -120,7 +120,9 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		n++;
 		const installed = has();
 		let features = installed;
-		if ((resumed || installed.includes(id)) && all[id] && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
+		// Of a resumed removal, the record can have lost what Linux still has a part of.
+		const some = () => patient("look at a program", async () => (await ops.present(all[id]!.packages)).length > 0, id);
+		if (all[id] && (installed.includes(id) || resumed && await some()) && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
 			show(id, "remove");
 			if (await off(id)) features = installed.filter((x) => x !== id);
 			else if (!installed.includes(id)) features = [...installed, id];

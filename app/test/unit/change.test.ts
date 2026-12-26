@@ -19,11 +19,11 @@ test("a change removes first what needs another one, and adds what is needed fir
 	assert.deepEqual(packagesOnlyOf(all, "python", ["python", "code"]), ["python3"], "git stays for the other one");
 });
 
-function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean ; half?: { name: string; removal: boolean }[] } = {}) {
+function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean ; half?: { name: string; removal: boolean }[]; /** What the record says, when it differs from Linux. */ record?: string[] } = {}) {
 	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
 	const machine = { sync: async () => true }, there = new Set((o.has ?? []).flatMap((id) => all[id]!.packages));
 	let record = {
-		features: o.has ?? [], change: o.change,
+		features: o.record ?? o.has ?? [], change: o.change,
 		recipe: { format: 1, system: "debian", settings: PLAIN, features: [], packages: o.packages ?? [] },
 	} as unknown as MachineRecord;
 	const system = { agent: { path: "/g", version: 2, limits: { install: 10, remove: 10, try: 10 } }, features: all } as unknown as System;
@@ -145,7 +145,7 @@ test("a kill during a program test resumes the test with the installed program",
 	assert.ok(first.record.change);
 	const next = world({ has: first.record.features, change: first.record.change });
 	await next.go(next.record.change!);
-	assert.deepEqual(next.did, ["try true"]);
+	assert.deepEqual(next.did.filter((x) => !x.startsWith("finish")), ["try true"]);
 	assert.deepEqual([next.record.features, next.record.change], [["code"], undefined]);
 });
 
@@ -165,7 +165,7 @@ test("a program that another one of the user needs stays, and the question comes
 	w.beforeGuest = () => { throw new Refusal({ op: "remove", ok: false, ms: 1, faults: [{ step: "remove", code: "needed", exit: 1 }], needed: ["client"] }); };
 	w.answer = (code, id, needed) => (asked.push([code, id, needed]), "skip");
 	const end = await w.go({ add: [], remove: ["python"] });
-	assert.deepEqual([asked, end.kept, w.did.length, w.record.features], [[["guest-refused", "python", ["client"]]], ["python"], 1, ["python"]]);
+	assert.deepEqual([asked, end.kept, w.did.filter((x) => !x.startsWith("finish")).length, w.record.features], [[["guest-refused", "python", ["client"]]], ["python"], 1, ["python"]]);
 });
 
 test("a program that Linux does not show afterwards is neither added nor removed", async () => {
@@ -195,7 +195,7 @@ test("a switch counts as off only when its test fails", async () => {
 
 test("a removal that was cut is finished although the program is not there any more", async () => {
 	// Half removed: the page saw that it is not there. The record of the change still has it.
-	const w = world({ has: [], change: { add: [], remove: ["python"] } });
+	const w = world({ has: ["python"], record: [], change: { add: [], remove: ["python"] } });
 	await w.go({ add: [], remove: ["python"] });
 	assert.deepEqual(w.did, ["finish true", "remove python3 git"], "what a cut left first, then the removal");
 	assert.deepEqual([w.record.features, w.record.change], [[], undefined]);

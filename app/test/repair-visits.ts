@@ -282,13 +282,13 @@ async function extra(x: Bench) {
 	const asked = "!!document.querySelector('#setup .trouble:not([hidden]) button')";
 	await t.waitFor(asked + " || document.getElementById('setup').dataset.page === 'ready'", 180_000);
 	x.eq(await t.p.evaluate(asked), true, "the expanded apt removal needs an answer");
-	const status = "dpkg-query -W -f '\\${binary:Package} \${db:Status-Abbrev}' review-local zip";
-	x.eq((await t.must(status)).trim(), "review-local ii \nzip ii".trim(), "the hook refused the whole removal");
+	const status = "dpkg-query -W -f '${binary:Package} ${db:Status-Abbrev}\\n' review-local zip";
+	x.eq((await t.must(status)).trim(), "review-local ii \nzip ii", "the hook refused the whole removal");
 	await t.must("apt-mark manual review-local; sync");
 	await t.p.click("#setup .trouble button:text-is('Try again')");
 	await t.waitFor("document.getElementById('setup').dataset.page === 'ready'", 180_000);
 	x.match(await t.p.evaluate("document.getElementById('setup').innerText") as string, /Program changes finished/);
-	x.eq((await t.must(status)).trim(), "review-local ii \nzip rc".trim(), "only the recorded name went");
+	x.eq((await t.must(status)).trim(), "review-local ii \nzip rc", "only the recorded name went");
 	x.eq(await t.must("cat /etc/zip.conf /etc/review-local.conf"), "edited\nedited", "both settings survived");
 }
 

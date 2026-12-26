@@ -80,7 +80,7 @@ async function damaged(x: Bench): Promise<void> {
 	await until(t, "setup asks about the damaged download", "!!document.querySelector('#setup .trouble:not([hidden]) button')", 60_000);
 	x.match(await t.p.textContent("#setup .trouble:not([hidden])"), /downloaded file is damaged or incomplete/);
 	x.eq(requests, 2, "one download and one fresh copy");
-	await t.p.click("#setup .trouble button:text-is('Continue without Desktop')");
+	await t.p.click("#setup .trouble button:has-text('Continue without')");
 	await until(t, "setup finishes without the desktop", "document.querySelector('#setup').dataset.page === 'ready'", 60_000);
 	x.eq(await t.must("dpkg-query -W bunix-desktop >/dev/null 2>&1 && echo installed || echo absent"), "absent", "desktop package");
 	x.eq(await t.must("cat /home/user/file"), "mine", "the user's file");

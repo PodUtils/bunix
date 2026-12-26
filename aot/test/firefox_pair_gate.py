@@ -3,6 +3,7 @@
 """Check six numbered main-host orders for the Firefox toolbar pack."""
 
 import argparse
+from decimal import Decimal
 from fractions import Fraction
 import json
 from pathlib import Path
@@ -83,13 +84,53 @@ def pair(log, candidate, stock_release):
     return (int(share), number), (header[1], arms), ([(int(a), int(b)) for *_, a, b in records], delivery)
 
 
-def score(logs, candidate, stock_release):
+COST_FIELDS = (
+    "Candidate pack bytes", "Candidate pack requests", "Site bytes before first click",
+    "Site bytes through final close", "Setup start to first click readiness (ms)",
+    "Initial desktop open (ms)", "Return tab to desktop (ms)",
+    "Tab before first click (MiB above empty)", "Tab after first paint (MiB above empty)",
+    "Tab after second paint (MiB above empty)", "Tab after return paint (MiB above empty)",
+)
+
+
+def visit_costs(log):
+    lines = log.splitlines()
+    cost_header = "| Cost | Control median | Trial median | Median paired change | Maximum paired change |"
+    pair_header = "| Pair | First setting | Launch | Control toolbar ms | Trial toolbar ms |"
+    if lines.count(cost_header) != 1 or lines.count(pair_header) != 1:
+        raise ValueError("expected one cost table and one numbered table")
+    start, stop = lines.index(cost_header), lines.index(pair_header)
+    costs = {}
+    for line in lines[start + 2:stop]:
+        fields = [field.strip() for field in line.split("|")]
+        if len(fields) != 7 or fields[1] not in COST_FIELDS:
+            continue
+        name, control, trial = fields[1:4]
+        if name in costs or not all(re.fullmatch(r"[0-9]+\.[0-9]{2}", v) for v in (control, trial)):
+            raise ValueError(f"invalid or repeated visit cost: {name}")
+        costs[name] = Decimal(control), Decimal(trial)
+    if set(COST_FIELDS) != costs.keys():
+        raise ValueError("incomplete visit costs")
+    return costs
+
+
+def cost_rows(costs):
+    for share in (50, 100):
+        for field in COST_FIELDS:
+            observations = [costs[share, n][field] for n in (1, 2, 3)]
+            stock, trial = zip(*observations)
+            yield share, field, median(stock), median(trial), median(b - a for a, b in observations)
+
+
+def score(logs, candidate, stock_release, *, costs=None):
     pairs = {}
     identities = []
     for log in logs:
         key, identity, times = pair(log, candidate, stock_release)
         if key in pairs:
             raise ValueError("duplicate quota and pair number")
+        if costs is not None:
+            costs[key] = visit_costs(log)
         pairs[key] = times
         identities.append(identity)
     if pairs.keys() != {(s, n) for s in (50, 100) for n in (1, 2, 3)}:
@@ -109,15 +150,22 @@ if __name__ == "__main__":
     parser.add_argument("candidate", help="expected SHA-256 of the candidate pack")
     parser.add_argument("stock_release", help="expected SHA-256 of the control release manifest")
     parser.add_argument("logs", nargs=6, type=Path)
+    parser.add_argument("--costs", action="store_true", help="also require and report matched visit costs")
     args = parser.parse_args()
+    costs = {} if args.costs else None
     if not all(re.fullmatch(r"[a-f0-9]{64}", value) for value in (args.candidate, args.stock_release)):
         parser.error("invalid candidate or release digest")
     try:
-        rows = list(score((p.read_text() for p in args.logs), args.candidate, args.stock_release))
+        rows = list(score((p.read_text() for p in args.logs), args.candidate, args.stock_release, costs=costs))
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(2, f"Invalid measurement. {error}\n")
     print("| CPU | Launch | Stock median ms | Trial median ms | Change | Max trial bytes per visit | Time gate |")
     print("| ---: | --- | ---: | ---: | ---: | ---: | --- |")
     for share, phase, a, b, delivered, passed in rows:
         print(f"| {share}% | {phase} | {a} | {b} | {100*(b-a)/a:+.2f}% | {delivered} | {'pass' if passed else 'fail'} |")
+    if costs is not None:
+        print("\n| CPU | Visit cost | Stock median | Trial median | Median paired difference |")
+        print("| ---: | --- | ---: | ---: | ---: |")
+        for share, field, stock, trial, delta in cost_rows(costs):
+            print(f"| {share}% | {field} | {stock:.2f} | {trial:.2f} | {delta:+.2f} |")
     raise SystemExit(0 if all(r[-1] for r in rows) else 1)

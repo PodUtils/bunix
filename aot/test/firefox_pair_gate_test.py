@@ -2,10 +2,14 @@
 # SPDX-License-Identifier: 0BSD
 """Check the two CPU gates at the exact one-third boundary."""
 
+import contextlib
+import io
 import json
+from pathlib import Path
+import runpy
 import unittest
 
-from firefox_pair_gate import PHASES, score
+from firefox_pair_gate import COST_FIELDS, PHASES, cost_rows, score
 
 PACK = "c" * 64
 STOCK = "a" * 64
@@ -52,6 +56,33 @@ class PairGate(unittest.TestCase):
         ]:
             with self.subTest(field=original), self.assertRaises(ValueError):
                 list(score([log.replace(original, replacement) for log in self.logs], PACK, STOCK))
+
+    def test_visit_costs(self):
+        writer = runpy.run_path(str(Path(__file__).with_name("firefox-compare.py")))
+        logs = []
+        for share in (50, 100):
+            for n, (stock, trial) in enumerate([(10, 40), (20, 19), (50, 51)], start=1):
+                head, rest = receipt(share, n).split("| Firefox toolbar |", 1)
+                arms = {}
+                for active, value in [(False, stock), (True, trial)]:
+                    costs = dict.fromkeys(COST_FIELDS, value)
+                    costs["Candidate pack requests"] = int(active)
+                    costs["Candidate pack bytes"] = int(active) * 3812012
+                    times = {p: {"page": 120, "toolbar": 60 if active and p == "first" else 90} for p in PHASES}
+                    arms[active] = writer["LaunchSeries"]((), times, costs)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    writer["summary"]([arms])
+                numbered = "| Pair | First setting | Launch | Control toolbar ms | Trial toolbar ms |"
+                logs.append(head + out.getvalue() + numbered + rest[rest.index(f"\n| {n} | "):])
+        costs = {}
+        self.assertTrue(all(row[-1] for row in score(logs, PACK, STOCK, costs=costs)))
+        rows = list(cost_rows(costs))
+        self.assertEqual(len(rows), 2 * len(COST_FIELDS))
+        self.assertIn((50, "Initial desktop open (ms)", 20, 40, 1), rows)
+        self.assertIn((100, "Candidate pack bytes", 0, 3812012, 3812012), rows)
+        with self.assertRaisesRegex(ValueError, "incomplete visit costs"):
+            list(score([logs[0].replace("Tab after first paint", "Unknown"), *logs[1:]], PACK, STOCK, costs={}))
 
     def test_refuse(self):
         for original, replacement in [

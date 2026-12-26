@@ -746,8 +746,8 @@ For each numbered order, put the CPU share in its first command line.
 Print `cat /sys/fs/cgroup/cpu.max` before the first effective CPU check
 and after the last one. Keep the pair identities, both paint summaries,
 the cost table, the numbered toolbar table and the final runner status.
-Each toolbar median and paired difference must agree with its numbered row. Use the expected pack and stock
-release manifest digests from the test inputs.
+Each toolbar median and paired difference must agree with its numbered row.
+Use the expected pack and stock release digests from the test inputs.
 
 ```sh
 python3 aot/test/firefox_pair_gate.py "$PACK_SHA256" "$STOCK_RELEASE" \
@@ -760,3 +760,9 @@ requests and bytes. At each share, the first toolbar median must fall
 by at least one third. The second and resumed toolbar medians must stay
 at or below the control. The command exits 0 when all six time checks
 pass, 1 for a missed time target and 2 for invalid evidence.
+
+Add `--costs` for the catalogue. At each CPU share the reader reports the
+stock median, trial median and median of the three paired differences.
+Site bytes count data sent by the site. Tab memory is the browser process
+total above the empty browser. The paint memory samples follow page
+content. Disk space after installation needs a separate measurement.

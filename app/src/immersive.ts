@@ -315,8 +315,15 @@ export class Immersive {
 			target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
 		};
 		row.append(label, " ", send);
+		row.id = "send-text-row";
+		d.querySelector("#send-text-row")?.remove();
 		el("send-keys-row").after(row);
-		d.addEventListener("close", () => row.remove(), { once: true });
+		d.onclose = () => {
+			// A close event can arrive after the next open.
+			if (d.open) return;
+			row.remove();
+			d.onclose = null;
+		};
 	}
 
 	#fullButton(): void {

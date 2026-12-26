@@ -172,6 +172,24 @@ test("send only the text the user confirms to the same Linux session", { skip: !
 	});
 });
 
+test("keep the text field when Send keys opens again before the close event", { skip: !process.env.CHROME }, async () => {
+	await controls({}, async p => {
+		await p.evaluate(`mode.settings();
+			document.querySelector("#d-full textarea").value = "discard";
+			const d = document.querySelector("#d-full");
+			d.addEventListener("close", () => window.closedOnce = true, { once: true });
+			d.close();
+			mode.settings();`);
+		await wait(p, "window.closedOnce");
+		const field = p.getByRole("textbox", { name: "Text to send to Linux" });
+		assert.equal(await field.count(), 1);
+		assert.equal(await field.inputValue(), "");
+		await field.fill("你");
+		await p.getByRole("button", { name: "Send text" }).click();
+		assert.deepEqual(await p.evaluate("received"), ["你"]);
+	});
+});
+
 test("send committed input once and discard a cancelled composition", { skip: !process.env.CHROME }, async () => {
 	await controls({}, async (p, ctx) => {
 		await p.evaluate("mode.settings()");

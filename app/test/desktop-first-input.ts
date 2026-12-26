@@ -68,7 +68,7 @@ await main({
 			await mouse(t).wheel(0, 100);
 			await sleep(1000);
 			const events = await t.must(`cat ${trace}`);
-			console.log("X before the row check:", events.trim());
+			console.log("X before the row check:", events.split("\n").filter((line) => /^EVENT type|^\s*\d+:/.test(line)).join(" "));
 			return row();
 		};
 		const first = await turn(), second = await turn();

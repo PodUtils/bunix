@@ -184,4 +184,34 @@ async function mixed(x: Bench) {
 	x.eq(await b.p.evaluate("bunix.record.features.toSorted()"), ["desktop", "simple-look"], "both choices saved");
 }
 
-await main({ cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });
+async function terminal(x: Bench) {
+	let t = await start(x);
+	await t.must("touch /home/user/pause-hook; sync");
+	const removing = t.sh("apt-get -y --no-download remove review-local").catch(() => null);
+	x.eq(await t.must("for n in $(seq 1 60); do if [ -s /home/user/hook-count ]; then cat /home/user/hook-count; exit; fi; sleep 1; done; exit 1"), "1", "apt reached the package script");
+	x.eq(await t.p.evaluate("bunix.session.machine.sync()"), true, "the change reached the disk");
+	x.b.kill("browser");
+	await x.b.gone();
+	await removing;
+	await x.browser();
+	t = await open(x, "kill");
+	await t.mayStartAnew("the terminal removal was cut");
+	await t.must("rm -f /home/user/pause-hook");
+	await ask(t);
+	await t.waitFor("bunix.log.some(l => l.includes('repaired what a cut'))", 120_000);
+	x.eq(await t.must("cat /etc/review-local.conf"), "edited", "apt remove keeps the user's settings");
+}
+
+async function unrelated(x: Bench) {
+	let t = await start(x);
+	await t.must("printf 'review-local deinstall\\n' | dpkg --set-selections; sync");
+	// The saved add is the only request the page owns.
+	await t.p.evaluate("bunix.session.set({ change: { add: ['zip'], remove: [] } })");
+	t = await restart(x, t);
+	await t.waitFor("document.querySelector('#notice:not([hidden])')?.innerText.includes('Continue')");
+	const result = await t.sh("cat /etc/review-local.conf; dpkg-query -W -f '\${db:Status-Abbrev}' review-local");
+	x.note("before Continue: " + JSON.stringify(result.stdout.trim()) + ", exit " + result.exitCode);
+	x.eq(result.stdout.trim(), "edited\nri", "the pending addition preserves the terminal removal and its settings");
+}
+
+await main({ terminal: { run: terminal }, unrelated: { run: unrelated }, cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });

@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Codec, PAGE } from "../src/codec.ts";
+import { CodedError } from "../src/codes.ts";
+import { checkRestoreRead } from "../src/vm-error.ts";
 import { FILES, SnapFile } from "../src/snapfile.ts";
 import { DATA } from "../src/snaphead.ts";
 import { codecWasm, MemDir } from "./util.ts";
@@ -50,6 +52,14 @@ for (const fault of ["slot", "metadata", "frame"]) {
 		assert.equal(again.meta(), "published");
 		assert.deepEqual(dir.bytes(FILES[0]), original);
 		await again.verify();
-		assert.equal((error as { code?: string })?.code, "disk-failed");
+		assert.ok(error instanceof CodedError);
+		assert.equal(error.code, "disk-failed");
 	});
 }
+
+test("an SDK boot error retains the storage error from load", async () => {
+	const failure = new CodedError("disk-failed", "read");
+	const wrap = (cause: Error) => Object.assign(new Error("boot", { cause }), { name: "BootError" });
+	for (const error of [failure, wrap(failure)]) assert.throws(() => checkRestoreRead(error), e => e === failure);
+	checkRestoreRead(wrap(new CodedError("snapshot-damaged", "frame")));
+});

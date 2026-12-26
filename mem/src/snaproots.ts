@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import type { Codec } from "./codec.ts";
-import { readFull, type SyncFile } from "./files.ts";
+import { readSnapshot, type SyncFile } from "./files.ts";
 import type { SnapMeta } from "./guard.ts";
 import { emptySlot, readSlot, type Head } from "./snaphead.ts";
 
@@ -25,7 +25,7 @@ export function metaHash(codec: Codec, h: Pick<Head, "parts">, bytes: Uint8Array
 
 export function metaOf(codec: Codec, f: SyncFile, h: Head): string | null {
 	const bytes = new Uint8Array(h.metaBytes);
-	return readFull(f, bytes, h.meta) && metaHash(codec, h, bytes) === h.metaHash ? dec.decode(bytes) : null;
+	return readSnapshot(f, bytes, h.meta) && metaHash(codec, h, bytes) === h.metaHash ? dec.decode(bytes) : null;
 }
 
 /** Every disk point named by a RAM head. An unknown slot prevents collection. */

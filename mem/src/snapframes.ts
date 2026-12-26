@@ -15,7 +15,7 @@
 
 import type { Codec } from "./codec.ts";
 import { FRAME_HEAD, PAGE, RAW_BYTES } from "./codec.ts";
-import { readFull, writeFull, type SyncFile } from "./files.ts";
+import { readSnapshot, writeFull, type SyncFile } from "./files.ts";
 import type { Part } from "./snaphead.ts";
 
 const FRAME_MAGIC = 0x46585342;
@@ -112,7 +112,7 @@ export function* readFrames(f: SyncFile, codec: Codec, part: Part, total: number
 	const { frame } = codec, dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
 	const read = (dst: Uint8Array, at: number) => {
 		const start = times ? performance.now() : 0;
-		const ok = readFull(f, dst, at);
+		const ok = readSnapshot(f, dst, at);
 		if (times) times.readMs += performance.now() - start;
 		return ok;
 	};

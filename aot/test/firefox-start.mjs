@@ -8,6 +8,7 @@ import { dismissWelcome } from './firefox-welcome.mjs';
 import { packRetirement } from './firefox-retirement.mjs';
 import { startWorkerProfile, workerSamples } from './firefox-worker-profile.mjs';
 import { armClickPack, clickPackResult, packDelivery } from './firefox-click-pack.mjs';
+import { openWorkerSched, vmWorkerUrl } from './firefox-worker-sched.mjs';
 import { boxCpuSample } from './firefox-box-cpu.mjs';
 import { rendererSample, rendererInterval } from './firefox-renderer-cpu.mjs';
 import { toolbarVisible } from './firefox-toolbar.mjs';
@@ -182,16 +183,16 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
   const before = {...guestBefore, ...await vmStats(t)};
   if (sampleDir) await t.p.evaluate("bunix.session.machine.ask('firefoxSampleStart')");
   const sampleBox = process.env.FIREFOX_BOX_CPU === '1' ? boxCpuSample : undefined;
-  const cpuSession = sampleBox || process.env.FIREFOX_RENDERER_CPU === '1'
+  const workerSched = process.env.FIREFOX_WORKER_SCHED === '1';
+  const cpuSession = workerSched || sampleBox || process.env.FIREFOX_RENDERER_CPU === '1'
     ? await x.b.ctx.browser().newBrowserCDPSession() : null;
-  const cpuBefore = cpuSession && await rendererSample(cpuSession, t.p, sampleBox);
+  await using scheduler = workerSched ? await openWorkerSched(cpuSession, vmWorkerUrl(t.p)) : null;
+  const cpuBefore = cpuSession && await rendererSample(cpuSession, t.p, sampleBox, scheduler);
   let cpuToolbar;
   let finishProfile, profileStart;
   if (process.env.FIREFOX_WORKER_PROFILE === '1') {
-    const workers = t.p.workers().filter(w => new URL(w.url()).pathname.endsWith('/vm-worker.js'));
-    assert.equal(workers.length, 1, 'expected one VM worker in the Firefox tab');
     profileStart = await now(t);
-    finishProfile = await startWorkerProfile(x.b.ctx.browser(), workers[0].url());
+    finishProfile = await startWorkerProfile(x.b.ctx.browser(), vmWorkerUrl(t.p));
   }
   if (trial === 'click-pack') await armClickPack(t, x.s, digest, phase);
   if (beforeClick) await beforeClick();
@@ -216,7 +217,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
         startBoundMs: profileStart - start, stopBoundMs: stop - windowAt, ...workerSamples(profile)}));
       finishProfile = null;
     }
-    if (sample.chrome !== null && cpuSession) cpuToolbar = await rendererSample(cpuSession, t.p, sampleBox);
+    if (sample.chrome !== null && cpuSession) cpuToolbar = await rendererSample(cpuSession, t.p, sampleBox, scheduler);
     if (sample.chrome !== null && atToolbar) await atToolbar(sample.chrome);
     if (sample.chrome !== null && sampleDir && sampleUntil === 'toolbar') {
       profile = await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");

@@ -207,6 +207,7 @@ def triplet(site, trial, digest, selected, pair):
     env.pop("FIREFOX_COMPARE_PACK", None)
     env.pop("FIREFOX_RENDERER_CPU", None)
     env.pop("FIREFOX_BOX_CPU", None)
+    env.pop("FIREFOX_WORKER_SCHED", None)
     env.pop("FIREFOX_WORKER_PROFILE", None)
     if digest:
         env["FIREFOX_COMPARE_PACK"] = digest

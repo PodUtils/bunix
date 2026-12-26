@@ -643,6 +643,17 @@ Use `firefox_baseline.py --visits 3` with the same build, release, base pack
 and expected CPU percentage to check the returned main log. The default
 verifies nine visits.
 
+On Linux, set `FIREFOX_WORKER_SCHED=1` for a separate diagnostic with
+`node aot/test/firefox-start.mjs 1 stock`. Before the click, Chromium
+reports the thread ID for the VM worker target. Tracing stops before the
+first counter read. The test keeps the same Linux `schedstat` file open
+until it reads the second sample at the toolbar. The `workerSched` row
+gives the CPU time of that thread, its recorded run queue delay and its
+number of time slices. See the two clock bounds on the same row. Time
+asleep and time on other threads are outside these counters. The kernel
+can account for CPU quota throttling separately. Keep the box counters
+with the result. Use a separate run for the speed comparison.
+
 For a separate diagnostic on the pinned public site, set
 `FIREFOX_WORKER_PROFILE=1` and run `node aot/test/firefox-start.mjs 1 stock`.
 Chromium samples the VM worker at a requested interval of 2 ms from before

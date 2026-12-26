@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: 0BSD
 // The guest worker runs in a Chromium renderer. Count CPU across its threads.
+import { workerSchedChange, workerSchedSample } from './firefox-worker-sched.mjs';
 import { boxCpuChange } from './firefox-box-cpu.mjs';
 
-export async function rendererSample(session, page, sampleBox) {
+export async function rendererSample(session, page, sampleBox, scheduler) {
   const askedAt = await page.evaluate('performance.now()');
   const {processInfo} = await session.send('SystemInfo.getProcessInfo');
   const box = sampleBox?.();
+  const worker = scheduler && await workerSchedSample(scheduler);
   const receivedAt = await page.evaluate('performance.now()');
   const renderers = new Map();
   for (const {id, type, cpuTime} of processInfo) {
@@ -15,7 +17,7 @@ export async function rendererSample(session, page, sampleBox) {
     renderers.set(id, cpuTime);
   }
   if (!renderers.size) throw Error('missing renderer CPU sample');
-  return {askedAt, receivedAt, renderers, box};
+  return {askedAt, receivedAt, renderers, box, worker};
 }
 
 export function rendererInterval(before, after, start, end) {
@@ -30,7 +32,9 @@ export function rendererInterval(before, after, start, end) {
     else seconds += cpu - prior;
   }
   if (Boolean(before.box) !== Boolean(after.box)) throw Error('missing cgroup CPU sample');
-  return {...(before.box && {boxCpu: boxCpuChange(before.box, after.box)}), elapsedMs: end - start, rendererCpuMs: changed ? null : Math.round(seconds * 1000),
+  if (Boolean(before.worker) !== Boolean(after.worker)) throw Error('missing VM thread sample');
+  return {...(before.worker && {workerSched: workerSchedChange(before.worker, after.worker)}),
+    ...(before.box && {boxCpu: boxCpuChange(before.box, after.box)}), elapsedMs: end - start, rendererCpuMs: changed ? null : Math.round(seconds * 1000),
     changed, beforeRenderers: before.renderers.size, afterRenderers: after.renderers.size,
     startOffsetMs: [before.askedAt - start, before.receivedAt - start],
     endOffsetMs: [after.askedAt - end, after.receivedAt - end]};

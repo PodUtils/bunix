@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { workerSchedSample, workerSchedChange } from './firefox-worker-sched.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { boxCpuSample, boxCpuChange } from './firefox-box-cpu.mjs';
@@ -56,3 +58,22 @@ try {
   rmSync(group, {recursive: true});
 }
 console.log('A missing CPU pressure interface preserved the quota counters.');
+
+const task = mkdtempSync(join(tmpdir(), 'firefox-task-'));
+try {
+  const path = join(task, 'schedstat');
+  writeFileSync(path, '1000000 2000000 10\n');
+  await using file = await open(path, 'r');
+  const first = await workerSchedSample(file);
+  writeFileSync(path, '5000000 2500000 12\n');
+  const last = await workerSchedSample(file);
+  assert.deepEqual(workerSchedChange(first, last), {runningMs: 4, runQueueMs: 0.5, slices: 2});
+  assert.throws(() => workerSchedChange(last, first), /decreased/);
+  for (const row of ['', '0 0 0\n', '1000 0\n']) {
+    writeFileSync(path, row);
+    await assert.rejects(workerSchedSample(file), /scheduler counters/);
+  }
+} finally {
+  rmSync(task, {recursive: true});
+}
+console.log('The VM thread counters distinguish CPU execution and run queue delay.');

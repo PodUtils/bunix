@@ -128,6 +128,9 @@ function currentTopic(release: Release | null): Topic {
 }
 
 export function attachPageHelp(release: () => Release | null): void {
+	// A later visit can finish a guide download that failed during setup.
+	try { navigator.serviceWorker?.controller?.postMessage("save-guides"); }
+	catch { /* The browser can deny worker access. The links still work. */ }
 	const panel = document.getElementById("page-help")!, title = document.getElementById("page-help-title")!;
 	const text = document.getElementById("page-help-text")!, keys = document.getElementById("page-help-keys")!;
 	const guide = panel.querySelector<HTMLAnchorElement>("[data-guide]")!, links = panel.querySelectorAll("a");

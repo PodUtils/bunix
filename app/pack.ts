@@ -226,8 +226,9 @@ writeFileSync(join(work, "page/help-pages.json"), JSON.stringify(packGuides(guid
 // release belong in the first download and the verified offline shell.
 const guidePictures = new Set(readdirSync(join(here, "../design/site/pictures")));
 const references = [...Object.values(guides.pages), ...["app.js", "app.css", "manifest.webmanifest"].map(f => readFileSync(join(work, "page", f), "utf8"))].join("\n");
-const required = scripts.filter(f => !guidePictures.has(f) || references.includes(f));
-const scriptBytes = required.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
+const startup = scripts.filter(f => !guidePictures.has(f) || references.includes(f));
+const required = startup.filter(f => f !== "help-pages.json");
+const scriptBytes = startup.reduce((n, f) => n + statSync(join(work, "page", f)).size, 0);
 for (const system of Object.values(systems)) system.firstBytes += scriptBytes;
 const text = JSON.stringify(release), name = sha256(text);
 parseRelease(text);

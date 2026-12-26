@@ -9,7 +9,7 @@ import { resolve, join } from "node:path";
 import { buildSync } from "esbuild";
 import { chromium, type Page } from "playwright-core";
 import { listen, siteServer } from "../../app/serve.ts";
-import { words } from "../../app/src/words.ts";
+import { checkIds, words } from "../../app/src/words.ts";
 import { checkSetupSpace } from "../site/test/setup-space.ts";
 import { checkFileHelp } from "../site/test/file-help.ts";
 
@@ -259,6 +259,15 @@ try {
 	await page.goto(origin + "/help/saving/");
 	assert.equal(await page.locator("h1").innerText(), "Save a copy and move to another PC");
 	await page.goto(origin + "/help/");
+	for (const [code, query] of [
+		...Object.entries(words.codes), ...checkIds.map(code => [code, code]),
+		["unknown", words.unknown], ["content-offline", words.offline],
+		["space", words.siteFull], ["browser-check", words.checkIncomplete], ["speed", words.noSpeedSample],
+	]) {
+		await search.fill(query!);
+		await page.waitForFunction(path => document.querySelector<HTMLAnchorElement>("#matches a")?.pathname === path,
+			`/help/faults/${code}/`, { timeout: 3000 });
+	}
 	await search.fill("disk-full");
 	await result.waitFor();
 	await page.emulateMedia({ colorScheme: "dark" });

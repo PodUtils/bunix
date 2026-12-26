@@ -168,12 +168,16 @@ for(const slug of ordered){
 for(const id of [...Object.keys(words.codes),...checkIds,"unknown"]){
 	if(!Object.hasOwn(en.faults,id))throw Error("Missing fault page: "+id)
 }
+const faultMessages:Record<string,string|undefined>={
+	...words.codes, unknown:words.unknown, space:words.siteFull,
+	"browser-check":words.checkIncomplete, speed:words.noSpeedSample
+}
 for(const code of faultKeys){
 	const [,title,what,loss,steps]=en.faults[code]
 	const html=`<p class="lead">${esc(what)}</p><h2 id="s1">${w.loss}</h2><p>${esc(loss)}</p><h2 id="s2">${w.now}</h2>
 	<ol>${steps.split("|").map(s=>`<li>${esc(s)}</li>`).join("")}</ol><h2 id="s3">${w.report}</h2><p>${w.reportLine}</p>
 	<p><code>${code}</code></p><p>${link(pathOf("developers/report"),w.reportLink)}</p>`
-	pages.set("faults/"+code,{title,html,body:[what,loss,steps,code].join(" "),sections:[w.loss,w.now,w.report]})
+	pages.set("faults/"+code,{title,html,body:[what,loss,steps,code,faultMessages[code],code==="content-offline"?words.offline:""].filter(Boolean).join(" "),sections:[w.loss,w.now,w.report]})
 }
 
 const productPage=readFileSync(join(src,"../../app/page/index.html"),"utf8")

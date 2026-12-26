@@ -286,7 +286,7 @@ export class World {
 			const s = t.session = new Session({
 				host: t.host, machines: t.files, record: r, release, newest: this.newest,
 				content, fresh: create, background: false, config: {}, page: new URL("http://site/"),
-				base: "http://site/p/", relay: [], times: { sleepAfter: 5000, quietVisible: 1000 },
+				base: "http://site/p/", times: { sleepAfter: 5000, quietVisible: 1000 },
 				open: async (opts: MachineOptions) => {
 					this.writer(t, t.id, "start worker");
 					for (const other of this.tabs) if (other.id === t.id && other.vm && !other.vm.closed) {

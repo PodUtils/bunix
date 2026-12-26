@@ -42,6 +42,7 @@ const EN = {
 	failed: "Your Linux couldn't start",
 	install: "Install as an app",
 	saveFile: "Save to a file",
+	relayRead: "The browser could not read the relay setting. Linux will start without a relay.",
 	setRelay: "Set up a relay",
 	tryAgain: "Try again",
 
@@ -128,7 +129,7 @@ export function say(code: Code, online = true): string {
 }
 
 export function netWord(r: NetReport | null, online: boolean): string {
-	return words.net[online ? r?.relay ?? "on" : "off"];
+	return words.net[online ? r?.relay ?? "none" : "off"];
 }
 
 /** What works without a relay. `mirror`: the site has a package mirror that a page can read. */

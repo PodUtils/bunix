@@ -9,6 +9,8 @@ import { BUCKET, imageDir, type Content } from "./content.ts";
 import type { Extra } from "./disks.ts";
 import { diskRef, ramPath, type MachineRecord } from "./machines.ts";
 import { base64Bytes, contentPath, part, type Ability, type Digest, type Named, type Release, type System } from "./release.ts";
+import type { Road } from "./net-worker.ts";
+import { relayChoice } from "./relay-setting.ts";
 import type { SessionOptions } from "./session.ts";
 import { openWithout, type Opened } from "./without.ts";
 
@@ -56,7 +58,11 @@ function machineOptions({ o, record: r, release, memoryMiB, fresh, net, module, 
  * Not with a Linux that the user brought: its layers are the system itself, and nothing starts without them.
  */
 export const openMachine = (f: Omit<MachineFacts, "without">, onCreate: (m: Machine) => void, log: (line: string) => void): Promise<Opened> =>
-	openWithout(f.release, f.release.systems[f.record.system]!, (without) => f.o.open({ ...machineOptions({ ...f, without }), onCreate }), f.record.own ? undefined : f.o.without, log);
+	openWithout(f.release, f.release.systems[f.record.system]!, (without) => {
+		const { relay, file } = relayChoice(f.o.readRelay?.() ?? null, f.o.config);
+		f.net.postMessage({ t: "road", relay, file: file ? new URL(file, f.o.page).href : null, mirrors: f.o.config.hosts ?? {} } satisfies Road);
+		return f.o.open({ ...machineOptions({ ...f, without }), onCreate });
+	}, f.record.own ? undefined : f.o.without, log);
 
 /** The translated code of a system that fits its kernel. What does not come is left out. */
 export async function loadPacks(content: Content, release: Release, p: System, log: (line: string) => void): Promise<WebAssembly.Module[]> {

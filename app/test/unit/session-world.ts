@@ -100,7 +100,7 @@ export async function world(o: { how?: How[]; newest?: Release; setup?: (m: Fake
 	if (!o.fresh) record = await machines.proven(record, false, null);
 	const made: FakeMachine[] = [], events: string[] = [];
 	const s = new Session({
-		host, machines, content, record, release: one.release, newest: o.newest ?? null, fresh: !!o.fresh, config: {}, page: new URL("http://site/"), base: "http://site/p/", relay: [],
+		host, machines, content, record, release: one.release, newest: o.newest ?? null, fresh: !!o.fresh, config: {}, page: new URL("http://site/"), base: "http://site/p/",
 		open: async (x) => {
 			const m = new FakeMachine(x);
 			made.push(m);

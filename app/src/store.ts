@@ -25,7 +25,7 @@ export interface Notes {
 
 const KEY = "bunix.", DEFAULTS: Notes = { relay: null, setup: null, asked: {}, secret: null, seen: {} };
 
-export function getNote<K extends keyof Notes>(k: K): Notes[K] {
+export function getNote<K extends Exclude<keyof Notes, "relay">>(k: K): Notes[K] {
 	try {
 		const v = localStorage.getItem(KEY + k);
 		return v === null ? DEFAULTS[k] : JSON.parse(v) as Notes[K];
@@ -34,12 +34,13 @@ export function getNote<K extends keyof Notes>(k: K): Notes[K] {
 	}
 }
 
-export function setNote<K extends keyof Notes>(k: K, v: Notes[K]): void {
+export function setNote<K extends keyof Notes>(k: K, v: Notes[K]): boolean {
 	try {
 		if (v === null) localStorage.removeItem(KEY + k);
 		else localStorage.setItem(KEY + k, JSON.stringify(v));
+		return true;
 	} catch {
-		// The storage is full or off.
+		return false;
 	}
 }
 

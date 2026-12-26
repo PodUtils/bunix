@@ -33,7 +33,8 @@ import { Setup } from "./setup/setup.ts";
 import { text } from "./setup/words.ts";
 import { loadSite, type Config, type Site } from "./site.ts";
 import { Status } from "./status.ts";
-import { dropStages, getNote } from "./store.ts";
+import { readRelay, relayChoice } from "./relay-setting.ts";
+import { dropStages } from "./store.ts";
 import { Screen } from "./terminal.ts";
 import { cover, dropNotice, el, notice, onView, show, showProblems, Steps } from "./ui.ts";
 import { typedOf } from "./typed-page.ts";
@@ -82,7 +83,7 @@ export class App {
 	/** The last lines of the logs, for a report. */
 	log: string[] = [];
 	#warnings: Problem[] = [];
-	readonly #notices = new NetNotices(() => void this.menu.do("relay"));
+	readonly #notices = new NetNotices(() => void this.menu.do("relay"), () => void this.menu.do("restart"));
 	/** True when the kernel and the scripts of the machine are kept. */
 	#keeps: Promise<boolean> = Promise.resolve(false);
 	/** When the start got its last bytes of the ready machine, and the step that runs. */
@@ -91,10 +92,11 @@ export class App {
 
 	/** The page has a way out for all programs. */
 	get hasRelay(): boolean {
-		return this.relay.length > 0 || !!this.config.relayFile;
+		const { relay, file } = relayChoice(readRelay(), this.config);
+		return relay.length > 0 || !!file;
 	}
 	get relay(): string[] {
-		return getNote("relay") ?? [this.config.relay ?? []].flat();
+		return relayChoice(readRelay(), this.config).relay;
 	}
 	/** The site has a mirror of the Debian archive that a page can read. */
 	get hasMirror(): boolean {
@@ -303,7 +305,7 @@ export class App {
 		if (this.setup.busy) this.screen?.clear();
 		const s = this.session = new Session({
 			host: pageHost(), machines: this.machines, content: this.content, record, release, newest: this.newest, fresh, config: this.config,
-			page: this.page, base: this.base, relay: this.relay, open: (x) => Machine.open(x), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, without: askWithout, ...o,
+			page: this.page, base: this.base, readRelay: () => this.#notices.setting(), open: (x) => Machine.open(x), pageState: () => this.screen?.save() ?? "", machine: this.hooks.machine, extra: this.hooks.extra, without: askWithout, ...o,
 		});
 		this.#listen(s);
 		this.look.machine(record);

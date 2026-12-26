@@ -13,7 +13,7 @@ import type { SaveOrder } from "./envelope.ts";
 import { faults, GuestOps, type Answer } from "./guest-ops.ts";
 import { loadPacks, openMachine } from "./machine-options.ts";
 import type { MachineRecord } from "./machines.ts";
-import type { NetOrder, NetReport } from "./net-worker.ts";
+import type { NetReport, NetOrder } from "./net-worker.ts";
 import { afterStart, proofOf, restOf } from "./proof.ts";
 import { RecordKeeper } from "./record.ts";
 import { Saver } from "./saver.ts";
@@ -85,7 +85,6 @@ export class Session extends EventTarget {
 		this.#ops = this.#guest();
 		this.#net = host.makeWorker(new URL("net-worker.js", o.base), "net");
 		this.#net.onmessage = ({ data }: MessageEvent<NetReport>) => this.#emit("net", (this.net = data));
-		this.setRelay(o.relay);
 		this.#ends = [host.view.onChange(this.#onView), host.every(500, () => void this.#watch())];
 	}
 
@@ -138,11 +137,6 @@ export class Session extends EventTarget {
 		return this.typed && !!this.machine && this.state !== "asleep" && this.system.abilities.includes("save") && (this.#saver.unsavedInput || this.machine.state !== "parked");
 	}
 
-	setRelay(relay: string[]): void {
-		const { relayFile, hosts = {} } = this.o.config;
-		this.#net.postMessage({ t: "road", relay, file: relayFile ? new URL(relayFile, this.o.page).href : null, mirrors: hosts } satisfies NetOrder);
-	}
-
 	// --- the start -------------------------------------------------------------------
 
 	/** Start the machine, in the way that its files allow. */
@@ -150,6 +144,7 @@ export class Session extends EventTarget {
 		// After end() nothing starts here again, whatever was on its way.
 		if (this.#gone()) return;
 		const t0 = this.o.host.now(), run = ++this.#run;
+		this.net = null;
 		this.#set("starting");
 		this.#emit("step", "kernel");
 		try {
@@ -344,7 +339,10 @@ export class Session extends EventTarget {
 	#onView = () => {
 		const { hidden } = this.o.host.view;
 		this.#saver.look(hidden);
-		if (!hidden) void this.wake();
+		if (!hidden) {
+			this.#net.postMessage({ t: "wake" } satisfies NetOrder);
+			void this.wake();
+		}
 	};
 
 	/** Save a quiet guest, and put it to sleep if nobody saw it for long. */

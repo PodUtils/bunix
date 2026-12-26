@@ -7,6 +7,7 @@ import type { Content } from "./content.ts";
 import type { Host } from "./host.ts";
 import type { MachineRecord, Machines } from "./machines.ts";
 import type { Release } from "./release.ts";
+import type { RelaySetting } from "./relay-setting.ts";
 import type { Config } from "./site.ts";
 import type { Decide } from "./without.ts";
 
@@ -28,7 +29,7 @@ export interface SessionOptions {
 	page: URL;
 	/** The directory of the page's own scripts. */
 	base: string;
-	relay: string[];
+	readRelay?: () => RelaySetting;
 	open: (o: MachineOptions) => Promise<Machine>;
 	/** The text on the terminal, for each save. */
 	pageState?: () => string;

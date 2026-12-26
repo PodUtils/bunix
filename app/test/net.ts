@@ -15,6 +15,15 @@ import { PROMPT, sleep, type Tab } from "./site.ts";
 let live: RelayFile;
 const RELAY = 18_731 + Math.floor(Math.random() * 1000), notice = (t: Tab) => t.p.evaluate("document.getElementById('notice').hidden ? '' : document.getElementById('notice-text').textContent") as Promise<string>;
 
+/** Confirm the restart from the open relay dialog. */
+async function applyAndRestart(t: Tab): Promise<void> {
+	await t.p.evaluate("globalThis.previousLinux = bunix.session.machine");
+	await t.p.click("#relay-restart");
+	await t.p.click("#ask-yes");
+	await t.waitFor("bunix.session.machine && bunix.session.machine !== previousLinux && bunix.session.state === 'running'");
+	await t.mayStartAnew("the user confirmed a restart");
+}
+
 await main({
 	/** What works without a relay, and what the page says about the rest. */
 	alone: { async run(x) {
@@ -38,7 +47,7 @@ await main({
 		x.note(`curl says: ${c.stderr.trim()}`);
 	} },
 
-	/** All programs work with a relay, and it can be set and taken away while Linux runs. */
+	/** All programs work with a relay, and a restart applies the saved setting. */
 	relay: { async run(x) {
 		const t = await x.first();
 		await t.waitRunning();
@@ -56,7 +65,7 @@ await main({
 			await t.p.click("#relay-ok");
 			x.eq(await t.p.evaluate("document.getElementById('relay-bad').hidden"), false, "a wrong address is refused");
 			await t.p.fill("#relay", `ws://127.0.0.1:${RELAY}/`);
-			await t.p.click("#relay-ok");
+			await applyAndRestart(t);
 			x.match(await t.must("curl -sSL https://example.com/"), /Example Domain/, "HTTPS through the relay");
 			x.match(await t.must("sleep 1; echo") + (await t.report()).bar, /Internet: on/);
 			const t0 = Date.now();
@@ -80,6 +89,9 @@ await main({
 			await t.p.click("#s-net");
 			await t.p.fill("#relay", "");
 			await t.p.click("#relay-ok");
+			x.match(await t.must("curl -sSL https://example.com/"), /Example Domain/, "the active relay still works");
+			await t.p.click("#s-net");
+			await applyAndRestart(t);
 			x.eq((await t.sh("curl -sS https://example.com/")).exitCode, 7, "the relay is gone");
 		} finally {
 			wisp.kill();
@@ -102,7 +114,7 @@ await main({
 			await a.waitText(PROMPT);
 			await a.p.click("#s-net");
 			await a.p.fill("#relay", `ws://127.0.0.1:${RELAY + 1}/`);
-			await a.p.click("#relay-ok");
+			await applyAndRestart(a);
 			await a.must(`systemd-run -q --unit=count bash -c 'exec 5<>/dev/tcp/${at}/${port}; cat <&5 >/run/count'; sleep 2`);
 			const n = (await lines(a)).length;
 			x.ok(n > 40, `the connection brings data: ${n} lines in 2 s`);
@@ -144,7 +156,6 @@ await main({
 		await t.waitRunning();
 		await t.waitText(PROMPT);
 		x.eq(await t.p.evaluate("document.getElementById('setup-net').textContent"), "", "nothing to say about the internet");
-		x.match((await t.report()).bar, /Internet: on/);
 		const time = async (what: string, script: string, re: RegExp, user = "user") => {
 			const t0 = Date.now(), out = await t.must(script, user, 300_000);
 			x.match(out, re, `${what}: ${out}`);
@@ -152,6 +163,8 @@ await main({
 		};
 		await t.must("for i in $(seq 100); do getent ahostsv4 example.com >/dev/null && break; sleep 0.1; done");
 		await time("one HTTPS page", "curl -sS https://example.com/", /Example Domain/);
+		await t.waitFor("document.getElementById('s-net').dataset.state === 'on'");
+		x.match((await t.report()).bar, /Internet: on/);
 		await time("apt-get update and install git", "sudo apt-get -q update >/dev/null && sudo DEBIAN_FRONTEND=noninteractive apt-get -y -q install git >/dev/null 2>&1; git --version", /git version/);
 		await time("git clone over HTTPS", "cd ~ && git clone -q --depth 1 https://github.com/octocat/Hello-World.git && ls Hello-World", /README/);
 		await time("20 HTTPS connections, 6 at a time", "seq 20 | xargs -P 6 -I{} curl -sS -o /dev/null -w '%{http_code}\n' https://www.debian.org/?{} | sort | uniq -c", /^\s*20 200$/);

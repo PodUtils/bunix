@@ -11,6 +11,7 @@ import { openSaved, saveMachine } from "./files.ts";
 import { diskRef, lockName } from "./machines.ts";
 import { part, type Release } from "./release.ts";
 import { exportSetup } from "./setup/export.ts";
+import { readRelay, relayAddresses } from "./relay-setting.ts";
 import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
@@ -22,12 +23,6 @@ interface InstallPrompt extends Event {
 }
 
 const LONG_JOB_MS = 60_000;
-
-export function relayAddresses(text: string): string[] | null {
-	const list = text.split(/[\s,]+/).filter(Boolean);
-	const good = list.every((a) => /^wss:\/\/[^/]+/.test(a) || /^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(a));
-	return good ? list.map((a) => (a.endsWith("/") ? a : `${a}/`)) : null;
-}
 
 export class Menu {
 	readonly app: App;
@@ -149,19 +144,34 @@ export class Menu {
 
 	async _relay(): Promise<void> {
 		const d = dialog("d-relay"), input = el<HTMLInputElement>("relay");
-		input.value = this.app.relay.join(" ");
+		const setting = readRelay();
+		const original = Array.isArray(setting) ? setting.join(" ") : "";
+		el("relay-read-error").hidden = setting !== "unreadable";
+		input.value = original;
+		const restart = el<HTMLButtonElement>("relay-restart");
+		restart.hidden = !this.app.session;
+		const saveError = el("relay-save-error");
+		saveError.hidden = true;
 		el("relay-bad").hidden = true;
 		const ways = this.app.session?.net?.ways ?? [];
 		el("relay-none").textContent = ways.length ? ways.map((w) => `${words.ways[w.name]}: ${words.wayState[w.state]}`).join(" ") : this.app.hasRelay ? "" : noRelayText(this.app.hasMirror);
-		el("relay-ok").onclick = () => {
+		const save = () => {
+			saveError.hidden = true;
 			const list = relayAddresses(input.value);
 			el("relay-bad").hidden = list !== null;
-			if (!list) return;
-			setNote("relay", list);
-			this.app.session?.setRelay(list);
+			if (!list) return false;
+			const clearBad = setting === "unreadable" && readRelay() === "unreadable";
+			if ((input.value !== original || clearBad) && !setNote("relay", list.length ? list : null)) {
+				saveError.hidden = false;
+				return false;
+			}
 			dropNotice("relay");
+			dropNotice("relay-read");
 			d.close();
+			return true;
 		};
+		el("relay-ok").onclick = save;
+		restart.onclick = () => { if (save()) void this.do("restart"); };
 		d.showModal();
 	}
 

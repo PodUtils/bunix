@@ -127,14 +127,34 @@ const cut = (k: number, twice = false) => async (x: Bench) => {
 	await install(x, t);
 	await removing(t, k);
 	t = await killed(x);
+	// On a slow PC the removal can end before the browser is dead. Then Linux
+	// must show it as done: a record that was lost beside a half removed program
+	// fails here.
+	if (!await t.p.evaluate("!!bunix.session.record.change")) {
+		await gone(x, t, "NOT CUT, the removal had ended before the browser was dead");
+		return;
+	}
 	if (twice) {
 		await until(t, "Continue", "/still changing/.test(document.getElementById('notice').innerText)", 60_000);
-		// Hold the first resumed apt call inside its dpkg hook.
-		await t.must(`echo 'DPkg::Pre-Invoke { "if test ! -e /home/user/repair-cut; then touch /home/user/repair-cut; sync; sleep 30; fi"; };' >/etc/apt/apt.conf.d/99-test-cut; sync`);
+		// Hold the apt call of the page, and no other, inside its dpkg hook.
+		await t.must(`echo 'DPkg::Pre-Invoke { "if grep -q Status-Fd /proc/$PPID/cmdline && test ! -e /home/user/repair-cut; then touch /home/user/repair-cut; sync; sleep 30; fi"; };' >/etc/apt/apt.conf.d/99-test-cut; sync`);
 		await t.p.click("#notice-buttons button:text-is('Continue')");
-		await t.must("for n in $(seq 1 90); do test ! -e /home/user/repair-cut || { pgrep -x apt-get; exit; }; sleep 1; done; exit 1", "root", 120_000);
+		// The page waits up to 180 s for Linux's own repair before its apt call.
+		const t0 = Date.now(), over = "document.getElementById('setup').dataset.page === 'ready' || !!document.querySelector('#setup .trouble:not([hidden]) button')";
+		let inside = false;
+		while (!inside && Date.now() - t0 < 300_000 && !await t.p.evaluate(over)) {
+			inside = (await t.sh("test -e /home/user/repair-cut && pgrep -x apt-get >/dev/null && echo yes", "root", 60_000)).stdout.trim() === "yes";
+			if (!inside) await sleep(1000);
+		}
+		const after = `${Math.round((Date.now() - t0) / 1000)} s after Continue`;
+		if (!inside) {
+			x.note(`no second cut: the page came to its end ${after}`);
+			x.match(await text(t), /Program changes finished/);
+			await gone(x, t, "after Continue");
+			return;
+		}
 		x.eq(await t.p.evaluate("bunix.session.machine.sync()"), true, "the second cut reached disk");
-		x.note("second cut inside the resumed apt call");
+		x.note(`second cut inside the resumed apt call, ${after}`);
 		t = await killed(x);
 	}
 	await goOn(x, t);

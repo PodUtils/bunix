@@ -245,6 +245,35 @@ await main({
 		await shot(b, "back-cold");
 		x.eq(await b.p.evaluate("[localStorage.getItem('bunix.desktop'), bunix.session.record.desktopView?.misses]"), [OWN, 0], "the settings of the desktop stay");
 	} },
+	/** A failed write of the view must leave the terminal usable and tell the user. */
+	"view-write-fails": { async run(x) {
+		const t = await linux(x, [], "light", ["browser"]);
+		await t.waitText(PROMPT);
+		await t.type("export PS1='$ '; clear");
+		await t.p.click("#m-desktop");
+		await ready(t);
+		await t.p.evaluate(`(() => {
+			const stored = Storage.prototype.setItem, save = bunix.session.set.bind(bunix.session);
+			const full = () => { throw new DOMException("The drive is full", "QuotaExceededError"); };
+			Storage.prototype.setItem = function(key, value) {
+				return key === "bunix.seen" ? full() : stored.call(this, key, value);
+			};
+			bunix.session.set = async change => "desktopView" in change ? full() : save(change);
+		})()`);
+		await t.p.click("#m-desktop");
+		await until("the terminal after a failed view write", async () => await seen(t) === "terminal, Desktop");
+		await works(t, "usable");
+		if (process.env.SHOT) {
+			for (const colorScheme of ["light", "dark"] as const) {
+				await (t.p as unknown as { emulateMedia(o: object): Promise<void> }).emulateMedia({ colorScheme });
+				for (const [name, width, height] of [["laptop", 1120, 740], ["phone", 392, 720]] as const) {
+					await t.p.setViewportSize({ width, height });
+					await shot(t, `view-write-${colorScheme}-${name}`);
+				}
+			}
+		}
+		x.eq(await notice(t), "desktop-view: The browser could not save this view for your next visit.", "the failed view write");
+	} },
 	/** A desktop that does not come keeps nobody from the terminal. */
 	"back-fails": { async run(x) {
 		const { t } = await begin(x), S = "/usr/lib/podos/web-desktop";

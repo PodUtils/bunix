@@ -27,7 +27,7 @@ const topics: Record<string, string> = {
 	home: "computers",
 	programs: "programs",
 	"programs-wait": "programs",
-	desktop: "first-steps",
+	desktop: "faults/desktop-start",
 	erase: "remove",
 	install: "questions",
 	notify: "speed",

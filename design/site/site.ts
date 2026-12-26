@@ -169,7 +169,7 @@ for(const id of [...Object.keys(words.codes),...checkIds,"unknown"]){
 	if(!Object.hasOwn(en.faults,id))throw Error("Missing fault page: "+id)
 }
 const faultMessages:Record<string,string|undefined>={
-	...words.codes, unknown:words.unknown, space:words.siteFull,
+	...words.codes, "desktop-start":words.desktopFailed, unknown:words.unknown, space:words.siteFull,
 	"browser-check":words.checkIncomplete, speed:words.noSpeedSample
 }
 for(const code of faultKeys){

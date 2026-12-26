@@ -268,7 +268,7 @@ try {
 	await page.goto(origin + "/help/");
 	for (const [code, query] of [
 		...Object.entries(words.codes), ...checkIds.map(code => [code, code]),
-		["unknown", words.unknown], ["content-offline", words.offline],
+		["desktop-start", words.desktopFailed], ["unknown", words.unknown], ["content-offline", words.offline],
 		["space", words.siteFull], ["browser-check", words.checkIncomplete], ["speed", words.noSpeedSample],
 	]) {
 		await search.fill(query!);
@@ -326,7 +326,7 @@ try {
 	}
 	for (const [id, route] of Object.entries({
 		disk: "faults/disk-failed", space: "faults/disk-full", "relay-down": "internet", relay: "internet",
-		open: "saving", save: "saving", leave: "computers", desktop: "first-steps",
+		open: "saving", save: "saving", leave: "computers", desktop: "faults/desktop-start",
 		"programs-wait": "programs", programs: "programs", silent: "faults/content-offline",
 		keep: "saving", cold: "saving", back: "saving",
 	})) {

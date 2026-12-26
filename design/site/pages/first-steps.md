@@ -12,6 +12,8 @@
 
 To visit a website, replace `about:support` with its address and press Enter. If it does not open, choose the internet status below Linux. [Check the connection inside Linux](/help/internet/).
 
+If bunix returns to the terminal and says the desktop could not start, [check your files and try the desktop again](/help/faults/desktop-start/).
+
 If bunix asks for more memory, save your open documents before changing the limit. [Read about memory on a small PC](/help/speed/).
 
 ## Choose Firefox during setup

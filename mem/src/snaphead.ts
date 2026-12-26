@@ -11,7 +11,7 @@
 // save for another release, so nobody takes it for an empty file.
 
 import type { Codec } from "./codec.ts";
-import { readSnapshot, writeFull, type SyncFile } from "./files.ts";
+import { readSnapshot, snapshotSize, writeFull, type SyncFile } from "./files.ts";
 
 export const SLOT = 4096;
 /** The first byte after the heads. */
@@ -85,7 +85,7 @@ export function readSlot(f: SyncFile, codec: Codec, n: number): Head | "foreign"
 	if (dv.getUint32(8, true) !== VERSION || features & ~OFFSET) return "foreign";
 	if (len > SLOT - JSON_AT) return null;
 	const h = JSON.parse(dec.decode(buf.subarray(JSON_AT, JSON_AT + len))) as Head;
-	return sane(h, f.getSize(), features) ? h : null;
+	return sane(h, snapshotSize(f), features) ? h : null;
 }
 
 /** Durable when it returns. If it throws, nobody knows if the slot has the head. */
@@ -111,7 +111,7 @@ export function wipeSlot(f: SyncFile, n: number): void {
 
 /** A disk collector must distinguish a wiped slot from an unreadable one. */
 export function emptySlot(f: SyncFile, slot: number): boolean {
-	const at = slot * SLOT, size = f.getSize();
+	const at = slot * SLOT, size = snapshotSize(f);
 	if (size <= at) return true;
 	const buf = new Uint8Array(Math.min(SLOT, size - at));
 	return readSnapshot(f, buf, at) && buf.every(b => b === 0);

@@ -72,7 +72,8 @@ if (phase === "pending") {
 }
 
 let loading = false;
-if (query.has("stall-frame")) {
+const failSize = query.has("fail-size");
+if (query.has("stall-frame") || failSize) {
 	const load = SnapFile.prototype.load;
 	SnapFile.prototype.load = async function (...args) {
 		loading = true;
@@ -88,11 +89,15 @@ SnapFile.open = (dir, codec, wait) => open.call(SnapFile, {
 		let last: "head" | "body" | undefined;
 		return {
 			read(buf, opts) {
-				if (loading && opts.at >= DATA && buf.length === FRAME_HEAD) return 0;
+				if (loading && !failSize && opts.at >= DATA && buf.length === FRAME_HEAD) return 0;
 				return f.read(buf, opts);
 			},
 			close: f.close.bind(f),
-			getSize: f.getSize.bind(f), truncate: f.truncate.bind(f),
+			getSize() {
+				if (loading && failSize) throw new DOMException("file size unavailable", "NotReadableError");
+				return f.getSize();
+			},
+			truncate: f.truncate.bind(f),
 			write(bytes, opts) {
 				// A cleared slot has zero magic. It does not publish a pair.
 				last = opts.at >= DATA ? "body" : bytes[0] === 0x42 ? "head" : undefined;

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: 0BSD
-// Stop a frame read in the real restore callback. Retry in an ordinary tab.
+// Fail a storage read in the real restore callback. Retry in an ordinary tab.
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { Chrome, profile, Tab, TestSite } from "../../app/test/site.ts";
 import { workerSite } from "./review/checkpoint-site.ts";
 
+const fault = process.argv[2] ?? "stall-frame";
+assert.ok(["stall-frame", "fail-size"].includes(fault));
 const worker = "/tools/pair-worker.js";
 const site = await new TestSite(workerSite("pair-worker.ts", worker)).start();
-const dir = profile("read-retry");
+const dir = profile("read-retry-" + fault);
 let browser: Chrome | undefined;
 try {
 	browser = await Chrome.launch(dir);
@@ -19,7 +21,7 @@ try {
 	await (await browser.ctx.newPage()).goto("data:text/plain,Test");
 	await tab.p.close();
 	const failed = await Tab.open(browser, site, `
-		globalThis.bunixTest = { machine: { vmWorker: "${worker}?stall-frame" } };
+		globalThis.bunixTest = { machine: { vmWorker: "${worker}?${fault}" } };
 		globalThis.replies = [];
 		globalThis.Worker = class extends Worker {
 			constructor(...args) {

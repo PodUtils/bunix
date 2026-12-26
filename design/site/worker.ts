@@ -2,6 +2,8 @@
 // The Linux worker keeps the verified guide archive with the other files of this build.
 import { NAME } from "../../app/src/sw.ts";
 
+import { guidePage, type GuideArchive } from "./archive.ts";
+
 declare const BUILD: string;
 const worker = globalThis as unknown as {
 	registration: { scope: string };
@@ -21,13 +23,13 @@ async function kept(path: string): Promise<Response | null> {
 	const base = `p/${BUILD}/`;
 	const archive = await caches.match(new URL(base + "help-pages.json", worker.registration.scope), { cacheName: NAME });
 	if (!archive) return null;
-	const { pages } = await archive.json() as { pages: Record<string, string> };
+	const guides = await archive.json() as GuideArchive;
 	const key = path.replace(/index\.html$/, "").replace(/\/?$/, "/");
-	if (!Object.hasOwn(pages, key)) return null;
+	if (!Object.hasOwn(guides.pages, key)) return null;
 	if (!path.endsWith("/") && !path.endsWith("/index.html")) {
 		return Response.redirect(new URL(key, worker.registration.scope));
 	}
-	return html(pages[key]!.replaceAll("%BASE%", base));
+	return html(guidePage(guides, key).replaceAll("%BASE%", base));
 }
 
 async function guide(request: Request, path: string): Promise<Response> {

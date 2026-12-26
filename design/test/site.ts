@@ -10,6 +10,7 @@ import { buildSync } from "esbuild";
 import { chromium, type Page } from "playwright-core";
 import { listen, siteServer } from "../../app/serve.ts";
 import { checkIds, words } from "../../app/src/words.ts";
+import type { GuideArchive } from "../site/archive.ts";
 import { checkSetupSpace } from "../site/test/setup-space.ts";
 import { checkFileHelp } from "../site/test/file-help.ts";
 
@@ -65,9 +66,9 @@ const origin = `http://127.0.0.1:${await listen(server)}`;
 const options = { executablePath: process.env.CHROME, args: ["--no-sandbox"] };
 const browser = await chromium.launch(options);
 let installedProfile: Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined;
+const archive = JSON.parse(readFileSync(join(out, "p", site.build, "help-pages.json"), "utf8")) as GuideArchive;
+const paths = Object.keys(archive.pages);
 async function checkReadingPages(page: Page): Promise<void> {
-	const archive = JSON.parse(readFileSync(join(out, "p", site.build, "help-pages.json"), "utf8")) as { pages: Record<string, string> };
-	const paths = Object.keys(archive.pages);
 	let views = 0;
 	for (const width of [360, 1366, 2560]) {
 		await page.setViewportSize({ width, height: width === 360 ? 800 : 900 });
@@ -256,8 +257,12 @@ try {
 			`the startup cache should include ${name} only when this build uses it`);
 	}
 	await context.setOffline(true);
-	await page.goto(origin + "/help/saving/");
-	assert.equal(await page.locator("h1").innerText(), "Save a copy and move to another PC");
+	for (const path of paths) {
+		const response = await page.goto(origin + "/" + path);
+		assert.ok(response && response.fromServiceWorker(), path);
+		assert.equal(await response.text(), readFileSync(join(out, path, "index.html"), "utf8"), path);
+	}
+	console.log(`${paths.length} offline pages match the published HTML.`);
 	await page.goto(origin + "/help/");
 	for (const [code, query] of [
 		...Object.entries(words.codes), ...checkIds.map(code => [code, code]),

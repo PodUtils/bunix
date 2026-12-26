@@ -17,6 +17,7 @@ import { createRequire } from "node:module";
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { packGuides } from "../design/site/archive.ts";
 import { scenePage } from "../design/scene/build.ts";
 import { PROTOCOL } from "../mem/src/protocol.ts";
 import { contentPath, parseRelease, pieceName, type Digest, type Need, type Part, type Release, type Role, type Selection, type System } from "./src/release.ts";
@@ -220,6 +221,7 @@ execFileSync(process.execPath, [join(here, "../design/site/site.ts"), join(work,
 });
 const scripts = readdirSync(join(work, "page")).filter((f) => !RUNTIME.includes(f) && f !== "manifest.webmanifest" && f !== EARLY && f !== "stage.js").sort();
 const guides = JSON.parse(readFileSync(join(work, "page/help-pages.json"), "utf8")) as { pages: Record<string, string> };
+writeFileSync(join(work, "page/help-pages.json"), JSON.stringify(packGuides(guides.pages)));
 // Keep pictures available at their published URLs. Only pictures used by this
 // release belong in the first download and the verified offline shell.
 const guidePictures = new Set(readdirSync(join(here, "../design/site/pictures")));
@@ -240,7 +242,7 @@ pictures.push({ name: "scene/stage.js", path: join(work, "page/stage.js") });
 const sceneHashes = Object.fromEntries(pictures.map(f => [f.name, sha256(readFileSync(f.path))]));
 const worker = readFileSync(join(here, "../design/src/offline.ts"), "utf8");
 
-const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, worker, readFileSync(join(here, "../design/site/worker.ts"), "utf8"), JSON.stringify(sceneHashes), ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
+const build = sha256([...scripts.map((f) => `${f} ${sha256(readFileSync(join(work, "page", f)))}`), page, name, worker, readFileSync(join(here, "../design/site/worker.ts"), "utf8"), readFileSync(join(here, "../design/site/archive.ts"), "utf8"), JSON.stringify(sceneHashes), ...statics.map((f) => sha256(readFileSync(place(f)))), readFileSync(join(here, "src/sw.ts"), "utf8")].join("\n")).slice(0, 12);
 const base = `p/${build}/`;
 rmSync(join(out, "p"), { recursive: true, force: true });
 mkdirSync(join(out, base), { recursive: true });

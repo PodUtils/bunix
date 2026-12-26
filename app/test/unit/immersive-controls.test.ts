@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import type { BrowserContext, Page } from "playwright-core";
+import { compositionCommit, traceLayoutInput } from "../immersive-input.ts";
 import { isShortcut } from "../../src/shortcuts.ts";
 import { layoutControlIssue, logText, pressLayout } from "../keys-windows.ts";
 
@@ -210,6 +211,29 @@ test("send committed input once and discard a cancelled composition", { skip: !p
 		assert.deepEqual(await p.evaluate("received"), []);
 		await send.click();
 		assert.deepEqual(await p.evaluate("received"), ["你"]);
+	});
+});
+
+test("keep the commit when a later composition is cancelled on the same field", { skip: !process.env.CHROME }, async () => {
+	await controls({}, async (p, ctx) => {
+		await p.evaluate("mode.settings()");
+		const field = p.getByRole("textbox", { name: "Text to send to Linux" });
+		await field.focus();
+		const cdp = await ctx.newCDPSession(p);
+		const compose = (text: string) => cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+		await traceLayoutInput(p, async () => {
+			await compose("ni");
+			await cdp.send("Input.insertText", { text: "你" });
+			await compose("a");
+			await compose("");
+			await field.evaluate(el => el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "wrong" })));
+		}, ({ events }) => {
+			assert.deepEqual(events.filter(e => e.type === "compositionend").map(e => e.data), ["你", "", "wrong"]);
+			assert.equal(compositionCommit(events), "你");
+			assert.ok(events.some(e => e.type === "input" && e.data === "你"));
+		});
+		assert.equal(await field.inputValue(), "你");
+		assert.equal(await p.evaluate("'finishLayoutTrace' in window"), false);
 	});
 });
 

@@ -63,7 +63,7 @@ test("measure physical keys and paste after a reference field fails", async t =>
 	const failures: string[] = [], attempts: string[] = [];
 	const log = t.mock.method(console, "log", () => {});
 	const page = {
-		evaluate: async () => true,
+		evaluate: async (fn: unknown) => typeof fn === "function" ? { target: "TEXTAREA", events: [] } : true,
 		click: async () => { attempts.push("field"); throw new Error("field unavailable"); },
 		bringToFront: async () => { attempts.push("direct"); throw new Error("foreground unavailable"); },
 	};

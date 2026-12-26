@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Bench } from "./case.ts";
 import type { Page } from "./chrome.ts";
+import { compositionCommit, printInputTrace, traceLayoutInput } from "./immersive-input.ts";
 import { RealKeys } from "./real-keys.ts";
 
 const KEYS = ["Esc", "F1", "F3", "F5", "F6", "F7", "F10", "F11", "F12", "Ctrl+W", "Ctrl+T", "Ctrl+N", "Ctrl+Shift+N", "Ctrl+R", "Ctrl+P", "Ctrl+J", "Ctrl+Tab", "Alt+Tab", "Alt+Esc", "Alt+F4", "Alt+Left", "Alt+Space", "Alt", "Win", "Win+D", "Win+R", "Win+Tab", "Ctrl+Esc", "Ctrl+Shift+Esc", "PrintScreen", "Menu", "Tab", "Ctrl+Alt+Enter", "Ctrl+Alt+End"];
@@ -402,11 +403,6 @@ export async function runWindowsLayoutRows(
 		["US", "00000409", "Compose apostrophe E", "11d 28 12", "é", "us -option compose:rctrl", "Linux Compose"],
 		["US to German to US", "switch", "physical Y three times in one field", "15", "yzy", "us", "layout"],
 	] as const;
-	await p.evaluate(() => {
-		addEventListener("compositionend", e => {
-			if (e.isTrusted && e.target === document.activeElement) document.body.dataset.committed = e.data;
-		}, true);
-	});
 	const failures: string[] = [];
 	const pinyinTrial = process.env.IMMERSIVE_PINYIN === "1" && !!process.send;
 	const native = async (layout: string, scans: string, requestProfile = false) => {
@@ -425,12 +421,12 @@ export async function runWindowsLayoutRows(
 	for (const [name, layout, keys, scans, want, guestLayout, source] of rows) {
 		if (pinyinTrial && source !== "IME") continue;
 		let outcome = "PASS", got: string | null = null, paste: string | null = null;
+		let guestCommit: string | null = null;
 		let fieldKeys: FieldPress[] = [], sent: string | null = null;
 		let field: string | null = null, fieldCommit = "", unicode: string | null = null, menu: string | null = null;
 		const measure = async (path: string, send: () => Promise<void>) => {
 			try {
 				x.eq(await p.evaluate("bunix.menu.immersive.allKeys"), true, "the keyboard is locked");
-				await p.evaluate("delete document.body.dataset.committed");
 				return await capture(guestLayout, send, want);
 			} catch (e) {
 				const err = e as Error & { stderr?: string };
@@ -443,19 +439,13 @@ export async function runWindowsLayoutRows(
 		sent = await measure("Send text", async () => {
 			await p.click("#hint button:last-child");
 			try {
-				await p.evaluate(() => {
-					const box = document.querySelector<HTMLTextAreaElement>("#d-full textarea")!;
-					const presses: FieldPress[] = [];
-					box.onkeydown = e => {
-						if (e.isTrusted && !e.repeat) presses.push({ code: e.code, key: e.key });
-						box.dataset.presses = JSON.stringify(presses);
-					};
-					box.focus();
+				await p.evaluate("document.querySelector('#d-full textarea').focus()");
+				await traceLayoutInput(p, () => native(layout, scans, pinyinTrial), trace => {
+					fieldKeys = trace.events.filter(e => e.type === "keydown");
+					fieldCommit = compositionCommit(trace.events);
+					if (source === "IME") printInputTrace("field", trace);
 				});
-				await native(layout, scans, pinyinTrial);
 				field = await p.evaluate("document.querySelector('#d-full textarea').value");
-				fieldKeys = await p.evaluate("JSON.parse(document.querySelector('#d-full textarea').dataset.presses || '[]')");
-				fieldCommit = await p.evaluate("document.body.dataset.committed || ''");
 				if (field) await p.click('#d-full button:text-is("Send text")');
 			} finally {
 				await p.evaluate("document.querySelector('#d-full').close(); bunix.desktop.focus()");
@@ -465,9 +455,11 @@ export async function runWindowsLayoutRows(
 			outcome = "Send text differs";
 			failures.push(name + ": " + outcome);
 		}
-		got = await measure("Physical keys", () => native(layout, scans));
+		got = await measure("Physical keys", () => traceLayoutInput(p, () => native(layout, scans), trace => {
+			guestCommit = compositionCommit(trace.events);
+			if (source === "IME") printInputTrace("guest", trace);
+		}));
 		if (outcome === "PASS" && got !== want) outcome = "Direct input differs";
-		const commit: string | null = got === null ? null : await p.evaluate("document.body.dataset.committed || ''");
 		const issue = layoutControlIssue(source, want, field, fieldCommit, fieldKeys);
 		if (issue) outcome = outcome === "PASS" ? issue : outcome + " / " + issue;
 		if (!await p.evaluate("bunix.menu.immersive.allKeys")) throw new Error(name + " / " + keys + ": keyboard lock ended");
@@ -494,7 +486,7 @@ export async function runWindowsLayoutRows(
 			else outcome += " / fallback verified";
 		}
 		if (!await p.evaluate("bunix.menu.immersive.allKeys")) failures.push(`${name} / ${keys}: outside keyboard lock at end`);
-		console.log([surface, name, keys, logText(want), logText(field), fieldKeys.map(k => k.code + "=" + logText(k.key)).join(" "), ...[fieldCommit, sent, got, commit, menu].map(logText), fallbackLayout, logText(paste), logText(unicode), outcome].join(" | "));
+		console.log([surface, name, keys, logText(want), logText(field), fieldKeys.map(k => k.code + "=" + logText(k.key)).join(" "), ...[fieldCommit, sent, got, guestCommit, menu].map(logText), fallbackLayout, logText(paste), logText(unicode), outcome].join(" | "));
 	}
 	x.eq(failures, [], "layout rows without a measured direct result and a working input path");
 }

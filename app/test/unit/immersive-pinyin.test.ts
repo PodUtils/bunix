@@ -89,7 +89,12 @@ function Wait-Profile($requested) {
 $target = $profiles.Pinyin()
 try {
     $profiles.Activate($target, $true)
-    [Console]::Out.WriteLine("The input helper reports Microsoft Pinyin active: " + (Wait-Profile $target))
+    $active = Wait-Profile $target
+    if (!$active) {
+        $profiles.Activate($target, $true)
+        $active = Wait-Profile $target
+    }
+    [Console]::Out.WriteLine("The input helper reports Microsoft Pinyin active: " + $active)
     [void][Console]::In.ReadLine()
 } finally {
     $profiles.Activate($before, $false)

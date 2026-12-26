@@ -101,7 +101,40 @@ async function check(x, blocks, inactive = false) {
 	x.ok(bytes <= blocks.length * BLOCK + 3072 + Math.ceil(blocks.length * 25 / 512) * 512, "holes must take no data blocks in the archive");
 }
 
+// An empty current pointer can belong to a disk whose first import stopped.
+async function noCurrent(x, staged) {
+	const tab = await x.tab();
+	await tab.waitView("setup");
+	const result = await tab.p.evaluate(async staged => {
+		const machine = "b".repeat(32);
+		const root = await (await navigator.storageBuckets.open("web-disk")).getDirectory();
+		let dir = root;
+		for (const name of ["machines-2", machine, "disks", "main"]) dir = await dir.getDirectoryHandle(name, { create: true });
+		await dir.getFileHandle("current", { create: true });
+		if (staged) await dir.getDirectoryHandle("e".repeat(32), { create: true });
+		const to = await root.getFileHandle("copy.tar", { create: true });
+		const w = new Worker(new URL("files-worker.js", bunix.base), { type: "module" });
+		try {
+			const fault = await new Promise((resolve, reject) => {
+				w.onerror = e => reject(new Error(e.message));
+				w.onmessage = ({ data }) => {
+					if (data.t === "error") resolve(data.error);
+					if (data.t === "done") reject(new Error("accepted an incomplete disk"));
+				};
+				w.postMessage({ t: "save-own-data", machine, base: { image: "c".repeat(64), layers: [] }, to });
+			});
+			return { fault, bytes: (await to.getFile()).size, source: (await Array.fromAsync(dir.keys())).sort() };
+		} finally { w.terminate(); }
+	}, staged);
+	x.eq(result.fault.code, "disk-none", "incomplete disk");
+	x.match(result.fault.detail, staged ? /the disk was not made completely/ : /there is no disk/, "disk state");
+	x.eq(result.bytes, 0, "no archive was written");
+	x.eq(result.source, staged ? ["current", "e".repeat(32)] : ["current"], "source entries stayed in place");
+}
+
 await main({
+	partial: { run: x => noCurrent(x, true) },
+	absent: { run: x => noCurrent(x, false) },
 	inactive: { options, run: x => check(x, [0, 18, 514], true) },
 	sparse: { options, run: x => check(x, [2, 6, 15, 16, 17, 32, 96, 321, 514]) },
 	empty: { options, run: x => check(x, []) },

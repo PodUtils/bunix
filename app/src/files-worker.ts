@@ -280,8 +280,11 @@ async function copyFile(from: FileSystemFileHandle, to: FileSystemDirectoryHandl
 async function openRecoveryDisk(ref: ReturnType<typeof diskRef>, work: FileSystemDirectoryHandle) {
 	const { dir } = await diskDir(ref), home = opfsHome(work, { flushWorker: false, syncNames: false });
 	await copyFile(await dir.getFileHandle(CURRENT), work);
+	let copied = false;
 	return openDisk({
 		...home,
+		// Before selection, the reader checks for an unfinished import. After selection it cleans only the copy.
+		dirs: () => copied ? home.dirs() : opfsHome(dir).dirs(),
 		async dir(name, create) {
 			if (create) throw new CodedError("disk-damaged", "recovery needs an existing disk");
 			const source = await dir.getDirectoryHandle(name);
@@ -289,6 +292,7 @@ async function openRecoveryDisk(ref: ReturnType<typeof diskRef>, work: FileSyste
 			for await (const entry of (source as FileSystemDirectoryHandle & { values(): AsyncIterable<FileSystemHandle> }).values()) {
 				if (entry.kind === "file") await copyFile(entry as FileSystemFileHandle, copy);
 			}
+			copied = true;
 			return home.dir(name, false);
 		},
 	}, { ...ref, size: 0 });

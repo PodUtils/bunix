@@ -7,7 +7,7 @@
 import type { App } from "./main.ts";
 import { contentPath, part } from "./release.ts";
 import type { Session } from "./session.ts";
-import { getNote, type Notes } from "./store.ts";
+import { getNote, setNote, type Notes } from "./store.ts";
 import { ask, el, notice } from "./ui.ts";
 import { words } from "./words.ts";
 
@@ -34,12 +34,21 @@ type Seen = Notes["seen"][string];
 // The desktop owns this optional field of the machine record.
 declare module "./machines.ts" {
 	interface MachineRecord {
-		desktopView?: Seen | null;
+		desktopView?: boolean;
 	}
 }
 
-/** A machine from before its first saved choice still has the note from its last visit. */
-const lastView = (s: Session) => s.record.desktopView === undefined ? getNote("seen")[s.record.id] : s.record.desktopView;
+function lastView(s: Session): Seen | undefined {
+	if (s.record.desktopView === false) return;
+	return getNote("seen")[s.record.id] ?? (s.record.desktopView ? { misses: 0 } : undefined);
+}
+
+/** A reload can happen in the same frame as the first attempt. Update the count before showing the desktop. */
+function noteAttempt(s: Session, seen: Seen | null): void {
+	const { [s.record.id]: _, ...rest } = getNote("seen");
+	if (seen) rest[s.record.id] = seen;
+	setNote("seen", Object.fromEntries(Object.entries(rest).slice(-20)));
+}
 
 /** After so many visits in a row in which the desktop did not get there, the page leaves it to the user. */
 const TRIES = 2;
@@ -116,7 +125,12 @@ export class DesktopSlot {
 		}
 		// The visit ended before anything was saved, and nobody had turned Linux off.
 		if (s.how === "booted" && s.why?.code === "snapshot-none" && !was.off) notice("cold", words.cold);
-		void this.#remember(s, { misses: was.misses + 1 });
+		const misses = was.misses + 1;
+		noteAttempt(s, { misses });
+		if (getNote("seen")[s.record.id]?.misses !== misses) {
+			this.#app.note("desktop: cannot count automatic starts, so this visit begins in the terminal");
+			return;
+		}
 		// Now, before the browser paints: the terminal does not flash up.
 		this.#show(true);
 		try {
@@ -128,7 +142,7 @@ export class DesktopSlot {
 		} catch (e) {
 			return this.#failed(turn, e as Error);
 		}
-		if (turn === this.#turn && this.#visible && this.#pending === null) await this.#remember(s, { misses: 0 });
+		if (turn === this.#turn && this.#visible && this.#pending === null) noteAttempt(s, { misses: 0 });
 	}
 
 	#failed(turn: number, e: Error): void {
@@ -150,8 +164,9 @@ export class DesktopSlot {
 	}
 
 	async #remember(s: Session, seen: Seen | null): Promise<void> {
+		noteAttempt(s, seen);
 		try {
-			await s.set({ desktopView: seen });
+			await s.set({ desktopView: seen !== null });
 		} catch (error) {
 			if (this.#app.session !== s) return;
 			this.#app.note(`desktop: cannot save the view: ${String(error)}`);

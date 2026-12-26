@@ -18,7 +18,7 @@ test("a later click or a guest fault cancels a pending desktop switch", async ()
 	try {
 		const writes: { view: MachineRecord["desktopView"]; finish: () => void }[] = [];
 		const session = Object.assign(new EventTarget(), {
-			record: { id: "test", desktopView: null }, without: [], system: { desktop: { memoryMiB: 512 } }, memoryMiB: 1024,
+			record: { id: "test", desktopView: false }, without: [], system: { desktop: { memoryMiB: 512 } }, memoryMiB: 1024,
 			set: (settings: Partial<MachineRecord>) => new Promise<void>((finish) => writes.push({ view: settings.desktopView, finish })),
 		});
 		const slot = new DesktopSlot({ session } as unknown as App);
@@ -26,7 +26,7 @@ test("a later click or a guest fault cancels a pending desktop switch", async ()
 		await Promise.resolve();
 		element("m-desktop").onclick!();
 		element("m-desktop").onclick!();
-		assert.deepEqual(writes.map((w) => w.view), [{ misses: 0 }, null]);
+		assert.deepEqual(writes.map((w) => w.view), [true, false]);
 		assert.equal(element("desktop").hidden, true);
 		writes[0]!.finish();
 		await new Promise<void>((done) => setImmediate(done));
@@ -38,7 +38,7 @@ test("a later click or a guest fault cancels a pending desktop switch", async ()
 
 		element("m-desktop").onclick!();
 		session.dispatchEvent(new CustomEvent("off", { detail: "guest-fault" }));
-		assert.deepEqual(writes.slice(2).map((w) => w.view), [{ misses: 0 }, null]);
+		assert.deepEqual(writes.slice(2).map((w) => w.view), [true, false]);
 		writes[2]!.finish();
 		writes[3]!.finish();
 		await new Promise<void>((done) => setImmediate(done));

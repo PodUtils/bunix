@@ -52,18 +52,30 @@ try {
   const missing = readBox();
   assert.equal(missing.pressureUs, null);
   assert.deepEqual(boxCpuChange(missing, missing),
-    {quota: '50000 100000', usageUs: 0, throttledUs: 0, throttledPeriods: 0, pressureUs: null});
+    {quota: '50000 100000', usageUs: 0, throttledUs: 0, throttledPeriods: 0, pressureUs: null,
+      cpuFullPressureUs: null, ioPressureUs: null, ioFullPressureUs: null});
   writeFileSync(join(group, 'cpu.pressure'), 'some avg10=0.00 total=19\n');
   const present = readBox();
   assert.throws(() => boxCpuChange(present, {...present, quota: '100000 100000'}), /quota changed/);
   assert.equal(present.pressureUs, 19);
   assert.throws(() => boxCpuChange(missing, present), /missing cgroup counter/);
+  writeFileSync(join(group, 'io.pressure'), 'some avg10=0.00 total=81\nfull avg10=0.00 total=23\n');
+  writeFileSync(join(group, 'cpu.pressure'), 'some avg10=0.00 total=21\nfull avg10=0.00 total=11\n');
+  const start = readBox();
+  writeFileSync(join(group, 'io.pressure'), 'some avg10=0.00 total=97\nfull avg10=0.00 total=29\n');
+  writeFileSync(join(group, 'cpu.pressure'), 'some avg10=0.00 total=42\nfull avg10=0.00 total=13\n');
+  const end = readBox();
+  assert.deepEqual(boxCpuChange(start, end), {quota: '50000 100000', usageUs: 0, throttledUs: 0,
+    throttledPeriods: 0, pressureUs: 21, cpuFullPressureUs: 2, ioPressureUs: 16, ioFullPressureUs: 6});
+  assert.throws(() => boxCpuChange(start, present), /missing cgroup counter|decreased/);
+  writeFileSync(join(group, 'io.pressure'), 'some total=4\nfull total=invalid\n');
+  assert.throws(readBox, /invalid cgroup counter/);
   writeFileSync(join(group, 'cpu.pressure'), 'some total=invalid\n');
   assert.throws(readBox, /invalid cgroup counter/);
 } finally {
   rmSync(group, {recursive: true});
 }
-console.log('A missing CPU pressure interface preserved the quota counters.');
+console.log('CPU and I/O stall totals passed with full, partial and missing pressure interfaces.');
 
 const task = mkdtempSync(join(tmpdir(), 'firefox-task-'));
 try {

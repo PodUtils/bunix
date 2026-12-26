@@ -8,7 +8,7 @@ import { dismissWelcome } from './firefox-welcome.mjs';
 import { packRetirement } from './firefox-retirement.mjs';
 import { startWorkerProfile, workerSamples } from './firefox-worker-profile.mjs';
 import { armClickPack, clickPackResult, packDelivery } from './firefox-click-pack.mjs';
-import { openWorkerSched, vmWorkerUrl } from './firefox-worker-sched.mjs';
+import { openWorkerSched, vmWorker } from './firefox-worker-sched.mjs';
 import { boxCpuSample } from './firefox-box-cpu.mjs';
 import { rendererSample, rendererInterval } from './firefox-renderer-cpu.mjs';
 import { toolbarVisible } from './firefox-toolbar.mjs';
@@ -186,13 +186,13 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
   const workerSched = process.env.FIREFOX_WORKER_SCHED === '1';
   const cpuSession = workerSched || sampleBox || process.env.FIREFOX_RENDERER_CPU === '1'
     ? await x.b.ctx.browser().newBrowserCDPSession() : null;
-  await using scheduler = workerSched ? await openWorkerSched(cpuSession, vmWorkerUrl(t.p), Boolean(sampleBox)) : null;
+  await using scheduler = workerSched ? await openWorkerSched(cpuSession, vmWorker(t.p), Boolean(sampleBox)) : null;
   const cpuBefore = cpuSession && await rendererSample(cpuSession, t.p, sampleBox, scheduler);
   let cpuToolbar;
   let finishProfile, profileStart;
   if (process.env.FIREFOX_WORKER_PROFILE === '1') {
     profileStart = await now(t);
-    finishProfile = await startWorkerProfile(x.b.ctx.browser(), vmWorkerUrl(t.p));
+    finishProfile = await startWorkerProfile(x.b.ctx.browser(), vmWorker(t.p).url());
   }
   if (trial === 'click-pack') await armClickPack(t, x.s, digest, phase);
   if (beforeClick) await beforeClick();

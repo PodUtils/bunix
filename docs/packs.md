@@ -666,9 +666,9 @@ and expected CPU percentage to check the returned main log. The default
 verifies nine visits.
 
 On Linux, set `FIREFOX_WORKER_SCHED=1` for a separate diagnostic with
-`node aot/test/firefox-start.mjs 1 stock`. Before the click, Chromium
-reports the thread ID for the VM worker target. Tracing stops before the
-first counter read. The test keeps the same Linux `schedstat` file open
+`node aot/test/firefox-start.mjs 1 stock`. Before the click, the test makes a unique performance mark in the VM
+worker. Chromium reports the process and thread that made the mark.
+Tracing stops before the first counter read. The test keeps the same Linux `schedstat` file open
 until it reads the second sample at the toolbar. The `workerSched` row
 gives the CPU time of that thread, its recorded run queue delay and its
 number of time slices. See the two clock bounds on the same row. Time
@@ -715,7 +715,13 @@ The cpuPagePhase row covers click to content, including the toolbar
 interval. Both give the CPU quota at the sample boundaries, VM thread
 execution, run queue delay and cgroup throttling. Use the sample offsets
 to bound alignment with the visible paint. Throttling can overlap run
-queue delay. Compare the same launch phase on slow and fast installations.
+queue delay. When Linux supplies pressure totals, the box also reports
+CPU and I/O stalls in microseconds. The some totals cover stalls of
+one or more tasks. The full totals cover stalls of all non-idle tasks.
+A missing counter has value null. These counters cover the entire box.
+They can overlap each other and the VM counters. An asynchronous read
+or a guest network wait can occur without host I/O pressure.
+Compare the same launch phase on slow and fast installations.
 
 To split three timed pairs across three measurement orders, run one pair
 in each order. Pass `--pairs 1 --first-pair N` to

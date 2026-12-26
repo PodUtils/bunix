@@ -8,6 +8,20 @@ function counter(line, label, pattern) {
   return value;
 }
 
+function pressure(read, resource) {
+  let rows;
+  try {
+    rows = read(resource + '.pressure');
+  } catch (error) {
+    if (['ENOENT', 'EOPNOTSUPP'].includes(error.code)) return {some: null, full: null};
+    throw error;
+  }
+  const some = counter(rows, resource + ' some', /^some [^\n]*\btotal=(\d+)$/m);
+  // Older kernels can omit the full CPU stall counter.
+  const full = /^full /m.test(rows) ? counter(rows, resource + ' full', /^full [^\n]*\btotal=(\d+)$/m) : null;
+  return {some, full};
+}
+
 export function boxCpuSample(processInfo, group = '/sys/fs/cgroup') {
   const read = name => readFileSync(group + '/' + name, 'utf8');
   const members = new Set(read('cgroup.procs').trim().split('\n').map(Number));
@@ -19,19 +33,15 @@ export function boxCpuSample(processInfo, group = '/sys/fs/cgroup') {
   const quota = read('cpu.max').trim();
   if (!/^(max|[1-9][0-9]*) [1-9][0-9]*$/.test(quota)) throw Error('invalid CPU quota');
   const stat = read('cpu.stat');
-  let pressureUs = null;
-  try {
-    pressureUs = counter(read('cpu.pressure'), 'some total', /^some [^\n]*\btotal=(\d+)$/m);
-  } catch (error) {
-    // Some kernels provide quota statistics without pressure accounting.
-    if (!['ENOENT', 'EOPNOTSUPP'].includes(error.code)) throw error;
-  }
+  const cpu = pressure(read, 'cpu');
+  const io = pressure(read, 'io');
   return {
     quota,
     usageUs: counter(stat, 'usage_usec', /^usage_usec (\d+)$/m),
     throttledUs: counter(stat, 'throttled_usec', /^throttled_usec (\d+)$/m),
     throttledPeriods: counter(stat, 'nr_throttled', /^nr_throttled (\d+)$/m),
-    pressureUs,
+    pressureUs: cpu.some, cpuFullPressureUs: cpu.full,
+    ioPressureUs: io.some, ioFullPressureUs: io.full,
   };
 }
 
@@ -43,7 +53,7 @@ export function boxCpuChange(before, after) {
       delta.quota = after.quota;
       continue;
     }
-    if (key === 'pressureUs' && before[key] === null && after[key] === null) {
+    if (['pressureUs', 'cpuFullPressureUs', 'ioPressureUs', 'ioFullPressureUs'].includes(key) && before[key] === null && after[key] === null) {
       delta[key] = null;
       continue;
     }

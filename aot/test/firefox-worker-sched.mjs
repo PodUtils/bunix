@@ -1,26 +1,22 @@
 // SPDX-License-Identifier: 0BSD
 // Read the Linux scheduler counters of the thread that runs the VM.
+import { randomUUID } from 'node:crypto';
 import { open, readFile } from 'node:fs/promises';
 
-export function vmWorkerUrl(page) {
+export function vmWorker(page) {
   const workers = page.workers().filter(w => new URL(w.url()).pathname.endsWith('/vm-worker.js'));
   if (workers.length !== 1) throw Error('expected one VM worker in the Firefox tab');
-  return workers[0].url();
+  return workers[0];
 }
 
-export async function openWorkerSched(session, url, verifyGroup = false) {
-  const {targetInfos} = await session.send('Target.getTargets');
-  const workers = targetInfos.filter(t => t.type === 'worker' && t.url === url);
-  if (workers.length !== 1) throw Error('expected one target for the VM worker');
-  const {targetId} = workers[0];
+export async function openWorkerSched(session, worker, verifyGroup = false) {
+  const mark = 'firefox-vm-' + randomUUID();
   const matches = new Set();
   function collect({value}) {
-    for (const event of value) {
-      const data = event.args?.data;
-      if (event.name !== 'TracingSessionIdForWorker' || data?.workerId !== targetId || data.url !== url) continue;
-      const tid = data.workerThreadId;
-      if ([event.pid, tid].every(n => Number.isSafeInteger(n) && n > 0)) {
-        matches.add('/proc/' + event.pid + '/task/' + tid + '/schedstat');
+    for (const {name, cat, pid, tid} of value) {
+      if (name !== mark || !cat?.split(',').includes('blink.user_timing')) continue;
+      if ([pid, tid].every(n => Number.isSafeInteger(n) && n > 0)) {
+        matches.add('/proc/' + pid + '/task/' + tid + '/schedstat');
       }
     }
   }
@@ -30,17 +26,21 @@ export async function openWorkerSched(session, url, verifyGroup = false) {
   session.on('Tracing.tracingComplete', complete);
   let timeout;
   try {
-    await session.send('Tracing.start', {categories: 'disabled-by-default-devtools.timeline', transferMode: 'ReportEvents'});
-    await session.send('Tracing.end');
+    await session.send('Tracing.start', {categories: 'blink.user_timing', transferMode: 'ReportEvents'});
+    try {
+      await worker.evaluate(name => { performance.mark(name); performance.clearMarks(name); }, mark);
+    } finally {
+      await session.send('Tracing.end');
+    }
     await Promise.race([stopped, new Promise((_, reject) => {
-      timeout = setTimeout(() => reject(Error('missing worker trace metadata')), 15000);
+      timeout = setTimeout(() => reject(Error('worker trace did not finish')), 15000);
     })]);
   } finally {
     clearTimeout(timeout);
     session.off('Tracing.tracingComplete', complete);
     session.off('Tracing.dataCollected', collect);
   }
-  if (matches.size !== 1) throw Error('could not identify the VM worker thread');
+  if (matches.size !== 1) throw Error('expected one marked VM thread, found ' + matches.size);
   // Keep the open file across the click. A reused thread ID must not switch the sample.
   const [path] = matches;
   if (verifyGroup) {

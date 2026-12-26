@@ -11,7 +11,7 @@
 // MEMORY_MIB=1024. SHOT: a directory for pictures.
 
 import { main, type Bench } from "./case.ts";
-import { asInSetup } from "./desktop-picture.ts";
+import { asInSetup, noteResize } from "./desktop-picture.ts";
 import { FILE, RUN, SCREEN, contents, fromTheMenu, linux, park, picture, readNote, ready, saved, shot, title, typed, until, write } from "./desktop-steps.ts";
 import { open } from "./setup-steps.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
@@ -138,6 +138,8 @@ async function replaceDuringSave(x: Bench, paragraph: string): Promise<void> {
 await main({
 	/** The desktop looks as in the picture beside setup, after a setup on a light page and on a dark one. */
 	picture: { run: (x) => asInSetup(x, "light") },
+	"note-resize": { run: (x) => noteResize(x, "light") },
+	"note-resize-dark": { run: (x) => noteResize(x, "dark") },
 	"picture-dark": { run: (x) => asInSetup(x, "dark") },
 	/** Start, a program from the menu, work, terminal and back, reload, a new browser, a killed browser. */
 	desktop: { async run(x) {

@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Bench } from "./case.ts";
-import { SCREEN, linux, readNote, ready, shot } from "./desktop-steps.ts";
+import { SCREEN, linux, readNote, ready, shot, until } from "./desktop-steps.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 
 const PHOTOS = join(import.meta.dirname, "../../design/scene/photos");
@@ -72,4 +72,35 @@ export async function asInSetup(x: Bench, theme: "light" | "dark"): Promise<void
 	// On that screen the icons are at the upper left, and the dock and the clock at the bottom.
 	await compare("wall", { x: 0, y: 0, w: 1920, h: 1080 }, 25, [{ x: 0, y: 0, w: 60, h: 180 }, { x: 0, y: 420, w: 800, h: 30 }]);
 	x.eq(bad, [], "what opens is not what setup shows");
+}
+
+/** The edge of the open note must match the wallpaper at the new screen size. */
+export async function noteResize(x: Bench, theme: "light" | "dark"): Promise<void> {
+	const t = await linux(x, [], theme);
+	await t.waitText(PROMPT);
+	await t.p.setViewportSize({ width: 860, height: 680 });
+	await t.p.click("#m-desktop");
+	await ready(t);
+	const where = () => t.must("DISPLAY=:0 web-desktop-shell where note", "user");
+	await until("the welcome note", where);
+	await t.p.setViewportSize({ width: 1000, height: 720 });
+	await until("the resized guest screen", () => t.p.evaluate(`${SCREEN}.width === 1000`));
+	const [left, top, width] = (await where()).trim().split(/\s+/).map(Number);
+	const scale = width! / 104;
+	// The last two columns of the note lie beyond its shadow. Use the button to locate them.
+	const right = left! + width! + Math.round(52 * scale);
+	const sample = (x: number, width: number) => t.p.evaluate(`(() => {
+		const c = new OffscreenCanvas(${width}, 32).getContext("2d");
+		c.drawImage(${SCREEN}, ${x}, ${top}, ${width}, 32, 0, 0, ${width}, 32);
+		return Array.from(new Uint32Array(c.getImageData(0, 0, ${width}, 32).data.buffer));
+	})()`) as Promise<number[]>;
+	await shot(t, `resize-note-${theme}`);
+	const edge = await sample(right - 2, 2), button = await sample(left! + 8, 8);
+	await readNote(t, x);
+	await until("the desktop repaints the button", async () => {
+		const uncovered = await sample(left! + 8, 8);
+		return uncovered.some((pixel, i) => pixel !== button[i]);
+	});
+	const wall = await sample(right - 2, 2);
+	x.eq(edge.filter((pixel, i) => pixel !== wall[i]).length, 0, "stale wallpaper pixels at the note edge");
 }

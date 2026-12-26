@@ -144,8 +144,8 @@ test("leave full screen inside a guest dialog that takes the keyboard", { skip: 
 		const exit = dialog.getByRole("button", { name: "Leave full screen" });
 		await exit.click({ timeout: 2000 });
 		await wait(p, "!document.fullscreenElement");
+		await exit.waitFor({ state: "detached", timeout: 2000 });
 		assert.equal(await dialog.isVisible(), true);
-		assert.equal(await exit.count(), 0);
 	});
 });
 

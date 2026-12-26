@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 import { buildSync } from "esbuild";
+import { lockName } from "../../src/machines.ts";
 import { main } from "../case.ts";
 import { open } from "../setup-steps.ts";
 import { PLAIN } from "../../src/setup/recipe.ts";
@@ -16,9 +17,38 @@ const options = { first(_req, res, path) {
 	return true;
 } };
 
+// This tab commits a reference to the same base after the first import fails.
+async function otherPublisher(x, first) {
+	const other = await x.tab();
+	await other.waitView("setup");
+	const id = "b".repeat(32);
+	await other.p.evaluate(async ({ id, lock }) => {
+		const { ownRelease } = await import("/review-own.js");
+		const held = Promise.withResolvers(), base = Promise.withResolvers();
+		globalThis.publishBase = base.resolve;
+		globalThis.published = bunix.content.hold(async () => {
+			held.resolve();
+			const volume = await base.promise, system = bunix.newest.system;
+			const info = { id: "alpine", title: "Alpine", version: "3" };
+			const release = ownRelease([volume], info, system, bunix.newest);
+			return navigator.locks.request(lock, async () => {
+				const record = await bunix.machines.create({ id, release, system, own: info.id });
+				await bunix.machines.made(record);
+				return id;
+			});
+		});
+		await held.promise;
+	}, { id, lock: lockName(id) });
+	await first.p.exposeFunction("keepBase", volume => other.p.evaluate(volume => {
+		globalThis.publishBase(volume);
+		return globalThis.published;
+	}, volume));
+}
+
 function publicationCase(mode) {
 	return { options, async run(x) {
 		const tab = await open(x);
+		if (mode === "busy-space") await otherPublisher(x, tab);
 		const got = await tab.p.evaluate(async ({ settings, mode }) => {
 			const { makeOwn } = await import("/review-own.js");
 			const app = bunix, release = structuredClone(app.newest);
@@ -51,11 +81,16 @@ function publicationCase(mode) {
 
 			const stop = new AbortController();
 			const create = app.machines.create;
-			const why = mode === "space" ? "no space for the imported record" : "stopped by the user";
-			let creations = 0;
+			const noSpace = mode === "space" || mode === "busy-space";
+			const why = noSpace ? "no space for the imported record" : "stopped by the user";
+			let creations = 0, base;
 			app.machines.create = async function(o) {
 				creations++;
-				if (o.own && mode === "space") throw new DOMException(why, "QuotaExceededError");
+				if (o.own && noSpace) {
+					const digest = o.release.systems[o.system].image;
+					base = { ...o.release.parts[digest], digest };
+					throw new DOMException(why, "QuotaExceededError");
+				}
 				const record = await create.call(this, o);
 				if (o.own && mode === "stop-record") stop.abort(new Error(why));
 				return record;
@@ -77,25 +112,36 @@ function publicationCase(mode) {
 			} finally {
 				app.machines.create = create;
 			}
-			const left = (await entries("images")).filter(n => !before.includes(n));
+			const kept = mode === "busy-space" ? await globalThis.keepBase(base) : null;
+			const expectedImages = kept ? [base.tree] : [];
+			const leftover = async () => (await entries("images")).filter(n => !before.includes(n));
+			let left = await leftover();
+			if (mode === "busy-space") {
+				const until = performance.now() + 20_000;
+				while (left.length > expectedImages.length && performance.now() < until) {
+					await new Promise(resolve => setTimeout(resolve, 200));
+					left = await leftover();
+				}
+			}
 			const helpers = (await entries("machines-2")).filter(n => !machineIds.includes(n));
 			const imports = await entries("imports");
 			await app.clean();
 			const afterClean = (await entries("images")).filter(n => !before.includes(n));
-			return { message, why, creations, left, helpers, imports, afterClean };
+			return { message, why, creations, left, helpers, imports, afterClean, kept, expectedImages };
 		}, { settings: PLAIN, mode });
 		x.eq(got.creations, mode === "stop-first" ? 0 : 2, "creation attempts");
 		x.eq(got.message, got.why, "the caller received the reason");
-		x.eq(got.helpers, [], "helper records after failure");
+		x.eq(got.helpers, got.kept ? [got.kept] : [], "helper records after failure");
 		x.eq(got.imports, [], "staged volumes after failure");
-		if (mode !== "space") return;
-		x.eq(got.afterClean, [], "explicit collection can reclaim the unreferenced volumes");
-		x.eq(got.left, [], "unreferenced stores after the failed import returned");
+		if (mode !== "space" && mode !== "busy-space") return;
+		x.eq(got.afterClean, got.expectedImages, "explicit collection can reclaim the unreferenced volumes");
+		x.eq(got.left, got.expectedImages, "unreferenced stores after the failed import returned");
 	} };
 }
 
 await main({
 	space: publicationCase("space"),
+	"busy-space": publicationCase("busy-space"),
 	"stop-first": publicationCase("stop-first"),
 	"stop-record": publicationCase("stop-record"),
 });

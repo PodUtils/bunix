@@ -85,6 +85,17 @@ export interface OwnOptions {
 	prepare?: ((w: SetupWork) => Promise<void>) | null;
 }
 
+/** Another publisher can hold the content lock. Check current references again after it finishes. */
+async function cleanAfterImport(app: App, attempts = 20): Promise<void> {
+	try {
+		if (await app.clean() === null && attempts > 1) {
+			setTimeout(() => void cleanAfterImport(app, attempts - 1), 15_000);
+		}
+	} catch (e) {
+		app.note(`import cleanup: ${(e as Error).message}`);
+	}
+}
+
 /** Make the machine. It is on the drive with its setup when this resolves, and nothing else is left. */
 export async function makeOwn({ app, release, source, settings, view, stop, work: workOn, prepare }: OwnOptions): Promise<MachineRecord> {
 	const system = helperOf(release), place = newId();
@@ -113,7 +124,7 @@ export async function makeOwn({ app, release, source, settings, view, stop, work
 					return record;
 				}) as Promise<MachineRecord>;
 			}).catch(async (error: unknown) => {
-				await app.clean().catch((e: Error) => app.note(`import cleanup: ${e.message}`));
+				await cleanAfterImport(app);
 				throw error;
 			});
 		} finally {

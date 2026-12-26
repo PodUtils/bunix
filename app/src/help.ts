@@ -55,6 +55,12 @@ export function welcomeGuide(systems: Offer[]): Topic {
 	return systems.some(offersDesktop) ? words.panel.noBrowser : words.panel.textSetup;
 }
 
+// Setup reports the choices before installation and the installed programs after it.
+function guideForPrograms(features: readonly string[]): string {
+	if (!features.includes("desktop")) return "text-only";
+	return features.includes("browser") ? "first-steps" : "programs";
+}
+
 function currentTopic(release: Release | null): Topic {
 	const w = words.panel, body = document.body, view = body.dataset.view;
 	const setup = document.getElementById("setup")!;
@@ -89,10 +95,11 @@ function currentTopic(release: Release | null): Topic {
 		const net = document.getElementById("s-net")!.dataset.state;
 		if (net === "off") return w.offline;
 		if (net === "down") return w.relay;
-		if (!document.getElementById("desktop")!.hidden) return w.desktop;
+		const desktopGuide = scene.now.done.includes("browser") ? "first-steps" : "programs";
+		if (!document.getElementById("desktop")!.hidden) return [w.desktop[0], w.desktop[1], desktopGuide];
 		const button = document.getElementById("m-desktop")!;
 		if (!button.hidden && button.textContent) {
-			return [w.ready[0], w.fromTerminal(button.textContent), scene.now.done.includes("browser") ? "first-steps" : "programs"];
+			return [w.ready[0], w.fromTerminal(button.textContent), desktopGuide];
 		}
 		return w.terminal;
 	}
@@ -102,11 +109,16 @@ function currentTopic(release: Release | null): Topic {
 		if (page === "summary" && history.state?.file) return w.file;
 		if (page === "ready") {
 			if (!setup.querySelector(".ready-picture")) return w.programsDone;
-			return scene.now.done.includes("desktop") ? w.ready : w.readyText;
+			if (!scene.now.done.includes("desktop")) return w.readyText;
+			return [w.ready[0], w.ready[1], guideForPrograms(scene.now.done)];
 		}
 		if (page === "progress" && setup.querySelector("#setup-back")) return w.programs;
+		if (page === "summary" || page === "progress") {
+			const [title, text] = w[page];
+			return [title, text, guideForPrograms(scene.now.features)];
+		}
 		switch (page) {
-		case "system": case "use": case "features": case "pc": case "summary": case "progress": return w[page];
+		case "system": case "use": case "features": case "pc": return w[page];
 		default: return w.welcome;
 		}
 	}
@@ -120,7 +132,7 @@ export function attachPageHelp(release: () => Release | null): void {
 	const guide = panel.querySelector<HTMLAnchorElement>("[data-guide]")!, links = panel.querySelectorAll("a");
 	const top = document.getElementById("help-top")!, bar = document.getElementById("help-machine")!;
 	const close = panel.querySelector("button")!, w = words.panel;
-	guide.textContent = w.read;
+	const guideNames: Partial<Record<string, string>> = w.guideNames;
 	links[1]!.textContent = w.keys;
 	links[2]!.textContent = w.all;
 	close.textContent = w.close;
@@ -143,6 +155,7 @@ export function attachPageHelp(release: () => Release | null): void {
 		if (title.textContent !== heading) title.textContent = heading;
 		if (text.textContent !== line) text.textContent = line;
 		guide.href = guideUrl(route);
+		guide.textContent = guideNames[route] ?? w.read;
 		keys.textContent = machine ? w.guestKeys : w.pageKeys;
 	}
 

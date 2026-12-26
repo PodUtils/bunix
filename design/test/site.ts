@@ -14,9 +14,9 @@ import type { GuideArchive } from "../site/archive.ts";
 import { checkSaveChoice } from "../site/test/save-choice.ts";
 import { checkRelayDetail } from "../site/test/relay-detail.ts";
 import { checkStartHelp } from "../site/test/start-help.ts";
+import { checkSetupGuides } from "../site/test/setup-guides.ts";
 import { checkSetupSpace } from "../site/test/setup-space.ts";
 import { checkFileHelp } from "../site/test/file-help.ts";
-
 // The browser suite runs the same packer without starting a guest.
 function buildFixture(dir: string): string {
 	const repo = resolve(import.meta.dirname, "../.."), work = join(dir, "work"), out = join(dir, "out");
@@ -175,7 +175,6 @@ try {
 	const daily = await groups.nth(0).boundingBox(), care = await groups.nth(1).boundingBox();
 	assert.ok(daily && care && Math.abs(daily.y - care.y) < 2 && care.x >= daily.x + daily.width, "two directory groups share the first row");
 	await page.setViewportSize({ width: 360, height: 800 });
-
 	await page.keyboard.press("Tab");
 	assert.equal(await page.locator(":focus").getAttribute("href"), "#content");
 	await page.keyboard.press("Enter");
@@ -401,6 +400,7 @@ try {
 	assert.ok(await panel.isHidden());
 	assert.equal(await topHelp.getAttribute("aria-expanded"), "false");
 	assert.ok(await topHelp.evaluate(link => link === document.activeElement));
+	await checkSetupGuides(launched);
 	await checkSetupSpace(launched);
 	// Exercise the machine bar in the built page without booting a guest in this fixture.
 	await launched.evaluate(() => {

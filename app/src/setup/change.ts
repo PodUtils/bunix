@@ -69,7 +69,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	let pending = { ...change };
 	await keep({ change: pending });
 	// Where this does not work, the steps below say why.
-	await ops.finish?.(resumed).catch((e: Error) => view.line(e.message));
+	await ops.finish?.(resumed).then((said) => said && view.line(said.slice(-2000)), (e: Error) => view.line(e.message));
 	const of = change.add.length + change.remove.length;
 	let n = 0;
 	const show = (id: string, what: "add" | "remove" | "test") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);

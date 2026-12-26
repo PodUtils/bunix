@@ -59,7 +59,7 @@ export class Programs {
 		if (m && canChange(session.system) && (change || await leftovers(m).catch(failed))) {
 			// This can take a minute or more: say it first.
 			notice("programs", text.programs.repairing);
-			await finish(m, !!change).then(() => this.app.note("programs: repaired what a cut change left"), failed);
+			await finish(m, !!change).then((said) => this.app.note(`programs: repaired what a cut change left: ${said.slice(-1500)}`), failed);
 			if (this.app.session !== session) return;
 			dropNotice("programs");
 		}

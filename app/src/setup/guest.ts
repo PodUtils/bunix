@@ -116,7 +116,7 @@ export class SetupOps {
 	}
 
 	/** What a cut left is finished, before anything else (left.ts). */
-	finish(cut: boolean): Promise<void> {
+	finish(cut: boolean): Promise<string> {
 		return finish(this.#machine(), cut);
 	}
 

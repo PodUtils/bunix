@@ -47,7 +47,8 @@ const sh = async (m: Machine, script: string, args: string[], timeout: number): 
 	return r.stdout;
 };
 
-export const finish = async (m: Machine, cut: boolean): Promise<void> => void await sh(m, FINISH, [cut ? "1" : "0"], 300_000);
+/** The result is what dpkg said, for the log of the page. */
+export const finish = (m: Machine, cut: boolean): Promise<string> => sh(m, `exec 2>&1\n${FINISH}`, [cut ? "1" : "0"], 300_000);
 
 /** Is there something that a cut removal has left? */
 export const leftovers = async (m: Machine): Promise<boolean> => (await sh(m, `export LC_ALL=C\n${LEFT}\nt=$(mktemp) && left "$t"; rm -f "$t"`, [], 60_000)).trim() !== "";

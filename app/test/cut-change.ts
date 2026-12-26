@@ -20,7 +20,7 @@ import { sleep, type Tab } from "./site.ts";
 const IDLE = "n=0; while pgrep -x 'dpkg|apt|apt-get' >/dev/null && [ $n -lt 200 ]; do sleep 1; n=$((n+1)); done";
 const STATE = `${IDLE}
 echo "half=$(dpkg-query -W -f '\${db:Status-Abbrev}\\n' | grep -vcE '^([ih]i|.[nc])')"
-echo "office=$(dpkg-query -W -f '\${db:Status-Abbrev} \${Package}\\n' 'libreoffice*' | grep -c '^ii')"
+echo "office=$(dpkg-query -W -f '\${db:Status-Abbrev}\\n' libreoffice-writer libreoffice-calc libreoffice-gtk3 2>/dev/null | grep -c '^ii')"
 apt-get check >/dev/null 2>&1 && echo apt=ok || echo apt=BAD`;
 const state = async (x: Bench, t: Tab, when: string) => {
 	const s = (await t.sh(STATE, "root", 600_000)).stdout.trim().replace(/\n/g, " ");

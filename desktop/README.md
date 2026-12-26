@@ -30,7 +30,7 @@ with the desktop installed. `test/desk.ts` lists the lab settings.
 | Test | What it proves |
 | --- | --- |
 | `product.ts` | The menu, clipboard, files, sound, display size and recovery on the real image |
-| `input.ts` | Keys, clicks, a finger, a pen and the wheel come to the right program in their order, also when Linux is busy or a program hangs |
+| `input.ts` | Checks the order of keys, clicks, touch, pen and wheel events when Linux is busy or a program hangs. The GTK exceptions are described below |
 | `restore.ts 20` | Open the same editor in a new browser 20 times. Check its text, picture, size, clipboard and sound after each return |
 | `restore.ts 20 kill` | Kill the browser process after each completed save and repeat the same checks |
 | `start.ts 5` | What each start costs: time, instructions of the guest, memory |

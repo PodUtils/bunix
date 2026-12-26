@@ -109,17 +109,25 @@ for p do
 done
 [ "$#" -gt 0 ] || exit 0
 plan=$(apt-get -s --auto-remove remove -- "$@")
-printf '%s\\n' "$plan" | awk '$1 == "Remv" {print $2}'`;
+manual=$(apt-mark showmanual)
+removing=$(printf '%s\\n' "$plan" | awk '$1 == "Remv" {print $2}')
+asked=$(printf '%s\\n' "$@" | sed 's/:.*//')
+printf '%s\\n' "$removing" | awk -v manual="$manual" -v asked="$asked" '
+  BEGIN {n=split(manual,a,"\\n"); for(i=1;i<=n;i++){sub(/:.*/,"",a[i]); keep[a[i]]=1}
+         n=split(asked,a,"\\n"); for(i=1;i<=n;i++) delete keep[a[i]]}
+  NF {name=$1; sub(/:.*/,"",name); if(keep[name]) print "needed " $1; else print $1}'`;
 		const r = await m.exec({ file: "/bin/sh", args: ["-c", script, "sh", ...names], timeout: 120_000 });
 		if (r.exitCode !== 0) throw new CodedError("guest-refused", r.stderr.slice(-600));
 		const removing = r.stdout.trim().split("\n").filter(Boolean);
+		const needed = removing.filter((p) => p.startsWith("needed ")).map((p) => p.slice(7));
+		if (needed.length) throw new Refusal({ op: "remove", ok: false, ms: 0, faults: [{ step: "remove", code: "needed" }], needed });
 		if (!removing.every(packageName)) throw new CodedError("guest-refused", "Linux returned an invalid package name");
 		return removing;
 	}
 
 	async resumeRemoval(names: string[], allowed: string[], part: (n: number) => void): Promise<void> {
 		if (![...allowed, ...names].every(packageName)) throw new CodedError("guest-refused", "Invalid name in the saved removal.");
-		const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", RESUME, "sh", ...names, "--", ...allowed], timeout: 300_000 });
+		const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", RESUME, "sh", ...allowed], timeout: 300_000 });
 		if (r.exitCode !== 0) throw new CodedError("guest-refused", r.stderr.slice(-900));
 		if (r.stdout.trim() === "other") await this.run("remove", names, part);
 		else if (r.stdout.trim() !== "removed") throw new CodedError("guest-silent", "Linux did not confirm the removal.");

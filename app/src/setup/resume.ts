@@ -6,10 +6,7 @@ export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 command -v apt-get >/dev/null || { echo other; exit 0; }
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
-while [ "$1" != -- ]; do printf '%s\\n' "$1"; shift; done >"$d/requested"
-shift
 [ "$#" -gt 0 ] || { echo removed; exit 0; }
-apt-mark showmanual >"$d/manual"
 : >"$d/allowed"
 native=$(dpkg --print-architecture)
 for name do
@@ -31,11 +28,6 @@ read -r protocol
 while IFS= read -r setting && [ -n "$setting" ]; do :; done
 while read -r name old arch multi direction new newarch newmulti action; do
   dir=\${0%/*}
-  if { grep -Fxq -- "$name" "$dir/manual" || grep -Fxq -- "$name:$arch" "$dir/manual"; } &&
-     ! grep -Fxq -- "$name" "$dir/requested" && ! grep -Fxq -- "$name:$arch" "$dir/requested"; then
-    echo "A manually installed package still needs your approval: $name:$arch" >&2
-    exit 1
-  fi
   if [ "$action" != '**REMOVE**' ] || ! grep -Fxq -- "$name:$arch" "$dir/allowed"; then
     echo "The saved removal does not include $action for $name:$arch." >&2
     exit 1

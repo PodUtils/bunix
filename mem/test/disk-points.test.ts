@@ -231,3 +231,40 @@ for (const changed of [false, true]) {
 		assert.deepEqual(data, new Uint8Array(PAGE).fill(21));
 	});
 }
+
+for (const layout of ["shared", "separate", "full"] as const) {
+	test("a cancelled save after CPU selection preserves both profiles: " + layout, async t => {
+		const dir = new MemDir(), disk = drive("data");
+		const meta = (cpus: number): SnapMeta => ({ ...profile, cpus, version: 2, savedAt: cpus, host: {}, disks: [{ ...disk.live }] });
+		const bytes = (n: number) => new Uint8Array(PAGE).fill(n);
+		const open = () => SnapFile.open(dir, new Codec(wasm));
+		let snap = await open();
+		t.after(() => snap.close());
+		await snap.save(bytes(2), undefined, meta(2));
+		await snap.prove(snap.current);
+		if (layout === "full") await snap.save(bytes(3), undefined, meta(2));
+		if (layout !== "shared") {
+			await snap.close();
+			snap = await open();
+		}
+		await snap.save(bytes(4), undefined, meta(4));
+		await snap.prove(snap.current);
+		await snap.close();
+
+		const read = async (cpus: number) => {
+			snap = await open();
+			assert.ok((await openRecoveryPoint(snap, { ...profile, cpus, disks: [disk.disk] })).ok);
+			const ram = bytes(0);
+			await snap.load(ram, 0);
+			assert.deepEqual(ram, bytes(cpus === 2 && layout === "full" ? 3 : cpus));
+		};
+		await read(2);
+		const stop = new Error("stop before publication");
+		await assert.rejects(snap.save(bytes(5), undefined, meta(2), { signal: AbortSignal.abort(stop) }), stop);
+		await snap.close();
+		dir.crash(true);
+		await read(4);
+		await snap.close();
+		await read(2);
+	});
+}

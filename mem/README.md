@@ -491,3 +491,18 @@ a row 11 result. A virtual machine can also report a new OS boot time.
 
 For a same-boot control, run prepare and then replace measure with
 control. Use a separate TEST_WORK for the physical restart.
+
+### A save after recovery of another CPU profile
+
+A disk can fit two heads. For example, the newest head B has four CPUs.
+A start with two CPUs can select the earlier head A. Selection does not
+publish A. A kill before the next publication must still let four CPUs
+start B and two CPUs start A. Both heads can share a file.
+
+Keep B when reclaiming space. If A and B share a file, place the next
+full save in the other file. If they use different files, a delta on A
+can leave B alone. When A needs a full save, stage it after A in its
+file. Check the new body and publish the other slot in that file.
+A failed allocation must leave both previous bodies intact. Normal
+rotation can reclaim the extra space after publication. No disk map
+changes when a different CPU profile starts.

@@ -12,6 +12,7 @@
 //                  2 cores, 4 GB, no swap, nothing else beside it (systemd-run --user --scope -p MemoryMax=4G
 //                  -p MemorySwapMax=0 taskset -c 4,5 ...). A busy loop beside the test must have its nice value:
 //                  at nice 0 beside a test at nice 10 the test got a tenth of a core, and nothing ended in time.
+//   cost           measure a return to the same Linux with the desktop off and on
 //   tabs           the Linux moves to another tab in an installation
 //   site           the site gets a newer build in an installation
 //
@@ -26,7 +27,7 @@ import { begin, finish, textOnly } from "./desktop-later.ts";
 import { ready as opened } from "./desktop-steps.ts";
 import { deployed, newPage, programs } from "./later-steps.ts";
 import { leave, open, own, press, text, until } from "./setup-steps.ts";
-import { sleep, type Tab } from "./site.ts";
+import { PROMPT, sleep, type Tab } from "./site.ts";
 
 const WELL = "sync; cat /home/user/file; sha256sum </home/user/big; dpkg --audit; apt-get check >/dev/null 2>&1 && echo packages";
 const one = (s: string) => s.replace(/\s+/g, " ").slice(0, 500);
@@ -236,6 +237,38 @@ async function small(x: Bench): Promise<void> {
 	x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && echo good; dmesg | grep -ci 'out of memory' || true"), "good\n0", "the packages, and no out of memory");
 }
 
+/** Measure both choices with the same profile. Run cost on a measurement machine. */
+async function cost(x: Bench): Promise<void> {
+	const pack = x.s.main.features!.desktop!.own!.part;
+	let t = await textOnly(x);
+	x.eq(x.s.sentOf(pack), 0, "no desktop package for text only");
+	for (const desktop of [false, true]) {
+		if (desktop) {
+			await begin(x, t, ["desktop"]);
+			await finish(x, t);
+		}
+		await t.parked();
+		await leave(x, t);
+		await x.browser();
+		const browserMiB = () => x.b.processes().reduce((total, p) => total + p.own, 0);
+		const emptyMiB = browserMiB(), sent = x.s.bytes, start = performance.now();
+		t = await open(x);
+		await t.waitRunning();
+		if (desktop) await opened(t);
+		else await t.waitText(PROMPT);
+		const readyMs = Math.round(performance.now() - start);
+		await sleep(5000);
+		const aboveEmpty = Math.round(browserMiB() - emptyMiB);
+		const used = await t.must("df -Pk / | awk 'NR == 2 {print $3}'");
+		x.note(`Desktop ${desktop ? "on" : "off"}: ${readyMs} ms from opening the page, ${x.s.bytes - sent} site bytes on return, ${aboveEmpty} MiB above the empty browser, ${used} KiB used in Linux`);
+		x.eq(await t.must("cat /home/user/file"), "mine", "the user's file on return");
+		if (!desktop) {
+			x.eq(x.s.sentOf(pack), 0, "no package on return to text only");
+			x.eq(await t.must("pgrep -x icewm || true"), "", "no desktop process");
+		}
+	}
+}
+
 async function tabs(x: Bench): Promise<void> {
 	const a = await textOnly(x), good = await a.must(WELL);
 	await begin(x, a, ["desktop"]);
@@ -273,4 +306,4 @@ async function site(x: Bench): Promise<void> {
 	}
 }
 
-await main({ byhand: { run: byhand }, norecord: { run: norecord }, "quota-desktop": { run: quota("desktop", 120) }, "quota-program": { run: quota("code", 40) }, "quota-setup": { run: quotaSetup }, "quota-update": { run: quotaUpdate }, restart: { run: restart }, small: { run: small }, tabs: { run: tabs }, site: { run: site } });
+await main({ byhand: { run: byhand }, norecord: { run: norecord }, "quota-desktop": { run: quota("desktop", 120) }, "quota-program": { run: quota("code", 40) }, "quota-setup": { run: quotaSetup }, "quota-update": { run: quotaUpdate }, restart: { run: restart }, small: { run: small }, cost: { run: cost }, tabs: { run: tabs }, site: { run: site } });

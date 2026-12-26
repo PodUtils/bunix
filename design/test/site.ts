@@ -11,7 +11,7 @@ import { chromium, type Page } from "playwright-core";
 import { listen, siteServer } from "../../app/serve.ts";
 import { words } from "../../app/src/words.ts";
 import { checkSetupSpace } from "../site/test/setup-space.ts";
-import { savedFile } from "../site/test/saved-file.ts";
+import { checkFileHelp } from "../site/test/file-help.ts";
 
 // The browser suite runs the same packer without starting a guest.
 function buildFixture(dir: string): string {
@@ -62,7 +62,9 @@ server.prependListener("request", req => {
 	if (req.url?.startsWith(mount + "/")) req.url = req.url.slice(mount.length);
 });
 const origin = `http://127.0.0.1:${await listen(server)}`;
-const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
+const options = { executablePath: process.env.CHROME, args: ["--no-sandbox"] };
+const browser = await chromium.launch(options);
+let installedProfile: Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined;
 async function checkReadingPages(page: Page): Promise<void> {
 	const archive = JSON.parse(readFileSync(join(out, "p", site.build, "help-pages.json"), "utf8")) as { pages: Record<string, string> };
 	const paths = Object.keys(archive.pages);
@@ -266,6 +268,7 @@ try {
 		return picture?.complete && picture.naturalWidth === 800 && picture.currentSrc.endsWith("firefox-dark.webp");
 	});
 	assert.deepEqual(errors, []);
+	await context.close();
 	const product = await browser.newPage();
 	const fixture = buildSync({
 		stdin: {
@@ -332,46 +335,12 @@ try {
 	const match = mounted.locator("#matches a").filter({ hasText: "The drive is full" });
 	await match.waitFor();
 	assert.equal(await match.evaluate(a => (a as HTMLAnchorElement).href), origin + mount + "/help/faults/disk-full/");
-	const launched = await browser.newPage();
-	await launched.addInitScript(() => {
-		Object.defineProperty(window, "launchQueue", { configurable: true, value: {
-			setConsumer(consume: (p: { files: { name: string; kind: string; getFile(): Promise<File> }[] }) => void) {
-				document.documentElement.dataset.fileConsumer = "ready";
-				consume({ files: [{ name: "letter.bunix", kind: "file", async getFile() { return new File(["incomplete"], "letter.bunix"); } }] });
-				window.addEventListener("test-file-launch", event => {
-					consume({ files: [(event as CustomEvent<FileSystemFileHandle>).detail] });
-				});
-			},
-		} });
-	});
-	await launched.goto(origin + "/?home&open-file");
-	await launched.locator("#setup-file").waitFor({ timeout: 60000 }).catch(async error => {
-		const state = await launched.locator("body").innerText();
-		throw new Error(`The file launch did not reach welcome at ${launched.url()}\n${state}`, { cause: error });
-	});
-	assert.equal(await launched.locator("html").getAttribute("data-file-consumer"), "ready", "the installed app receives the saved file");
-	await launched.getByText(words.badFile, { exact: true }).waitFor();
-	assert.equal(await launched.evaluate(async () => {
-		const app = (window as unknown as { bunix: { machines: { list(): Promise<unknown[]> } } }).bunix;
-		return (await app.machines.list()).length;
-	}), 0);
-	const saved = Buffer.from(await (await savedFile(42)).arrayBuffer()).toString("base64");
-	await launched.evaluate(async bytes => {
-		const root = await navigator.storage.getDirectory();
-		const handle = await root.getFileHandle("work.bunix", { create: true });
-		const writer = await handle.createWritable();
-		await writer.write(Uint8Array.from(atob(bytes), c => c.charCodeAt(0)));
-		await writer.close();
-		window.dispatchEvent(new CustomEvent("test-file-launch", { detail: handle }));
-	}, saved);
-	await launched.locator("#d-ask[open]").waitFor();
-	assert.equal(await launched.locator("#open-source").innerText(), "work.bunix");
-	assert.equal(await launched.locator("#ask-yes").innerText(), words.openYes);
-	await launched.locator("#d-ask button[value=close]").click();
-	assert.equal(await launched.evaluate(async () => {
-		const app = (window as unknown as { bunix: import("../../app/src/main.ts").App }).bunix;
-		return (await app.machines.list()).length;
-	}), 0, "cancelling the file launch leaves the library empty");
+	await mounted.close();
+	await browser.close();
+	// An installed app opens files in a normal profile.
+	installedProfile = await chromium.launchPersistentContext("", options);
+	const launched = installedProfile.pages()[0] ?? await installedProfile.newPage();
+	await checkFileHelp(launched, origin);
 	await launched.goto(origin + "/?new");
 	await launched.locator("#setup-file").waitFor();
 	// Supply both connection reports even on a PC that has only loopback.
@@ -492,9 +461,9 @@ try {
 		assert.ok(await row.getByRole("button", { name: /^Delete:/ }).isVisible());
 	}
 	await launched.close();
-	await mounted.close();
 	console.log(`Help passed on build ${site.build}, including offline navigation and search.`);
 } finally {
+	await installedProfile?.close();
 	await browser.close();
 	await new Promise<void>(done => server.close(() => done()));
 }

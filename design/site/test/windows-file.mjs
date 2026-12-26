@@ -12,11 +12,23 @@ export async function openWindowsFile(profile, file) {
 $ErrorActionPreference = 'Stop'
 $classes = 'Registry::HKEY_CLASSES_ROOT'
 $explorer = 'Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts'
-$ids = foreach ($key in @("$classes\.bunix\OpenWithProgids", "$explorer\.bunix\OpenWithProgids")) {
+$openWith = foreach ($key in @("$classes\.bunix\OpenWithProgids", "$explorer\.bunix\OpenWithProgids")) {
     $handlers = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
     if ($handlers) { $handlers.GetValueNames() }
 }
-foreach ($id in ($ids | Sort-Object -Unique)) {
+# An app can advertise an extension in its registered capabilities.
+$capabilities = foreach ($hive in @('HKEY_CURRENT_USER', 'HKEY_LOCAL_MACHINE')) {
+    $base = "Registry::$hive"
+    $apps = Get-Item -LiteralPath "$base\Software\RegisteredApplications" -ErrorAction SilentlyContinue
+    if (!$apps) { continue }
+    foreach ($name in $apps.GetValueNames()) {
+        $path = $apps.GetValue($name)
+        if ($path -isnot [string] -or !$path) { continue }
+        $files = Get-Item -LiteralPath "$base\$path\FileAssociations" -ErrorAction SilentlyContinue
+        if ($files) { $files.GetValue('.bunix') }
+    }
+}
+foreach ($id in (@($openWith) + @($capabilities) | Sort-Object -Unique)) {
     if (!$id) { continue }
     $verb = Get-Item -LiteralPath "$classes\$id\shell\open\command" -ErrorAction SilentlyContinue
     if ($verb) { $verb.GetValue('') }

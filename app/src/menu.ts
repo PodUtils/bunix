@@ -13,7 +13,7 @@ import { diskRef, lockName } from "./machines.ts";
 import { part, type Release } from "./release.ts";
 import { exportSetup } from "./setup/export.ts";
 import { getNote, setNote } from "./store.ts";
-import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
+import { ask, dialog, dropNotice, el, notice, pickFile, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
 export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "recipe";
@@ -133,7 +133,17 @@ export class Menu {
 	}
 
 	_open(): Promise<void> {
-		return this.#file(() => openSaved(this.app));
+		return this.#file(async () => {
+			const file = await pickFile();
+			if (file) await this.#openCopy(file);
+		});
+	}
+
+	async #openCopy(file: File): Promise<void> {
+		const source = el("open-source");
+		source.textContent = file.name;
+		try { await openSaved(this.app, file); }
+		finally { source.hidden = true; source.textContent = ""; }
 	}
 
 	#fileLaunch(): void {
@@ -148,12 +158,7 @@ export class Menu {
 			while ((question = document.querySelector<HTMLDialogElement>("dialog[open]"))) {
 				await new Promise<void>(done => question!.addEventListener("close", () => done(), { once: true }));
 			}
-			await this.#file(async () => {
-				const source = el("open-source");
-				source.textContent = handle.name;
-				try { await openSaved(this.app, await handle.getFile()); }
-				finally { source.hidden = true; source.textContent = ""; }
-			});
+			await this.#file(async () => this.#openCopy(await handle.getFile()));
 		};
 		// The welcome page or the computer list is ready after the startup checks.
 		const ready = () => {

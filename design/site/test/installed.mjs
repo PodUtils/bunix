@@ -59,6 +59,18 @@ async function unavailable() {
 	assert.fail("The browser launched an application that should be absent.");
 }
 
+async function cancelFile(page, picture) {
+	await page.locator("#d-ask[open]").waitFor({ timeout: 60000 });
+	assert.equal(await page.locator("#ask-yes").innerText(), "Open saved copy");
+	assert.equal(await page.locator("#open-source").innerText(), "work.bunix");
+	if (process.env.PICTURES) {
+		await mkdir(process.env.PICTURES, { recursive: true });
+		await page.screenshot({ path: join(process.env.PICTURES, picture) });
+	}
+	await page.locator("#d-ask button[value=close]").click();
+	assert.equal(await page.evaluate(async () => (await window.bunix.machines.list()).length), 0);
+}
+
 try {
 	context = await chromium.launchPersistentContext(join(root, "profile"), {
 		executablePath: process.env.CHROME, env, headless: process.env.HEADED !== "1" && process.platform !== "win32",
@@ -109,6 +121,16 @@ try {
 
 	const path = join(root, "work.bunix"), bytes = Buffer.from(await (await savedFile(42)).arrayBuffer());
 	await writeFile(path, bytes);
+	await guide.getByRole("link", { name: "Save a copy and move to another PC", exact: true }).first().click();
+	await guide.getByRole("link", { name: "open the welcome page", exact: true }).click();
+	const [chooser] = await Promise.all([
+		guide.waitForEvent("filechooser"),
+		guide.getByRole("button", { name: "Open a saved copy (.bunix file)", exact: true }).click(),
+	]);
+	await chooser.setFiles(path);
+	await cancelFile(guide, "installed-manual-file.png");
+	assert.deepEqual(await readFile(path), bytes);
+	console.log("Opened work.bunix from standalone Help. Cancel kept the file and the empty library.");
 	if (process.platform === "win32") {
 		await openWindowsFile(join(root, "profile"), path);
 	} else {
@@ -116,15 +138,7 @@ try {
 		assert.equal(launch.targetIds.length, 1);
 	}
 	const file = await opened(fileAction);
-	await file.locator("#d-ask[open]").waitFor({ timeout: 60000 });
-	assert.equal(await file.locator("#ask-yes").innerText(), "Open saved copy");
-	assert.ok((await file.locator("#d-ask").innerText()).includes("work.bunix"), "the reader can identify the file before consenting");
-	if (process.env.PICTURES) {
-		await mkdir(process.env.PICTURES, { recursive: true });
-		await file.screenshot({ path: join(process.env.PICTURES, "installed-file.png") });
-	}
-	await file.locator("#d-ask button[value=close]").click();
-	assert.equal(await file.evaluate(async () => (await window.bunix.machines.list()).length), 0);
+	await cancelFile(file, "installed-file.png");
 	await file.close();
 	await guide.close();
 	await session.send("PWA.uninstall", { manifestId });

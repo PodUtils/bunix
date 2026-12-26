@@ -15,7 +15,7 @@ If bunix says the newest changes could not be written, those changes may be miss
 
 ## Open the copy on the other PC
 
-1. Take your `.bunix` file to the other PC. Open bunix there.
+1. Take your `.bunix` file to the other PC. On that PC, [open the welcome page](/?new).
 1. On the welcome page choose “Open a saved copy (.bunix file)”. If Linux is already running, choose “More”, then “Open a saved copy”.
 1. Select the file. Read the question and choose “Open saved copy”. The page checks the copy and adds it as another computer.
 1. Open a document in that computer to check it arrived. Keep the original and the downloaded copy until you have what you need.

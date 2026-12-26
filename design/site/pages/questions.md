@@ -30,7 +30,7 @@ While Linux is running, choose “More”, then “Install as an app” if your 
 
 If your PC shows app shortcuts, “Open Linux” opens bunix, “Set up another Linux” opens setup and “Help” opens these guides.
 
-To open a saved `.bunix` file from Windows, choose bunix if Windows offers it for that file. Read the question before choosing “Open saved copy”. You can cancel and keep the file on your PC. If Windows offers no bunix option, open bunix yourself and choose “Open a saved copy (.bunix file)” on the welcome page, or “More” and “Open a saved copy” in a running Linux.
+To open a saved `.bunix` file from Windows, choose bunix if Windows offers it for that file. Read the question before choosing “Open saved copy”. You can cancel and keep the file on your PC. If Windows offers no bunix option, [open the welcome page](/?new) and choose “Open a saved copy (.bunix file)”. In a running Linux, choose “More”, then “Open a saved copy”.
 
 ## Why did my programs close when I returned?
 

@@ -55,6 +55,15 @@ apt-get -s --auto-remove remove $(cat "$d/asked") | awk '$1 == "Remv" { print $2
 apt-mark showmanual | bare >"$d/manual"
 LC_ALL=C comm -12 "$d/plan" "$d/manual" | LC_ALL=C comm -23 - "$d/asked"`;
 
+/** Which of these packages are in Linux, as its package manager says it. */
+const THERE = `for p; do
+	if command -v dpkg-query >/dev/null; then dpkg-query -W -f '\${db:Status-Abbrev}\\n' "$p" 2>/dev/null | grep -q '^.i'
+	elif command -v pacman >/dev/null; then pacman -Qq "$p" >/dev/null 2>&1
+	else apk info -e "$p" >/dev/null 2>&1
+	fi && echo "$p"
+done
+exit 0`;
+
 let count = 0;
 
 async function stream(m: Machine, order: Omit<RunOrder, "id">, line: (fd: 1 | 2, value: string) => void): Promise<RunEnd> {
@@ -96,6 +105,13 @@ export class SetupOps {
 			throw new CodedError("guest-refused", "Linux could not list its manually installed packages");
 		}
 		return a.packages as string[];
+	}
+
+	/** Linux itself says which of these packages it has. */
+	async present(names: string[], timeout = 60_000): Promise<string[]> {
+		const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", THERE, "sh", ...names], timeout });
+		if (r.exitCode !== 0) throw new CodedError("guest-silent", `the look at the packages ended with ${r.exitCode}: ${r.stderr.slice(-300)}`);
+		return r.stdout.split("\n").filter(Boolean);
 	}
 
 	/** The login shell and working directory come from the user's Linux account. */

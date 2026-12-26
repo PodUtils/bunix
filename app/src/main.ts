@@ -294,7 +294,7 @@ export class App {
 		await s.start();
 		if (s.state !== "running") return;
 		void keepFiles(this);
-		if (s.record.change) notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.programs.run(s.record.change!) }]);
+		void this.programs.start(s).catch((e: Error) => this.note(`programs: ${e.message}`));
 	}
 
 	/** Make a session. Its terminal and its events belong to the page from now on. */

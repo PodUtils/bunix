@@ -10,6 +10,7 @@ file-roller|Archives|Open and make ZIP files|zip 7z rar unpack|file-roller|file-
 evince|Documents|Read PDF files|pdf acrobat reader|evince|evince|Office|Evince|org.gnome.Evince
 pcmanfm|Files|Your folders and files|explorer folder documents downloads|pcmanfm|pcmanfm|System|Pcmanfm
 firefox-esr|Firefox|Browse the web|internet www browser chrome edge|firefox-esr|firefox-esr|Internet|firefox-esr
+firefox|Firefox|Browse the web|internet www browser chrome edge|firefox|firefox-esr|Internet|firefox
 gimp|GIMP|Edit photos|photoshop paint image pictures|gimp|gimp|Pictures|Gimp
 libreoffice-impress|Impress|Presentations|powerpoint pptx slides talk office|libreoffice --impress|libreoffice-impress|Office|libreoffice-impress
 bunix-settings|Settings|Change how things look|control panel options wallpaper dark mode size|web-desktop-shell settings|bunix-settings|System|bunix-settings

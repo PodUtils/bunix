@@ -109,7 +109,7 @@ export class Menu {
 	}
 
 	async _programs(): Promise<void> {
-		this.app.programs.open();
+		await this.app.programs.open();
 	}
 
 	_recipe(): Promise<void> {

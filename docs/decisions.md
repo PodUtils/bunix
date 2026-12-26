@@ -60,6 +60,7 @@ the superseded ones. A ruling stays in force until a later one replaces it.
 | 2026-12-23 | C12 | `PodUtils/podcrates` moves to v0.96.0 (`cc4a4220b32d3f3b16a064f84db79b04ced8a630`), which has the relay for web pages. The watchers are the same files. |
 | 2026-12-23 | C13 | No version goes public that cannot open a machine of the version before it, also while the site is a test version. The page of the newest version of each older protocol stays at `v/BUILD/` (T-047). |
 | 2026-12-23 | C14 | C13 does not hold before the first beta: nobody has work in a machine yet, so formats may break, and no code serves an older version. An update of a machine (new kernel, same data) stays a feature (T-047). |
+| 2026-12-25 | Git | Branches at GitHub besides `main` and `wip/NAME`: `next` for the candidate of the next release, `try/NAME` for test runs (deleted when they are done), and `inputs`, `layers`, `packs`, `programs/NAME`, which start the workflow of that name. A release comes from `main` only. This replaces the first two sentences of the ruling of 2026-11-05 on Git. |
 
 ## Superseded
 

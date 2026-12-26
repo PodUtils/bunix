@@ -10,7 +10,7 @@ import { words } from "./words.ts";
 const CSS = `
 .dw { font: 15px/1.45 system-ui, sans-serif; color: #1e252c }
 .dw [hidden] { display: none !important }
-.dw-cover { position: absolute; inset: 0; display: grid; place-items: center; background: #2b5a84 }
+.dw-cover { position: absolute; inset: 0; display: grid; place-items: center; background: var(--ground, #2b5a84) }
 .dw-card { background: #f7f8fa; border-radius: 8px; padding: 1.25rem 1.5rem; max-width: 24rem; box-shadow: 0 8px 30px #0005 }
 .dw-card h2 { font-size: 1.15rem; margin: 0 0 .6rem }
 .dw-card ol { margin: 0; padding-left: 1.2rem }
@@ -58,6 +58,9 @@ export class Panel {
 	#root = make("div", { className: "dw" });
 	#cover = make("div", { className: "dw-cover" });
 	#fetched = make("p", { textContent: "" });
+	/** What the start does. A desktop that comes back is there before anybody has read it, so it waits a moment. */
+	#card = make("div", { className: "dw-card", hidden: true });
+	#cardTimer = setTimeout(() => (this.#card.hidden = false), 1000);
 	#steps = new Map<string, HTMLElement>();
 	#note = make("div", { className: "dw-note", hidden: true });
 	#noteTimer: ReturnType<typeof setTimeout> | undefined;
@@ -85,7 +88,8 @@ export class Panel {
 			this.#steps.set(k, li);
 			list.append(li);
 		}
-		this.#cover.append(make("div", { className: "dw-card" }, make("h2", { textContent: words.starts }), list, this.#fetched));
+		this.#card.append(make("h2", { textContent: words.starts }), list, this.#fetched);
+		this.#cover.append(this.#card);
 		this.#settings();
 		if (this.#kept.size) view.setSize(this.#kept.size);
 		view.speaker.muted = this.#kept.muted ?? false;
@@ -129,7 +133,7 @@ export class Panel {
 
 	steps(now: string): void {
 		this.#problem?.remove();
-		this.#cover.hidden = false;
+		this.#cover.hidden = this.#card.hidden = false;
 		for (const [k, li] of this.#steps) li.toggleAttribute("data-on", k === now);
 	}
 
@@ -138,6 +142,7 @@ export class Panel {
 	}
 
 	ready(): void {
+		clearTimeout(this.#cardTimer);
 		this.#problem?.remove();
 		this.#cover.hidden = true;
 	}
@@ -247,6 +252,7 @@ export class Panel {
 	}
 
 	close(): void {
+		clearTimeout(this.#cardTimer);
 		clearTimeout(this.#noteTimer);
 		clearTimeout(this.#copiedTimer);
 		for (const f of this.#waiting) f.drop();

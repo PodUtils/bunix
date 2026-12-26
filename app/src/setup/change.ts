@@ -7,6 +7,7 @@ import type { MachineRecord } from "../machines.ts";
 import type { Feature, System } from "../release.ts";
 import { closure } from "./choices.ts";
 import { Refusal, SetupOps } from "./guest.ts";
+import { Busy } from "./left.ts";
 import { repairPackages } from "./repair-list.ts";
 import { changes } from "./here.ts";
 import { patiently, type Asks } from "./patient.ts";
@@ -48,10 +49,12 @@ export interface ChangeOptions {
 		step(id: string, what: "add" | "remove" | "test", n: number, of: number): void;
 		part(done: number): void;
 		line(s: string): void;
+		/** Linux repairs its packages, and the change waits for it. */
+		busy?(on: boolean): void;
 	};
 	stop: AbortSignal;
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "unfinished" | "finish"> & Partial<Pick<SetupOps, "removePlan" | "resumeRemoval">>;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "unfinished" | "finish"> & Partial<Pick<SetupOps, "removePlan" | "resumeRemoval" | "settled">>;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -93,6 +96,16 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	};
 	if (!resumed) pending = await prepare(pending, has());
 	await keep({ change: pending });
+	// The record is saved. Now let Linux's own repair end before any write here.
+	if (ops.settled) {
+		const slow = setTimeout(() => view.busy?.(true), 3000);
+		try {
+			if (!await patient("wait for the repair of Linux", () => ops.settled!(), null)) throw new Busy("Linux is still busy with its programs");
+		} finally {
+			clearTimeout(slow);
+			view.busy?.(false);
+		}
+	}
 	if (resumed && (change.add.length || change.remove.length)) await ops.finish();
 	const of = change.add.length + change.remove.length;
 	let n = 0;

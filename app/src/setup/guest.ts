@@ -10,7 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { finish, unfinished } from "./left.ts";
+import { finish, settled, unfinished } from "./left.ts";
 import { RESUME } from "./resume.ts";
 import { packageName } from "./recipe.ts";
 
@@ -167,6 +167,11 @@ printf '%s\\n' "$removing" | awk -v manual="$manual" -v asked="$asked" '
 		const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", THERE, "sh", ...names], timeout });
 		if (r.exitCode !== 0) throw new CodedError("guest-silent", `the look at the packages ended with ${r.exitCode}: ${r.stderr.slice(-300)}`);
 		return r.stdout.split("\n").filter(Boolean);
+	}
+
+	/** Wait for Linux's own repair of the packages (left.ts). */
+	settled(): Promise<boolean> {
+		return settled(this.#machine());
 	}
 
 	/** What a cut left is finished, before anything else (left.ts). */

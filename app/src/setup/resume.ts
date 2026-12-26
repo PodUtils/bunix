@@ -62,8 +62,12 @@ while read -r name old arch multi direction new newarch newmulti action; do
   fi
   if ! grep -Fxq -- "$name:$arch" "$dir/roots" &&
      { grep -Fxq -- "$name" "$dir/manual-now" || grep -Fxq -- "$name:$arch" "$dir/manual-now"; }; then
-    echo "$name:$arch is marked manual. Check the removal again." >&2
-    exit 1
+    # A package whose removal has begun is broken: apt can only finish it.
+    case $(dpkg-query -W -f '\${db:Status-Abbrev}' "$name:$arch") in
+      r[HUF]*) ;;
+      *) echo "$name:$arch is marked manual. Check the removal again." >&2
+         exit 1;;
+    esac
   fi
 done
 # Remember the installed selections under the frontend lock, before dpkg runs.
@@ -92,7 +96,7 @@ eval "$(apt-config shell marks Dir::State::extended_states/f)"
 : >"$d/marks"
 if [ -f "$marks" ]; then cp "$marks" "$d/marks"; fi
 apt-get -o "Dir::State::extended_states=$d/marks" -y --no-download --auto-remove -o APT::Get::Purge=false -o DPkg::ConfigurePending=false \\
-  -o APT::Status-Fd=3 -o DPkg::Use-Pty=0 -o DPkg::Options::=--force-confold -o DPkg::Lock::Timeout=120 \\
+  -o APT::Status-Fd=3 -o DPkg::Use-Pty=0 -o DPkg::Options::=--force-confold -o DPkg::Lock::Timeout=180 \\
   -o "DPkg::Post-Invoke::=$d/keep-selected" -o "DPkg::Pre-Install-Pkgs::=$d/check" -o "DPkg::Tools::Options::$d/check::Version=3" \\
   remove -- "$@" 3>&1 >&2
 dpkg --triggers-only --pending >&2

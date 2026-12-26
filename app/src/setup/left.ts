@@ -29,6 +29,29 @@ const sh = async (m: Machine, script: string, args: string[], timeout: number): 
 
 export const finish = (m: Machine): Promise<string> => sh(m, CUT, [], 300_000);
 
+/** Linux's own repair of the packages is not through in time. */
+export class Busy extends Error {}
+
+// After a boot, Linux repairs what a cut left (guest-repair.service, by a
+// timer). The page must not run dpkg or apt beside it. The service can also be
+// queued behind the network, or its timer not have fired yet.
+const SETTLED = `n=0
+while :; do
+  busy=
+  case $(systemctl is-active guest-repair.service 2>/dev/null) in activating|active|reloading) busy=1;; esac
+  if systemctl list-jobs --no-legend 2>/dev/null | grep -q ' guest-repair\\.service '; then busy=1; fi
+  read -r up rest </proc/uptime
+  if [ "\${up%.*}" -lt 10 ] && systemctl is-active -q guest-repair.timer 2>/dev/null; then busy=1; fi
+  lock=$(stat -c %i /var/lib/dpkg/lock-frontend 2>/dev/null) && grep -q ":$lock " /proc/locks && busy=1
+  [ -n "$busy" ] || { echo free; exit 0; }
+  [ $n -lt 180 ] || { echo busy; exit 0; }
+  n=$((n+1))
+  sleep 1
+done`;
+
+/** One command in the guest waits, up to 180 s. False: Linux is still busy. */
+export const settled = async (m: Machine): Promise<boolean> => (await sh(m, SETTLED, [], 240_000)).trim() === "free";
+
 export const unfinished = async (m: Machine): Promise<{ name: string; removal: boolean; status: string }[]> => {
 	const lines = (await sh(m, HALF, [], 60_000)).trimEnd().split("\n");
 	if (lines.pop() !== "checked") throw new CodedError("guest-silent", "Linux did not confirm the package state");

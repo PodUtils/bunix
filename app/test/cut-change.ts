@@ -10,6 +10,8 @@
 //   pending   the same cut with OLD_SITE, and the new page comes before "Continue".
 //             Packages that the old cut left queued for removal can stay (ri): the
 //             page cannot know who queued them, so it must name each one
+//   pending-busy   as pending, and Linux's own repair takes the lock of dpkg
+//             at the moment of "Continue"
 //   store     the browser takes no more in a first setup: the page says it, and goes on after room
 //             (needs the internet for the packages)
 
@@ -69,31 +71,30 @@ async function killed(x: Bench): Promise<Tab> {
 	return t;
 }
 
+// A package that waits to be configured, and takes 30 s for it. Linux's own repair
+// configures it and holds the lock of dpkg meanwhile.
+const SLOW = `set -eu
+d=$(mktemp -d)
+mkdir "$d/DEBIAN"
+printf '%s\\n' 'Package: zz-slow' 'Version: 1' 'Architecture: all' 'Maintainer: Test <test@example.invalid>' 'Description: test' >"$d/DEBIAN/control"
+printf '%s\\n' '#!/bin/sh' 'sleep 30' >"$d/DEBIAN/postinst"
+chmod 755 "$d/DEBIAN/postinst"
+dpkg-deb --build "$d" /tmp/zz-slow.deb >/dev/null
+${IDLE}
+dpkg --unpack /tmp/zz-slow.deb >/dev/null
+systemctl start --no-block guest-repair.service
+n=0
+until pgrep -f 'zz-slow[.]postinst' >/dev/null; do n=$((n+1)); [ $n -lt 150 ] || exit 1; sleep 1; done`;
+
 /** "Continue" comes after the repair. Then the page must say what is true. */
-async function goOn(x: Bench, t: Tab, r10 = false): Promise<void> {
+async function goOn(x: Bench, t: Tab, r10 = false, busy = false): Promise<void> {
 	await until(t, "the notice", "!document.getElementById('notice').hidden && /still changing/.test(document.getElementById('notice').innerText)", 10 * 60_000);
-	// r10 can lose an automatic mark while writing a removal. The candidate
-	// sees the same state as a later manual selection and must respect it.
-	const halfManual = r10 ? await t.must(`set -eu
-manual=$(apt-mark showmanual)
-dpkg-query -W -f '\${binary:Package} \${db:Status-Abbrev}\\n' | awk -v manual="$manual" '
-  BEGIN {n=split(manual,a,"\\n"); for(i=1;i<=n;i++) keep[a[i]]=1}
-  $2=="rH" {base=$1; sub(/:.*/,"",base); if(keep[$1] || keep[base]) print $1}'`) : "";
 	// What is queued for removal before "Continue": nothing else may be queued after it.
 	const queued = r10 ? (await t.must("dpkg-query -W -f '${db:Status-Want} ${binary:Package}\\n' | awk '$1 == \"deinstall\" {print $2}'")).split("\n") : [];
+	if (busy) await t.must(SLOW, "root", 200_000);
 	await t.p.click("#notice-buttons button:text-is('Continue')");
+	if (busy) await until(t, "the words of the wait", "document.getElementById('setup').innerText.includes('Linux is repairing its programs first.')", 25_000);
 	await until(t, "the end or a refusal", "document.getElementById('setup').dataset.page === 'ready' || !!document.querySelector('#setup .trouble:not([hidden]) button')", 15 * 60_000);
-	if (r10 && await t.p.evaluate("!!document.querySelector('#setup .trouble:not([hidden]) button')")) {
-		const msg = String(await t.p.evaluate("document.querySelector('#setup-say pre')?.textContent"));
-		const name = msg.match(/^([a-z0-9][a-z0-9.+:-]*) is marked manual\./m)?.[1];
-		x.ok(!!name && halfManual.split("\n").includes(name), "the refusal names the protected r10 package");
-		x.eq(await t.must(`dpkg-query -W -f '\${db:Status-Abbrev}' ${name}`), "rH", "the page kept the protected package");
-		x.eq(await t.p.evaluate("!!bunix.session.record.change"), true, "the refused change stays saved");
-		x.note("Continue kept the manual package " + name + ". The test user now marks it automatic and retries.");
-		await t.must("apt-mark auto " + name);
-		await t.p.click("#setup .trouble button:text-is('Try again')");
-		await until(t, "the end after the user changed the mark", "document.getElementById('setup').dataset.page === 'ready'", 300_000);
-	}
 	x.note(String(await t.p.evaluate("bunix.log.slice(-8).join('\\n')")));
 	const result = await text(t);
 	if (!result.includes("Program changes finished")) {
@@ -108,7 +109,10 @@ dpkg-query -W -f '\${binary:Package} \${db:Status-Abbrev}\\n' | awk -v manual="$
 	x.note(`${rows.length} packages stay queued: ${rows.map((r) => r.join(" ")).join(", ")}`);
 	x.eq(rows.filter(([status]) => status !== "ri"), [], "only queued, installed packages are left");
 	x.eq(rows.filter(([, name]) => !queued.includes(name!)), [], "each was queued before Continue");
-	x.eq(rows.filter(([, name]) => !result.includes(name!)), [], "the page names each");
+	const log = String(await t.p.evaluate("bunix.log.join('\\n')"));
+	x.eq(rows.filter(([, name]) => !log.includes(name!)), [], "the log names each");
+	if (rows.length) x.match(result, /Some of its parts stayed, because Linux can't tell whether you still need them/);
+	x.eq(rows.filter(([, name]) => result.includes(name!)), [], "no technical names on the page");
 	await gone(x, t, "after Continue", rows.length);
 }
 
@@ -158,7 +162,7 @@ function site(out: string, files: string, ...content: string[]): string {
 }
 
 /** Resume a saved removal from the old page. */
-const pending = async (x: Bench) => {
+const pending = (busy: boolean) => async (x: Bench) => {
 	const now = process.env.OUT!, old = process.env.OLD_SITE;
 	if (!old) throw new Error("OLD_SITE: the files of the version before");
 	const from = site(`${x.dir}-old`, old, old), to = site(`${x.dir}-new`, now, now, old), show = new Switch(x, from);
@@ -186,7 +190,7 @@ const pending = async (x: Bench) => {
 			for (const end = Date.now() + 60_000; Date.now() < end && !await t.p.evaluate("navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting)"); await sleep(100));
 			await leave(x, t);
 		}
-		await goOn(x, t, true);
+		await goOn(x, t, true, busy);
 		x.eq(await t.must("apt-get -s install ripgrep >/dev/null 2>&1; apt-get check >/dev/null && echo good"), "good", "apt answers");
 	} finally {
 		show.end();
@@ -214,5 +218,5 @@ async function store(x: Bench): Promise<void> {
 	x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && gcc --version >/dev/null && echo good"), "good", "the packages");
 }
 
-await main({ kill2: { run: cut(2, true) }, kill12: { run: cut(12) }, kill20: { run: cut(20) }, tab: { run: tab }, pending: { run: pending }, store: { run: store } });
+await main({ kill2: { run: cut(2, true) }, kill12: { run: cut(12) }, kill20: { run: cut(20) }, tab: { run: tab }, pending: { run: pending(false) }, "pending-busy": { run: pending(true) }, store: { run: store } });
 process.exit(0);

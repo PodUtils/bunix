@@ -13,6 +13,7 @@ import { asking, Messages, pause, TroubleBox } from "./asking.ts";
 import { choose, entry, singles } from "./choices.ts";
 import { chooser } from "./choose.ts";
 import { SetupOps } from "./guest.ts";
+import { Busy } from "./left.ts";
 import { changes, look, type Here } from "./here.ts";
 import { featureWords, list, systemWords, text } from "./words.ts";
 import { dropNotice, el, notice, show } from "../ui.ts";
@@ -147,6 +148,7 @@ export class Programs {
 						else dropNotice("programs-wait");
 					}, (l) => says.line(l), stop.signal),
 					log: (l) => app.note(l), line: (l) => says.line(l), part: (p) => (bar.value = Math.round(p * 1000)),
+					busy: (on) => (now.textContent = on ? t.repairing : ""),
 					step: (id, what, n, of) => (now.textContent = t.step[what](featureWords(id).title, n, of)),
 				},
 			}, change);
@@ -155,12 +157,13 @@ export class Programs {
 			app.look.machine(session.record);
 			const names = (ids: string[]) => list(ids.map((id) => featureWords(id).title));
 			const notes = [
-				...(retained?.length ? [`Packages kept by apt: ${list(retained)}.`] : []),
+				...(retained?.length ? [t.stayed(names(change.remove.filter((id) => !kept?.includes(id))))] : []),
 				...(kept?.length ? [`Still installed: ${names(kept)}.`] : []),
 				...(left.length ? [text.ready.missing(names(left))] : []),
 				...(failed.length ? [text.ready.untested(names(failed))] : []),
 				...(unfinished?.length ? [t.unfinished(list(unfinished))] : []),
 			];
+			if (retained?.length) app.note(`programs: these packages stayed: ${retained.join(" ")}`);
 			const title = unfinished?.length ? t.notDone : t.done;
 			drawFrame(root, PAGES, "ready", {
 				title, lead: unfinished?.length ? t.notDoneLead : t.doneLead, body: notes.map((s) => h("p", { className: "test" }, s)),
@@ -170,8 +173,10 @@ export class Programs {
 			else if (document.body.dataset.view === "machine") notice("programs", [title, ...notes].join(" "));
 		} catch (e) {
 			if (!stop.signal.aborted) {
-				const why = (e as Error).message;
-				app.note(`programs: ${why}`);
+				const raw = (e as Error).message;
+				app.note(`programs: ${raw}`);
+				// A lock of dpkg says nothing to a person. The log has the words of dpkg.
+				const why = e instanceof Busy || /frontend lock|Could not get lock/.test(raw) ? t.busy : raw;
 				drawFrame(root, PAGES, "ready", {
 					title: t.notDone, lead: why,
 					main: { text: t.goOn, run: () => this.open() }, side: [plain(t.back, () => this.#back(), "setup-back")],

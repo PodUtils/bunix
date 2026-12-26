@@ -6,7 +6,7 @@ To move Linux to another PC, save it as a `.bunix` file. Your original computer 
 
 1. Save any open documents in their programs. The copy contains the files on the Linux disk. When you open it, you’ll start your programs again.
 1. Choose “Save to a file” in the bar below Linux.
-1. For another PC, choose “Include the whole system”. If the choice is unavailable, leave Linux open until the rest of the system has arrived. The bunix site on the other PC must offer this kind of Linux.
+1. For another PC, choose “Include the whole system”. If that choice is unavailable, choose “Cancel” and leave Linux open while the system files arrive. Then choose “Save to a file” again. The bunix site on the other PC must offer this kind of Linux.
 1. Keep the suggested file name or enter your own. Choose “Save to a file”. If the browser asks for a folder, choose where to keep the copy. If it starts a download, check that the download finished.
 
 “Include only my files and programs” makes a smaller copy. The other PC can open it if bunix has the same version of Linux there or can still download it.
@@ -23,6 +23,8 @@ If bunix says the newest changes could not be written, those changes may be miss
 ## If the other PC cannot open the copy
 
 If bunix says the system version is missing, keep the saved file. If the original Linux still opens, choose “Save to a file” there and select “Include the whole system”. Take that new copy to the other PC. If you already included the whole system, check that the bunix site on the other PC offers the Linux system you saved.
+
+If the drive has too little room for the copy, keep the saved file. Make room on the destination PC without clearing this site’s data. Then open the same file again. [Read about a full drive](/help/faults/disk-full/).
 
 If bunix says the file is incomplete, check that the download finished on the original PC. Transfer the complete file again. A file ending in `.bunix.json` holds [setup choices](/help/setup-file/). To move documents you need the `.bunix` file.
 

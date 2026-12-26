@@ -135,10 +135,10 @@
 	<p class="row"><button id="memory-ok" class="main">Restart your Linux</button> <button value="close" class="plain">Cancel</button></p>
 </dialog>
 
-<dialog id="d-save">
-	<h2>Save your Linux to a file</h2>
+<dialog id="d-save" aria-labelledby="save-title">
+	<h2 id="save-title">Save your Linux to a file</h2>
 	<ul class="choices">
-		<li><label><input type="radio" name="save" id="save-whole"> Include the whole system, <span id="save-whole-size"></span></label><p class="quiet">Take this copy to another PC. Its bunix site must support this kind of Linux and this saved-file format.</p><p class="quiet" id="save-wait">This browser is still getting the system files. You can choose this option when they have all arrived.</p></li>
+		<li><label><input type="radio" name="save" id="save-whole"> Include the whole system, <span id="save-whole-size"></span></label><p class="quiet">Take this copy to another PC. Its bunix site must support this kind of Linux and this saved-file format.</p><p class="quiet" id="save-wait">Choose “Cancel” and leave Linux open while this browser gets the rest of the system. Then choose “Save to a file” again.</p></li>
 		<li><label><input type="radio" name="save" id="save-small"> Include only my files and programs, <span id="save-small-size"></span></label><p class="quiet">To open this copy, you'll need a site that still has this version of the system.</p></li>
 	</ul>
 	<p class="row"><button id="save-ok" class="main">Save to a file</button> <button value="close" class="plain">Cancel</button></p>

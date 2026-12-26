@@ -86,23 +86,31 @@ async function cuts(x: Bench) {
 	await checked(x, t);
 }
 
-async function full(x: Bench) {
+async function full(x: Bench, cuts = 0) {
 	let t = await start(x);
 	await t.must("touch /home/user/fill-hook; " + marked);
 	t = await restart(x, t);
 	await t.waitFor("bunix.session.machine.stats.offline", 240_000);
-	const cdp = await x.b.ctx.newCDPSession(t.p);
 	const origin = new URL(x.s.url).origin;
 	const used = Number(await t.p.evaluate("navigator.storage.estimate().then(x => x.usage)"));
-	await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: used + 8 * 1024 ** 2 });
-	try {
+	for (let i = 0; i <= cuts; i++) {
+		const cdp = await x.b.ctx.newCDPSession(t.p);
+		await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: used + 8 * 1024 ** 2 });
 		await ask(t);
 		await t.waitFor("document.getElementById('notice').dataset.id === 'space' && document.getElementById('notice-buttons').innerText.includes('Try again')", 240_000);
 		x.note("the disk reported no space during the removal");
-	} finally {
-		await cdp.send("Storage.overrideQuotaForOrigin", { origin });
+		if (i === cuts) {
+			await cdp.send("Storage.overrideQuotaForOrigin", { origin });
+			await t.p.click(prompt("Try again"));
+		} else {
+			x.b.kill("browser");
+			await x.b.gone();
+			await x.browser();
+			t = await open(x, "kill");
+			await t.mayStartAnew("killed while the origin was full");
+			x.note("reopened after full-drive cut " + (i + 1));
+		}
 	}
-	await t.p.click(prompt("Try again"));
 	await t.waitFor("bunix.log.some(l => l.includes('repaired what a cut'))", 240_000);
 	await checked(x, t);
 }
@@ -265,4 +273,4 @@ async function unrelated(x: Bench) {
 	x.eq(result.stdout.trim(), "edited\nri", "the pending addition preserves the terminal removal and its settings");
 }
 
-await main({ refused: { run: refused }, clean: { run: clean }, terminal: { run: terminal }, unrelated: { run: unrelated }, cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });
+await main({ fullcuts: { run: (x) => full(x, 2) }, refused: { run: refused }, clean: { run: clean }, terminal: { run: terminal }, unrelated: { run: unrelated }, cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });

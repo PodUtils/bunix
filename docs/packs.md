@@ -665,6 +665,17 @@ Use `firefox_baseline.py --visits 3` with the same build, release, base pack
 and expected CPU percentage to check the returned main log. The default
 verifies nine visits.
 
+To inspect the guest processes, run
+`FIREFOX_GUEST_CPU=1 node aot/test/firefox-start.mjs 1 stock`.
+Each scan reads CPU ticks for live executables in the Firefox installation.
+The page clock brackets each guest scan. The toolbar and page scans follow
+their respective paint observations. Use the focused PID from the launch
+row and the process start tick to identify the window process. User and
+system ticks belong to that process. The two waited counts belong to
+children it reaped. Lead thread ticks come from its own task record
+just before the process read. A short-lived process can exit between scans.
+Use a separate ordinary visit for launch times.
+
 On Linux, set `FIREFOX_WORKER_SCHED=1` for a separate diagnostic with
 `node aot/test/firefox-start.mjs 1 stock`. Before the click, the test makes a unique performance mark in the VM
 worker. Chromium reports the process and thread that made the mark.

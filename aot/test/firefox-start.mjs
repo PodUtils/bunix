@@ -11,6 +11,7 @@ import { armClickPack, clickPackResult, packDelivery } from './firefox-click-pac
 import { openWorkerSched, vmWorker } from './firefox-worker-sched.mjs';
 import { boxCpuSample } from './firefox-box-cpu.mjs';
 import { rendererSample, rendererInterval } from './firefox-renderer-cpu.mjs';
+import { guestCpuTrace } from './firefox-guest-cpu.mjs';
 import { toolbarVisible } from './firefox-toolbar.mjs';
 import { Bench } from '../../app/test/case.ts';
 import { open, own, page, ready } from '../../app/test/setup-steps.ts';
@@ -180,6 +181,8 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
   await t.p.mouse.move(...at);
   await sleep(150);
   await t.p.evaluate(`globalThis.firefoxClick = undefined; ${screen}.parentElement.addEventListener('pointerdown', e => globalThis.firefoxClick = e.timeStamp, {capture:true, once:true})`);
+  const tasks = guestCpuTrace(t, trial, round, phase);
+  if (tasks) await tasks('before');
   const before = {...guestBefore, ...await vmStats(t)};
   if (sampleDir) await t.p.evaluate("bunix.session.machine.ask('firefoxSampleStart')");
   const sampleBox = process.env.FIREFOX_BOX_CPU === '1' ? boxCpuSample : undefined;
@@ -203,6 +206,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
   let inspectAt = Date.now() + 15000;
   let windowAt = null, contentAt, profile, atWindow = null;
   for (;;) {
+    if (tasks && windowAt === null) await tasks('probe');
     const sample = await t.p.evaluate(`(() => {
       const chrome = ${windowAt === null ? toolbar : 'false'} ? performance.now() : null;
       const content = ${painted} ? performance.now() : null;
@@ -227,6 +231,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
       finishProfile = null;
     }
     if (sample.chrome !== null && cpuSession) cpuToolbar = await rendererSample(cpuSession, t.p, sampleBox, scheduler);
+    if (tasks && sample.chrome !== null) await tasks('toolbar');
     if (sample.chrome !== null && atToolbar) await atToolbar(sample.chrome);
     if (sample.chrome !== null && sampleDir && sampleUntil === 'toolbar') {
       profile = await t.p.evaluate("bunix.session.machine.ask('firefoxSampleEnd')");
@@ -250,6 +255,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     }
     await sleep(250);
   }
+  if (tasks) await tasks('page');
   if (finishProfile) {
     await finishProfile();
     throw Error('the VM worker profile has no toolbar endpoint');
@@ -290,7 +296,7 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
     const retired = packRetirement(trial === 'solo-pack' ? 1 : 0, before, atWindow, after);
     console.log(JSON.stringify({trial, round, packPhase: phase, packDigest: digest, ...retired}));
   }
-  console.log(JSON.stringify({trial, round, phase, ms, windowMs, clickAt: start, before, atWindow, after, ...memory}));
+  console.log(JSON.stringify({trial, round, phase, ms, windowMs, clickAt: start, before, atWindow, after, ...(tasks && {focusedPid: Number(focused.pid)}), ...memory}));
   return {ms, windowMs};
 }
 

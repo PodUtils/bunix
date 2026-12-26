@@ -90,6 +90,8 @@ def only(rows, key, value):
 def measurements(rows, trial, digest=None, selected=False, require_tab_memory=False):
     if any(r.get("trial") != trial or r.get("round", 1) != 1 for r in rows):
         raise ValueError("unexpected trial or round")
+    if any("guestCpu" in r for r in rows):
+        raise ValueError("use a visit without guest process scans for timed pairs")
     setup = [r for r in rows if "setupMs" in r]
     if len(setup) != 1:
         raise ValueError("expected one setup")
@@ -205,7 +207,7 @@ def triplet(site, trial, digest, selected, pair):
     print(f"Pair {pair}, {trial} on {site.name}.", flush=True)
     env = dict(os.environ, OUT=str(site), FIREFOX_TAB_MEMORY="1")
     for key in ("COMPARE_PACK", "RENDERER_CPU", "BOX_CPU", "WORKER_SCHED", "WORKER_PROFILE",
-                "SAMPLES", "SAMPLE_UNTIL", "DIAG", "FIRST_ROUND"):
+                "GUEST_CPU", "SAMPLES", "SAMPLE_UNTIL", "DIAG", "FIRST_ROUND"):
         env.pop("FIREFOX_" + key, None)
     if digest:
         env["FIREFOX_COMPARE_PACK"] = digest

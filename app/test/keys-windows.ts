@@ -387,7 +387,7 @@ export function layoutControlIssue(source: TextSource, expected: string, field: 
 }
 /** Compare Windows text input with the bytes saved by Linux. */
 export async function runWindowsLayoutRows(
-	x: Bench, p: Page, surface: "terminal" | "desktop",
+	x: Pick<Bench, "eq">, p: Page, surface: "terminal" | "desktop",
 	capture: (guestLayout: string, send: () => Promise<void>, want: string) => Promise<string>,
 	pasteText: (text: string, layout: string) => Promise<void>, switchInMenu: () => Promise<void>,
 ): Promise<void> {
@@ -408,12 +408,11 @@ export async function runWindowsLayoutRows(
 		}, true);
 	});
 	const failures: string[] = [];
-	let activatePinyin = process.env.IMMERSIVE_PINYIN === "1" && !!process.send;
-	const native = async (layout: string, scans: string) => {
+	const pinyinTrial = process.env.IMMERSIVE_PINYIN === "1" && !!process.send;
+	const native = async (layout: string, scans: string, requestProfile = false) => {
 		await p.evaluate(title => { document.title = title; }, title);
 		await p.bringToFront();
-		if (activatePinyin && layout === "00000804") {
-			activatePinyin = false;
+		if (requestProfile) {
 			const reply = once(process, "message", { signal: AbortSignal.timeout(30_000) });
 			process.send!("pinyin-field-focused");
 			if ((await reply)[0] !== "profile-requested") throw new Error("The Pinyin profile request failed");
@@ -424,54 +423,57 @@ export async function runWindowsLayoutRows(
 	console.log(`Microsoft Edge ${await p.evaluate("navigator.userAgent.match(/Edg\\/([0-9.]+)/)?.[1]")}, Windows. Keyboard access granted for this trial.`);
 	console.log("Surface | Windows layout | Keys | Expected | Edge text field | Field key presses | Field IME commit | Linux via Send text | Linux via physical keys | Guest input IME commit | Desktop Keyboard choice | Fallback Windows layout | Paste (Ctrl+V) | GTK Unicode entry | Result");
 	for (const [name, layout, keys, scans, want, guestLayout, source] of rows) {
+		if (pinyinTrial && source !== "IME") continue;
 		let outcome = "PASS", got: string | null = null, paste: string | null = null;
 		let fieldKeys: FieldPress[] = [], sent: string | null = null;
 		let field: string | null = null, fieldCommit = "", unicode: string | null = null, menu: string | null = null;
-		try {
-			x.eq(await p.evaluate("bunix.menu.immersive.allKeys"), true, "the keyboard is locked");
-			sent = await capture(guestLayout, async () => {
-				await p.click("#hint button:last-child");
-				try {
-					await p.evaluate(() => {
-						delete document.body.dataset.committed;
-						const box = document.querySelector<HTMLTextAreaElement>("#d-full textarea")!;
-						const presses: FieldPress[] = [];
-						box.onkeydown = e => {
-							if (e.isTrusted && !e.repeat) presses.push({ code: e.code, key: e.key });
-							box.dataset.presses = JSON.stringify(presses);
-						};
-						box.focus();
-					});
-					await native(layout, scans);
-					field = await p.evaluate("document.querySelector('#d-full textarea').value");
-					fieldKeys = await p.evaluate("JSON.parse(document.querySelector('#d-full textarea').dataset.presses || '[]')");
-					fieldCommit = await p.evaluate("document.body.dataset.committed || ''");
-					if (field) await p.click('#d-full button:text-is("Send text")');
-				} finally {
-					await p.evaluate("document.querySelector('#d-full').close(); delete document.body.dataset.committed; bunix.desktop.focus()");
-				}
-			}, want);
-			if (sent !== field) failures.push(name + ": Linux did not receive the text of the field");
-			got = await capture(guestLayout, () => native(layout, scans), want);
-			if (got !== want) outcome = "Direct input differs";
-		} catch (e) {
-			const err = e as Error & { stderr?: string };
-			outcome = (err.stderr?.trim() || err.message).split("\n")[0]!.slice(0, 200);
+		const measure = async (path: string, send: () => Promise<void>) => {
+			try {
+				x.eq(await p.evaluate("bunix.menu.immersive.allKeys"), true, "the keyboard is locked");
+				await p.evaluate("delete document.body.dataset.committed");
+				return await capture(guestLayout, send, want);
+			} catch (e) {
+				const err = e as Error & { stderr?: string };
+				const reason = (err.stderr?.trim() || err.message).split("\n")[0]!.slice(0, 200);
+				outcome = path + ": " + reason;
+				failures.push(name + " / " + keys + ": " + outcome);
+				return null;
+			}
+		};
+		sent = await measure("Send text", async () => {
+			await p.click("#hint button:last-child");
+			try {
+				await p.evaluate(() => {
+					const box = document.querySelector<HTMLTextAreaElement>("#d-full textarea")!;
+					const presses: FieldPress[] = [];
+					box.onkeydown = e => {
+						if (e.isTrusted && !e.repeat) presses.push({ code: e.code, key: e.key });
+						box.dataset.presses = JSON.stringify(presses);
+					};
+					box.focus();
+				});
+				await native(layout, scans, pinyinTrial);
+				field = await p.evaluate("document.querySelector('#d-full textarea').value");
+				fieldKeys = await p.evaluate("JSON.parse(document.querySelector('#d-full textarea').dataset.presses || '[]')");
+				fieldCommit = await p.evaluate("document.body.dataset.committed || ''");
+				if (field) await p.click('#d-full button:text-is("Send text")');
+			} finally {
+				await p.evaluate("document.querySelector('#d-full').close(); bunix.desktop.focus()");
+			}
+		});
+		if (sent !== null && sent !== field) {
+			outcome = "Send text differs";
+			failures.push(name + ": " + outcome);
 		}
-		const commit: string = await p.evaluate("document.body.dataset.committed || ''");
+		got = await measure("Physical keys", () => native(layout, scans));
+		if (outcome === "PASS" && got !== want) outcome = "Direct input differs";
+		const commit: string | null = got === null ? null : await p.evaluate("document.body.dataset.committed || ''");
 		const issue = layoutControlIssue(source, want, field, fieldCommit, fieldKeys);
 		if (issue) outcome = outcome === "PASS" ? issue : outcome + " / " + issue;
-		if (!await p.evaluate("bunix.menu.immersive.allKeys")) {
-			failures.push(`${name} / ${keys}: keyboard lock ended`);
-			outcome += " / keyboard lock ended";
-		}
+		if (!await p.evaluate("bunix.menu.immersive.allKeys")) throw new Error(name + " / " + keys + ": keyboard lock ended");
 		if (surface === "desktop" && layout === "switch") {
-			try {
-				menu = await capture("us", switchInMenu, want);
-				if (menu !== want) failures.push("desktop Keyboard choice");
-			} catch (e) {
-				failures.push("desktop Keyboard choice: " + (e as Error).message.split("\n")[0]);
-			}
+			menu = await measure("Desktop Keyboard choice", switchInMenu);
+			if (menu !== want) failures.push("desktop Keyboard choice");
 		}
 		const fallbackLayout = layout === "switch" ? "00000409" : layout;
 		if (outcome !== "PASS") {

@@ -57,3 +57,29 @@ test("compare Windows dead keys and Pinyin in a native Edge field before and aft
 		await ctx.close();
 	}
 });
+
+test("measure physical keys and paste after a reference field fails", async t => {
+	const { runWindowsLayoutRows } = await import("../keys-windows.ts");
+	const failures: string[] = [], attempts: string[] = [];
+	const log = t.mock.method(console, "log", () => {});
+	const page = {
+		evaluate: async () => true,
+		click: async () => { attempts.push("field"); throw new Error("field unavailable"); },
+		bringToFront: async () => { attempts.push("direct"); throw new Error("foreground unavailable"); },
+	};
+	const bench = {
+		eq: (actual: unknown, expected: unknown) => {
+			if (Array.isArray(actual)) failures.push(...actual);
+			else assert.equal(actual, expected);
+		},
+	};
+	await runWindowsLayoutRows(bench,
+		page as unknown as Parameters<typeof runWindowsLayoutRows>[1], "terminal",
+		async (_layout, send, want) => { await send(); return want; },
+		async () => { attempts.push("paste"); }, async () => assert.fail("Unexpected desktop action"));
+	const rows = log.mock.calls.map(call => String(call.arguments[0])).filter(line => line.startsWith("terminal |"));
+	assert.equal(rows.length, 8);
+	assert.deepEqual(attempts, rows.flatMap(() => ["field", "direct", "paste"]));
+	assert.equal(failures.filter(line => line.includes("Send text: field unavailable")).length, rows.length);
+	assert.equal(failures.filter(line => line.includes("Physical keys: foreground unavailable")).length, rows.length);
+});

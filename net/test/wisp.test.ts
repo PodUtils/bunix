@@ -80,12 +80,12 @@ class Socket {
 		this.#out!.error(new Error("WebSocketError"));
 	}
 
-	/** Send `count` packets of 1000 bytes, each when the socket has room. */
-	async stream(host: string, count: number): Promise<void> {
+	/** Send `count` packets, each when the socket has room. */
+	async stream(host: string, count: number, size = 1000): Promise<void> {
 		const id = this.id(host);
 		for (let i = 0; i < count && this.hosts.has(id); i++) {
 			while (this.#out!.desiredSize! <= 0) await new Promise<void>((r) => { this.#pull = r; });
-			this.#out!.enqueue(packet(DATA, id, new Uint8Array(1000)).buffer);
+			this.#out!.enqueue(packet(DATA, id, new Uint8Array(size)).buffer);
 			this.sent++;
 		}
 	}
@@ -478,4 +478,21 @@ test("closing Wisp releases unread bytes and disables late credit", async () => 
 	assert.equal(guest.bytes, 100);
 	assert.equal((guest.error as NetError | null)?.why, "closed");
 	assert.deepEqual(guest.log, ["connect", "error"]);
+});
+
+test("an empty Wisp packet needs no credit and starts no read deadline", async () => {
+	const host = "192.0.2.1", { guest, channel } = connect(transport(1), host, 0);
+	await guest.until(() => guest.log.length === 1);
+	await ticks();
+	mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+	await holder(host).stream(host, 1, 0);
+	await new Promise<void>(resolve => setImmediate(resolve));
+	mock.timers.tick(300_000);
+	assert.deepEqual(guest.log, ["connect"]);
+	channel.credit(1000);
+	await holder(host).stream(host, 1);
+	await new Promise<void>(resolve => setImmediate(resolve));
+	assert.equal(guest.bytes, 1000);
+	mock.timers.tick(300_000);
+	assert.deepEqual(guest.log, ["connect"]);
 });

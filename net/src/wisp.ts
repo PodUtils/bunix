@@ -215,6 +215,7 @@ class Stream implements Channel {
 				this.events.opened();
 			},
 			onData: (bytes) => {
+				if (!bytes.length) return;
 				this.#held.push(bytes);
 				this.#give();
 				if (this.#linger && !this.#over) this.end();

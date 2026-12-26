@@ -130,8 +130,8 @@ key.
 
 ### The release `testing`
 
-Until the first beta, the kernel, the image and their side files come from
-the release `testing` of this repository. Its files can be replaced (the
+The kernel, the image and their side files come from the release `testing` of
+this repository, until podos releases them (`T-004`). Its files can be replaced (the
 owner, 2026-12-23). To replace some of them:
 
 1. Put the new files into an empty directory. Change `SOURCES.md` when the
@@ -158,6 +158,36 @@ machines, and the release names the run (`origin` of each part):
 
 `scripts/publish-site.sh` stops when a part has no such origin. A file that was
 made on a computer of ours can be used for tests, and never goes public.
+
+## Build and test
+
+On Linux (x86-64) with git, Node 24 (`.node-version` has the exact one),
+`patch`, tar with xz, and `shellcheck` and cargo for the gate.
+
+```sh
+sh scripts/setup.sh npm unkernel zig site chromium   # inputs.lock.json
+. ./scripts/cloud-env.sh                             # in each new shell
+sh app/build.sh all                                  # the site: app/dist
+sh app/build.sh tests                                # scripts for the tests
+node app/relay-file.ts app/dist/relay.json           # a relay token, 3 days
+echo '{ "relayFile": "relay.json" }' >app/dist/config.json
+node app/serve.ts                                    # http://localhost:8080/
+
+sh scripts/check.sh                                  # the gate of a push
+sh scripts/test.sh                                   # types, unit, disk simulator
+export OUT=app/dist WORK=app/.work TEST_WORK="$PWD/.work/test"
+node app/test/e2e.ts first tabs resume               # in Chromium
+node app/test/setup.ts quick light
+node scripts/live-test.mjs http://localhost:8080/ "$CHROME"
+```
+
+* `site` fetches the kernel, the image, the pack and the layers. They are
+  large. `.github/workflows/site.yml` is the exact reference: when this list
+  and the workflow differ, the workflow is right.
+* `TEST_WORK` must be on a real disk, not a tmpfs.
+* A test of programs (`app/test/later-add.ts`, the desktop cases) needs a site
+  with layers, and some need the internet for `apt`.
+* The tests of each part: its README. All page tests: `app/README.md`.
 
 ## The tests
 
@@ -198,9 +228,49 @@ not see all that a person sees: look at
 `OUT/look/*.png`, and write into `OUT/look/SEEN` who did it and what is on them.
 Without that file nothing is published.
 
-## A release
+## A publication of the site
 
-A release needs the build workflow of `T-005`. The rules that it follows:
+A publication changes what <https://bunix.ajam.dev> gives. It needs a PC with
+`gh` and `wrangler` logged in (`deploy/README.md`).
+
+1. **Candidate.** Merge the reviewed branches into one commit on top of `main`.
+   Push it to `next`. `site.yml` builds and tests it. Read the log of the job
+   `site`: `first-bytes.mjs` and the number of files of the started machine.
+2. **Measure** against the public version, in turns, before anything else:
+   first visit, later visit, start from the disk (`bench/score.mjs`,
+   `bench/README.md`). Write down the limit before the first number. 10 % worse
+   stops the publication.
+3. **Land.** Push the same commit to `main`. A green run of `site.yml` for it
+   is the run to publish. Its number is RUN.
+4. **Gate.** `scripts/publish-site.sh RUN` starts `compare.yml` by itself. The
+   other way is a Linux machine of your own: `gh workflow run
+   testing-site.yml -f run=RUN`, take `site-COMMIT.tar` from the release
+   `testing`, run `tools/own-gate SITE_DIR OUT` and `edge.yml` (see "When
+   GitHub has no free machine").
+5. **Try what a user does**: an update of a Linux that the public version made,
+   and programs added and removed (`app/test/from-public.ts`,
+   `app/test/later-add.ts`; `OLD_SITE` is the public site).
+6. **Publish.** In a clean checkout where `HEAD` is `origin/main`:
+   `sh scripts/publish-site.sh RUN`. It keeps the content, checks each file,
+   sends the content first and the page last, and runs `live.yml`.
+7. **After it.** Look at the live page as a new user. Change `README.md` and
+   `docs/status.md` now, not before: they describe the public version.
+
+**Way back.** `sh scripts/publish-site.sh --back RUN`, where RUN is a version
+that was public. The release `content` has `site-RUN.tar` and `site-RUN.json`
+for each. The version before the beta, r10, is run 51741411077. A machine that
+a newer version set up keeps the files that it needs.
+
+The workflows `watch.yml` (each 15 minutes) and `live.yml` look at the public
+site. `night.yml` plants known faults; a red run means that a test finds
+nothing, or that the tool is broken.
+
+## A tagged release
+
+`.github/workflows/release.yml` builds the site, makes the archive with the
+sources of the GPL parts, tries it in Chrome and Edge, and with `publish` on,
+on `main`, signs it and makes a GitHub prerelease. No tagged release existed
+on 2026-12-26 (`T-005`): the beta is the site only. The rules of a release:
 
 1. The tag names a commit of `main` whose CI is green. The signer is the
    release workflow at `refs/heads/main`, and its certificate names that
@@ -215,3 +285,54 @@ A release needs the build workflow of `T-005`. The rules that it follows:
 4. The script that verifies a release checks the published files from
    their public addresses. A release counts as done when it passes.
 5. Never move or delete a release tag.
+
+## Rules of proof
+
+Each of these rules comes from a fault that went through without it.
+
+* **A repair has a test that is red without it.** Run the test on the old code
+  and see it fail.
+* **Compare two versions in turns**, one run of each, on the same machine, with
+  the load noted. Write the limit down before the first number. Never repeat a
+  red step until it is green: count it against the public version.
+* **A case is decided on the machine of the claim.** A claim about Edge needs
+  Edge on Windows. A time needs a quiet machine.
+* **Memory at rest needs at least 5 readings of each side.** One public build
+  gave from 168 to 266 MiB.
+* **A few runs do not decide a small difference.** 12 of each cannot decide 10
+  points. 3 rounds of the scoreboard are a warning: before you call it a loss,
+  measure again with more visits.
+* **A chain of percentages over versions is not a loss.** Measure the two
+  versions directly.
+* **Two builds are no proof of a cause.** Take a third build, or log the run
+  step by step. Each build makes its own started machine.
+* **A change of a page, a note or a text that promises needs a test** of the
+  promise.
+* **Look at the pictures** of the gate. A test does not see all that a person
+  sees.
+* **Try what a new user does after setup**: restart, add a program, remove it,
+  close the tab, come back. This found the faults that the tests did not.
+
+## Traps
+
+* The build saves the started machine when the daily work of Linux has ended.
+  If this is lost, the first visit gets about 20 % slower by chance.
+* Before a test ends a browser by force, let Linux rest or wait until it is
+  parked. Right after a write the save is older than the disk
+  (`snapshot-old`), and that is the known limit.
+* Playwright `close()` of a page runs `pagehide` and no `beforeunload`.
+  `evaluate()` counts as a click of the user.
+* A killed browser leaves its profile. A series with a desktop takes several
+  GB.
+* Cloudflare refuses an address after about 1000 requests in 10 s (HTTP 429).
+* A kernel and an SDK go together. With the SDK of another kernel the packs are
+  off without a message.
+* A machine keeps its image and its layers. A repair in `desktop/guest` or
+  `desktop/feature` reaches new machines only.
+* The text of the welcome note of the desktop is in the layer, not in the page.
+  A change needs new layers, photographs and trials.
+* A changed test or package list voids `tried.json`: setup then does not offer
+  the program. Run `programs.yml` again.
+* Run unit tests in a fresh checkout. A package left in `node_modules` can hide
+  a missing import.
+* Several source files of the page are at the limit of 500 lines.

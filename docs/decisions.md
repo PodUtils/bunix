@@ -41,6 +41,7 @@ the superseded ones. A ruling stays in force until a later one replaces it.
 | 2026-12-23 | Names | Each system has the name `bunix-<image>-<version>-<feature-set-or-edition>`, in release files, the manifest, saved files and on the site. |
 | 2026-12-23 | Design | One modern, elegant and quick design for all pages, with a 3D scene in the style of three.js, and no stereotypes such as neon colours. |
 | 2026-12-23 | Release `testing` | Until the first beta, temporary files are in one prerelease with the tag `testing`. Its files can be replaced. |
+| 2026-12-26 | Beta | "publish the beta, and then stop here" (the owner). The beta is 0.1.0 beta 1. Development pauses. `docs/status.md` has the state. By the text of C14, C13 holds again from the beta on. |
 
 ## Calls made without a ruling
 

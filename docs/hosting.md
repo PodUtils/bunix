@@ -1,7 +1,8 @@
 # Hosts for the site
 
-The site is a directory of static files (about 200 MB: the kernel 16 MB, the
-Debian image 163 MB, the started machine 15 MB). Any host with https can
+The site is a directory of static files: about 200 MB for text only (the
+kernel 16 MB, the Debian image 163 MB, the started machine about 28 MB), and
+about 1 GB with the layers of all programs. Any host with https can
 serve it. This page gives what a host must do, and compares free hosts. The
 limits come from the documents of the hosts, read on 2026-12-23. "Measured"
 means that a request of that date showed it.

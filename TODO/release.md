@@ -112,7 +112,7 @@ A new user must be able to open a page and have Linux.
 ## Approach
 
 Publish each tested build that changes something for a user, and run
-`live.yml` after it. The page says that it is a test version until the beta.
+`live.yml` after it. The page says that it is a test version, also in the beta.
 
 ## Prove
 

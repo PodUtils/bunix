@@ -102,7 +102,7 @@ look)
 	;;
 reader)
 	# Without a screen reader the programs do not describe their windows: that costs the first one of them a third more time.
-	d=/etc/systemd/user firefox=/usr/share/firefox-esr/browser/defaults/preferences/web-desktop.js speech=/etc/speech-dispatcher/speechd.conf
+	d=/etc/systemd/user firefox=/etc/firefox-esr/web-desktop.js speech=/etc/speech-dispatcher/speechd.conf
 	case ${user:-} in
 	on)
 		[ -x /usr/bin/orca ] || { echo "web-desktop: orca is not installed" >&2; exit 1; }

@@ -1,7 +1,7 @@
 # Feature firefox
 
 Firefox ESR of Debian, with other default settings for a slow CPU without a
-GPU: `files/usr/share/firefox-esr/browser/defaults/preferences/web-desktop.js`.
+GPU: `files/etc/firefox-esr/web-desktop.js`.
 Each one is a default, so the user can change it in `about:config`. The groups:
 
 | Group | Why |

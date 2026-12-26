@@ -54,7 +54,7 @@ async function round(i: number): Promise<Record<string, unknown>> {
 		await d.sh("systemctl is-system-running --wait");
 		await d.overlay();
 		// `rm` without -f: a wrong path must not look like a measurement of the usual Firefox.
-		if (process.env.STOCK === "1") assert.equal(await d.sh("rm /usr/share/firefox-esr/browser/defaults/preferences/web-desktop.js"), "");
+		if (process.env.STOCK === "1") assert.equal(await d.sh("rm /etc/firefox-esr/web-desktop.js"), "");
 		r.stock = process.env.STOCK === "1";
 		let t = await now();
 		assert.match(await d.sh(`${SCRIPT} start; echo rc=$?`), /rc=0/);

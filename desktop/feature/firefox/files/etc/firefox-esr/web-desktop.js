@@ -26,6 +26,8 @@ pref("browser.ml.enable", false);
 pref("browser.ml.chat.enabled", false);
 pref("browser.newtabpage.enabled", false);
 pref("browser.pagethumbnails.capturing_disabled", true);
+// The first country lookup also runs when periodic updates are off.
+pref("browser.region.network.url", "");
 pref("browser.region.update.enabled", false);
 pref("browser.sessionstore.interval", 120000);
 pref("browser.shell.checkDefaultBrowser", false);

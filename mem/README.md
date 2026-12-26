@@ -311,6 +311,13 @@ follow the live map in the checked stream. Four RAM slots can keep four
 maps. One more can be in preparation. A failed scan keeps all maps.
 If no slot remains, the save fails before it writes RAM.
 
+Before a full save reuses a nonempty file from the start, verify the
+current image and settle its file. Truncate the target and flush the
+change before writing the new body. Otherwise the second slot can still
+name metadata that the new body overwrote. This stops map collection
+even after a successful save. Never truncate the file of the selected
+image or the newest publication during staging.
+
 The disk writes the segment table and maps to the alternate checkpoint.
 It flushes them and compares each entry with the writer. Only then does
 it write the new header. It flushes the header and reads it back before

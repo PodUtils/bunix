@@ -308,3 +308,36 @@ test("a full rotation can retire interrupted disk points after reusing a delta f
 	await m.cut();
 	assert.equal(await m.recover(), 13);
 });
+
+test("a cut while clearing a rotation target keeps the published pair", async t => {
+	for (const mode of ["kill", "power", "discard"] as const) {
+		for (const step of ["truncate", "flush", "write"] as const) {
+			const m = await machine();
+			try {
+				for (const d of m.disks) await d.write(0, [data(1)]);
+				for (const i of [1, 2, 3]) {
+					await m.save(i);
+					if (i >= 2) await m.cut();
+				}
+				let clearing = false;
+				m.ram.after = e => {
+					if (e.op === "truncate") clearing = true;
+					if (clearing && e.op === step) throw interrupted;
+				};
+				await assert.rejects(m.save(4), e => e === interrupted);
+				m.ram.after = undefined;
+				await m.cut(mode);
+				assert.equal(await m.recover(), 3);
+				for (const d of m.disks) {
+					const bytes = data(0);
+					await d.read(0, [bytes]);
+					assert.deepEqual(bytes, data(1));
+				}
+				await m.save(5);
+				await m.cut();
+				assert.equal(await m.recover(), 5);
+			} finally { await m.close(); }
+		}
+		t.diagnostic(mode + " after truncate, flush and first write");
+	}
+});

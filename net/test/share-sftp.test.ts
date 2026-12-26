@@ -24,10 +24,19 @@ test("file copies use the pinned SSH host and leave room in the reverse relay", 
 	for (const name of ["ssh", "sftp"]) {
 		writeFileSync(path.join(dir, name), `#!/bin/sh\nprintf '%s\\n' '${name}' "$@"\nexit 17\n`, { mode: 0o700 });
 	}
-	const run = spawnSync("sh", [client, "--sftp", batch], {
+	const invoke = (...args: string[]) => spawnSync("sh", [client, ...args], {
 		env: { ...process.env, BUNIX_CODE: shareCode(), BUNIX_STDIN: "1", PATH: `${dir}:${process.env.PATH}` },
 		encoding: "utf8", timeout: 5000,
 	});
+	const shell = invoke("pwd");
+	assert.ifError(shell.error);
+	assert.equal(shell.status, 17);
+	const shellArgs = shell.stdout.trimEnd().split("\n");
+	assert.equal(shellArgs[0], "ssh");
+	assert.deepEqual(shellArgs.slice(-2), ["guest@bunix", "pwd"]);
+	assert.ok(!shellArgs.includes("-b") && !shellArgs.includes("-R"));
+
+	const run = invoke("--sftp", batch);
 	assert.equal(run.error, undefined);
 	assert.equal(run.status, 17);
 	const [program, ...args] = run.stdout.trimEnd().split("\n");

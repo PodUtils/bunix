@@ -6,7 +6,7 @@ import { Chrome, profile, Tab, TestSite } from "../../app/test/site.ts";
 import { workerSite } from "./review/checkpoint-site.ts";
 
 const fault = process.argv[2] ?? "stall-frame";
-assert.ok(["stall-frame", "fail-size", "fail-reject"].includes(fault));
+assert.ok(["stall-frame", "fail-size", "fail-reject", "once-frame"].includes(fault));
 const worker = "/tools/pair-worker.js";
 const site = await new TestSite(workerSite("pair-worker.ts", worker)).start();
 const dir = profile("read-retry-" + fault);
@@ -20,27 +20,35 @@ try {
 	await tab.p.evaluate("bunix.session.sleep()");
 	await (await browser.ctx.newPage()).goto("data:text/plain,Test");
 	await tab.p.close();
-	const failed = await Tab.open(browser, site, `
+	const attempt = await Tab.open(browser, site, `
 		globalThis.bunixTest = { machine: { vmWorker: "${worker}?${fault}" } };
 		globalThis.replies = [];
+		globalThis.frameFaults = 0;
 		globalThis.Worker = class extends Worker {
 			constructor(...args) {
 				super(...args);
 				this.addEventListener("message", ({ data }) => {
-					if (data?.t === "boot") replies.push({ ok: data.ok, resume: data.resume, code: data.error?.code });
+					if (data?.t === "log" && data.msg === "test changed one RAM frame read") frameFaults++;
+					if (data?.t === "boot") replies.push(data.ok ? { ok: true } : { ok: false, resume: data.resume, code: data.error?.code });
 				});
 			}
 		};`);
-	await failed.waitFor("replies.length > 0");
-	const replies = await failed.p.evaluate("replies");
+	await attempt.waitFor("replies.length > 0");
+	const replies = await attempt.p.evaluate("replies");
 	console.log(JSON.stringify(replies));
-	assert.deepEqual(replies, [{ ok: false, resume: false, code: "disk-failed" }]);
-	await failed.waitView("problem");
-	await failed.p.close();
-	const again = await Tab.open(browser, site);
-	assert.equal((await again.waitRunning()).how, "resumed");
-	assert.equal(await again.must("cat /home/user/read-retry /dev/shm/read-retry"), "disk\nram");
-	console.log("The retry resumed with the disk and memory markers.");
+	let resumed = attempt;
+	if (fault === "once-frame") {
+		assert.equal(await attempt.p.evaluate("frameFaults"), 1);
+		assert.deepEqual(replies, [{ ok: true }]);
+	} else {
+		assert.deepEqual(replies, [{ ok: false, resume: false, code: "disk-failed" }]);
+		await attempt.waitView("problem");
+		await attempt.p.close();
+		resumed = await Tab.open(browser, site);
+	}
+	assert.equal((await resumed.waitRunning()).how, "resumed");
+	assert.equal(await resumed.must("cat /home/user/read-retry /dev/shm/read-retry"), "disk\nram");
+	console.log("The guest resumed with the disk and memory markers.");
 } finally {
 	await browser?.close();
 	await site.stop();

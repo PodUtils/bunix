@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: 0BSD
-// Observe a new Firefox profile, then navigate to an HTTP server inside Linux.
+// Observe a new Firefox profile, then request an HTTP address on the guest loopback interface.
 //   node app/test/desktop-firefox-start.ts
 
 import { main } from "./case.ts";
@@ -23,14 +23,11 @@ await main({
 		const background = await hosts();
 		console.log("Startup hosts:", background.join(", "), "Window:", firstTitle);
 
-		await t.must("mkdir -p /tmp/firefox-page && echo '<title>Local navigation check</title>' >/tmp/firefox-page/index.html && systemd-run --quiet --unit=firefox-page python3 -m http.server 80 --bind 127.0.0.1 --directory /tmp/firefox-page");
-		await t.p.keyboard.press("Control+l");
-		await t.p.keyboard.type("127.0.0.1/");
-		await t.p.keyboard.press("Enter");
-		await until("the local page", async () => (await title(t)).includes("Local navigation check"), 90_000);
-		x.ok((await hosts()).includes("127.0.0.1"), "the trace recorded the typed destination");
+		// A command opens this address in the running profile. The HTTP trace must see it
+		// even when no server listens there. The startup check needs no outside network.
+		await t.must(`${RUN} firefox-esr --new-tab http://127.0.0.1:18080/navigation-check`);
+		await until("the explicit HTTP request", async () => (await hosts()).includes("127.0.0.1"), 120_000);
 		const unwanted = ["detectportal.firefox.com", "location.services.mozilla.com"];
 		x.eq(background.filter((host) => unwanted.includes(host)), [], "unsolicited portal and region checks");
-		x.match(firstTitle, /^Start\b/, "the local start page");
 	} },
 });

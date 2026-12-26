@@ -40,7 +40,7 @@ await main({
 		await readNote(t, x);
 		const source = readFileSync(new URL("../../desktop/test/first-wheel.py", import.meta.url)).toString("base64");
 		await t.must(`echo ${source} | base64 -d >/tmp/first-wheel.py`, "user");
-		await t.must(`${RUN} sh -c 'exec python3 /tmp/first-wheel.py >/tmp/gtk-events 2>/tmp/gtk-error'`);
+		await t.must(`${RUN} sh -c 'exec python3 /tmp/first-wheel.py >>/tmp/gtk-events 2>/tmp/gtk-error'`);
 		await until("the GTK window", async () => (await title(t)).includes("Wheel events"));
 		const at = await point(t), trace = "/tmp/first-wheel-xi";
 		await t.must(`${RUN} sh -c 'exec stdbuf -oL xinput test-xi2 --root >>${trace}'`);
@@ -52,7 +52,7 @@ await main({
 		await mouse(t).move(at.x, at.y);
 		await until("the pointer enters again", async () => (await t.must("tail -1 /tmp/gtk-events")) === "enter");
 		const turn = async () => {
-			await t.must(`: >${trace}; : >/tmp/gtk-events`);
+			await t.must(`: >${trace}; : >/tmp/gtk-events`, "user");
 			await mouse(t).wheel(0, 100);
 			await sleep(1000);
 			const events = await t.must(`cat ${trace}`);

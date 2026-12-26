@@ -13,10 +13,10 @@ if (process.argv.length > (small ? 4 : 3)) throw Error("Pass SITE_DIR and option
 if (!site) throw Error("Pass a site with the recommended Firefox setup.");
 const { build } = JSON.parse(readFileSync(join(site, "site.json")));
 const server = await serve(site);
-let browser;
+let browser, page;
 try {
 	browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
-	const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+	page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 	if (small) await page.addInitScript(() => Object.defineProperty(navigator, "deviceMemory", { value: 4 }));
 	console.log(`Build ${build}. Chromium ${browser.version()}. Memory report: ${small ? "4 GiB override" : "browser default"}.`);
 	await page.goto(server.url + "help/");
@@ -49,7 +49,9 @@ try {
 		await page.getByRole("button", { name: "Install the recommended Linux", exact: true }).click();
 	}
 	const open = page.getByRole("button", { name: "Open Linux", exact: true });
-	await open.waitFor({ timeout: 450000 });
+	const problem = page.locator("#problem:visible, #setup .trouble:visible button").first();
+	await open.or(problem).first().waitFor({ timeout: 450000 });
+	assert.ok(await open.isVisible(), "setup stopped before offering Open Linux");
 	await page.locator("#help-top").click();
 	assert.match(await page.locator("#page-help-text").innerText(), /Start desktop/);
 	await page.keyboard.press("Escape");
@@ -64,6 +66,13 @@ try {
 	const { shot, windowTitle } = await openFirefox(new Tab(page, server), desktop);
 	if (process.env.PICTURES) writeFileSync(join(process.env.PICTURES, "first-firefox.png"), shot);
 	console.log("Help led from setup through the terminal and dock to " + windowTitle + ".");
+} catch (error) {
+	if (page && !page.isClosed()) {
+		const state = await page.locator("#setup:visible, #problem:visible").allInnerTexts().catch(() => []);
+		if (state.length) console.error("The page at the stop:\n" + state.join("\n"));
+		if (process.env.PICTURES) await page.screenshot({ path: join(process.env.PICTURES, "first-visit-stopped.png") }).catch(() => {});
+	}
+	throw error;
 } finally {
 	try { await browser?.close(); } finally { server.stop(); }
 }

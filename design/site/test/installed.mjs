@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { listen, siteServer } from "../../../app/serve.ts";
+import { openWindowsFile } from "./windows-file.mjs";
 import { savedFile } from "./saved-file.ts";
 
 const out = process.argv[2] || process.env.OUT;
@@ -108,8 +109,12 @@ try {
 
 	const path = join(root, "work.bunix"), bytes = Buffer.from(await (await savedFile(42)).arrayBuffer());
 	await writeFile(path, bytes);
-	const launch = await session.send("PWA.launchFilesInApp", { manifestId, files: [path] });
-	assert.equal(launch.targetIds.length, 1);
+	if (process.platform === "win32") {
+		await openWindowsFile(join(root, "profile"), path);
+	} else {
+		const launch = await session.send("PWA.launchFilesInApp", { manifestId, files: [path] });
+		assert.equal(launch.targetIds.length, 1);
+	}
 	const file = await opened(fileAction);
 	await file.locator("#d-ask[open]").waitFor({ timeout: 60000 });
 	assert.equal(await file.locator("#ask-yes").innerText(), "Open saved copy");

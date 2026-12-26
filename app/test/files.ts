@@ -227,6 +227,41 @@ await main({
 		drop(small, whole, file);
 	} },
 
+	/** A full drive during import must release the space for a different machine in the same wizard. */
+	quotaCleanup: { async run(x) {
+		const a = await saved(x), now = process.env.OUT!, other = otherImage(`${x.dir}-other`), show = new Switch(x, now);
+		try {
+			await show.to(other);
+			const t = await elsewhere(x), original = readSite(now), tree = original.release.parts[original.system.image]!.tree!;
+			const bytes = () => t.p.evaluate<number>(`(async () => {
+				const bucket = await navigator.storageBuckets?.open("web-disk");
+				const root = await (bucket ?? navigator.storage).getDirectory();
+				async function total(dir) {
+					let n = 0;
+					for await (const child of dir.values()) n += child.kind === "file" ? (await child.getFile()).size : await total(child);
+					return n;
+				}
+				try { return await total(await (await root.getDirectoryHandle("images")).getDirectoryHandle(${JSON.stringify(tree)})); }
+				catch (e) { if (e.name === "NotFoundError") return 0; throw e; }
+			})()`);
+			x.eq(await bytes(), 0, "the image store before import");
+			await t.p.evaluate(`const clean = bunix.clean.bind(bunix);
+				bunix.clean = () => globalThis.afterImportClean = clean();`);
+			await fullDuringImport(x, t, a.whole, tree);
+			await wait(() => t.p.evaluate("!!globalThis.afterImportClean"), "the import asked for cleanup");
+			const result = await t.p.evaluate("globalThis.afterImportClean"), left = await bytes();
+			x.note(`After the storage error: cleanup ${JSON.stringify(result)}, image files ${left} bytes.`);
+			await t.p.reload();
+			await t.waitView("setup");
+			x.eq(await bytes(), 0, "a reload reclaims the same image");
+			x.eq(left, 0, "the failed import releases its space without a reload");
+		} finally {
+			show.end();
+			rmSync(other, { recursive: true, force: true });
+			drop(a.small, a.whole);
+		}
+	} },
+
 	/** The site changes: it still opens the files of the releases that it lists, and others only with their image, with the kernel of the site. */
 	foreign: { async run(x) {
 		const a = await saved(x), now = process.env.OUT!, other = otherImage(`${x.dir}-other`), show = new Switch(x, now);

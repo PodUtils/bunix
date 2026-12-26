@@ -158,6 +158,39 @@ async function roundtrip(x: Bench) {
 	}
 }
 
+// Run on the main host. Both pages open the same clean disk from OLD_SITE.
+async function clean(x: Bench) {
+	const old = process.env.OLD_SITE!, now = process.env.OUT!;
+	const before = site(x, "before", old, now), after = site(x, "after", now, old);
+	const show = new Switch(x, before);
+	try {
+		await show.to(before);
+		let t = await x.first();
+		await t.waitRunning();
+		await t.must("printf mine >/home/user/keep; sync");
+		for (const dir of [before, after, before, after]) {
+			t = await visit(x, t, show, dir);
+			const samples: number[] = [];
+			for (let n = 0; n < 3; n++) {
+				await t.parked();
+				await leave(x, t);
+				await x.browser();
+				const start = performance.now();
+				t = await open(x);
+				await t.waitRunning();
+				x.eq(await t.must("cat /home/user/keep"), "mine", "first guest answer");
+				samples.push(Math.round(performance.now() - start));
+				x.eq(await t.p.evaluate("bunix.site.build"), readSite(dir).site.build, "the page under test");
+				await t.parked();
+				x.eq(await t.p.evaluate("document.querySelector('#notice:not([hidden])[data-id=programs]')?.innerText ?? ''"), "", "no program question");
+			}
+			x.note(readSite(dir).site.build + " origin to first guest answer, ms: " + samples.join(" "));
+		}
+	} finally {
+		show.end();
+	}
+}
+
 async function mixed(x: Bench) {
 	const t = await open(x);
 	await press(x, t, ["welcome"]);
@@ -214,4 +247,4 @@ async function unrelated(x: Bench) {
 	x.eq(result.stdout.trim(), "edited\nri", "the pending addition preserves the terminal removal and its settings");
 }
 
-await main({ terminal: { run: terminal }, unrelated: { run: unrelated }, cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });
+await main({ clean: { run: clean }, terminal: { run: terminal }, unrelated: { run: unrelated }, cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });

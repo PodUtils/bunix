@@ -83,24 +83,35 @@ export async function noteResize(x: Bench, theme: "light" | "dark"): Promise<voi
 	await ready(t);
 	const where = () => t.must("DISPLAY=:0 web-desktop-shell where note", "user");
 	await until("the welcome note", where);
-	await t.p.setViewportSize({ width: 1000, height: 720 });
-	await until("the resized guest screen", () => t.p.evaluate(`${SCREEN}.width === 1000`));
+	await screenOf(t, 392, 600);
+	await shot(t, `resize-note-phone-${theme}`);
+	await screenOf(t, 1000, 640);
 	const [left, top, width] = (await where()).trim().split(/\s+/).map(Number);
 	const scale = width! / 104;
-	// The last two columns of the note lie beyond its shadow. Use the button to locate them.
+	// The side strips lie outside the shadow. The last sample is inside the button.
 	const right = left! + width! + Math.round(52 * scale);
-	const sample = (x: number, width: number) => t.p.evaluate(`(() => {
-		const c = new OffscreenCanvas(${width}, 32).getContext("2d");
-		c.drawImage(${SCREEN}, ${x}, ${top}, ${width}, 32, 0, 0, ${width}, 32);
-		return Array.from(new Uint32Array(c.getImageData(0, 0, ${width}, 32).data.buffer));
-	})()`) as Promise<number[]>;
+	const x0 = right - Math.round(576 * scale), y0 = top! - Math.round(120 * scale);
+	const capture = async () => {
+		const png = await t.p.screenshot({}) as Buffer;
+		return t.p.evaluate(`(async () => {
+			const im = await createImageBitmap(await (await fetch("data:image/png;base64,${png.toString("base64")}")).blob());
+			const c = new OffscreenCanvas(im.width, im.height).getContext("2d");
+			c.drawImage(im, 0, 0);
+			const rect = ${SCREEN}.getBoundingClientRect();
+			const pixels = (x, y, w, h) => Array.from(new Uint32Array(c.getImageData(rect.left + x, rect.top + y, w, h).data.buffer));
+			return { edge: [...pixels(${x0}, ${y0}, 2, 144), ...pixels(${right - 2}, ${y0}, 2, 144)],
+				button: pixels(${left! + 12}, ${top! + 12}, 4, 4) };
+		})()`) as Promise<{ edge: number[]; button: number[] }>;
+	};
 	await shot(t, `resize-note-${theme}`);
-	const edge = await sample(right - 2, 2), button = await sample(left! + 8, 8);
+	const open = await capture();
 	await readNote(t, x);
+	let closed = open;
 	await until("the desktop repaints the button", async () => {
-		const uncovered = await sample(left! + 8, 8);
-		return uncovered.some((pixel, i) => pixel !== button[i]);
+		closed = await capture();
+		return closed.button.some((pixel, i) => pixel !== open.button[i]);
 	});
-	const wall = await sample(right - 2, 2);
-	x.eq(edge.filter((pixel, i) => pixel !== wall[i]).length, 0, "stale wallpaper pixels at the note edge");
+	const stale = open.edge.filter((pixel, i) => pixel !== closed.edge[i]).length;
+	x.note(`${stale} of ${open.edge.length} wallpaper pixels differ`);
+	x.eq(stale, 0, "stale wallpaper pixels at the note edge");
 }

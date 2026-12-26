@@ -17,22 +17,21 @@
 
 In this order. Change the order only with the owner.
 
-1. **Add a desktop later** (nearly ready). Start from `try/next-pkg`. Repair
-   the four points of its review (`docs/status.md`, "Add a desktop later").
-   Merge it with the setup code of the beta. Then test a cut at each step and
-   the way back to the version before.
+1. **Add a desktop later** (nearly ready). Start from
+   `wip/desktop-later` (`docs/status.md`, "wip/desktop-later"). Merge the
+   commit of the release, finish the browser cases, get a fresh review.
 2. **Close the last way to lose open programs.** Keep one complete pair of
-   disk and saved memory until the next one is whole (`try/memory`, `T-010`).
+   disk and saved memory until the next one is whole (`wip/memory`, `T-010`).
    Proof: no program is lost in kills at each moment after a return, and no
    confirmed write is lost.
 3. **The first start of Firefox** (toolbar after 77 s on one full processor).
-   First find why a second processor share of 100 % is hardly faster than 50 %
-   (80 s). Trace one slow start and one quick start (`aot/`, `T-012`).
+   First find why a full processor is hardly faster than half of one (80 s).
+   Trace one slow and one quick start (`wip/firefox-start`, `T-012`).
 4. **Small repairs**, each one a change of its own:
    * stray characters at a slow login and the paste before Enter
-     (`try/prompt`);
-   * save again after a refused save (`try/r10-stay`);
-   * a change of the relay without a restart (`try/net`);
+     (`wip/terminal-login`);
+   * save again after a refused save (`wip/save-after-stay`);
+   * a change of the relay without a restart (`wip/relay-change`);
    * the three faults after setup (desktop after "Open Linux", the restart
      notice, the name of the program);
    * the red workflow `night.yml`: `app/test/plant.ts` must copy `features/`.

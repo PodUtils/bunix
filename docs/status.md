@@ -11,14 +11,15 @@ steps is in [TODO/PROGRESS.md](../TODO/PROGRESS.md), and how to work is in
 | --- | --- |
 | Name | 0.1.0 beta 1 |
 | Address | <https://bunix.ajam.dev> |
-| Content | The release r10 (build c9d795dae644, 25 December) and a repair (commit 03a40ea4): an interrupted removal of programs is finished after **Continue**, and a full browser storage at the first setup is named |
-| Build | See below |
+| Content | The release r10 (build c9d795dae644, 25 December) and repairs: an interrupted removal of programs is finished after **Continue**, and a full browser storage at the first setup is named |
+| Commit of the release | (the release agent fills this in) |
+| Build of the release | (the release agent fills this in) |
 | The version before | r10, build c9d795dae644. The store has it as the site of run 51741411077 |
 
-`curl https://bunix.ajam.dev/site.json` names the build that is public.
-This page was written while the publication ran, and the site still gave
-c9d795dae644 then. If it still does, the repair is not public: publish it
-([maintenance.md](maintenance.md), "A publication of the site"). The version name "0.1.0 beta 1" is not in the code.
+`curl https://bunix.ajam.dev/site.json` names the build that is public. If it
+gives c9d795dae644, the repairs are not public: publish the commit of the
+release ([maintenance.md](maintenance.md), "A publication of the site"). The
+version name "0.1.0 beta 1" is not in the code.
 
 The goal of the project is a Linux in a browser that can replace dual boot and
 WSL on a weak Windows laptop, and run real desktop programs (the owner,
@@ -34,17 +35,17 @@ repository and is not public. "Not begun" has no code of the product.
 | 1 | use all of the PC: several processors, 8 to 16 GB | One processor. Memory of Linux chosen in setup, at most 3.5 GB | A kernel for 1 to 8 processors (podos). In a test, `make -j4` was 2.6 times as fast as `-j1`. A 64-bit kernel with 8 GB that the page cannot start | The page chooses by the PC |
 | 2 | work with real desktop programs | Firefox, LibreOffice, file manager, editor, picture viewer, paint, media player. Setup installs and removes each in a test | Deeper use tests | Tests with VS Code, GIMP, VLC, Thunderbird, a video call as a person does them |
 | 3 | have smooth graphics by the GPU | Nothing. Mesa draws in software, WebGL also | The SDK of upstream has GPU parts, not used by bunix | GPU for GL, Vulkan and video |
-| 4 | use Linux programs in windows of their own | Nothing. One desktop in one tab | Program windows: two programs with a false desktop. Review said not ready. The branch is not in this repository | Installed app with shortcuts |
-| 5 | share files both ways | Text clipboard. Files dropped on the desktop. Save the machine to a file | A copy in a folder of the PC (branch `try/page`, with next-join). `app/src/pc-fs.ts` is in the tree and nothing calls it | Clipboard with pictures and files, "open with" |
+| 4 | use Linux programs in windows of their own | Nothing. One desktop in one tab | Program windows, early (`wip/program-windows`) | Installed app with shortcuts |
+| 5 | share files both ways | Text clipboard. Files dropped on the desktop. Save the machine to a file | A copy in a folder of the PC (`wip/folder-copy`). `app/src/pc-fs.ts` is in the tree and nothing calls it | Clipboard with pictures and files, "open with" |
 | 6 | develop | `apt`, git. `bunix-share` for ssh and a web server through a relay (not tested again for the beta) | | A localhost server that Windows opens with no relay, VS Code against the Linux |
 | 7 | run containers | Podman is a choice of setup. The tests of the image in podos run Podman and Docker | Docker as a choice | Tests of containers on the page as a person does them |
-| 8 | have several Linuxes, import and export | Several machines of Debian, saved files, setup files | "Use my own Linux" (import of a tar or a container image): in the code, switched off (`ways` in `features/catalog.json`). Images of Ubuntu, Arch and Alpine pass their checks in podos. An upgrade to a new Linux | A choice of system on the site |
+| 8 | have several Linuxes, import and export | Several machines of Debian, saved files, setup files | "Use my own Linux" (import of a tar or a container image): in the code, switched off (`ways` in `features/catalog.json`; `wip/own-linux`). Images of Ubuntu, Arch and Alpine pass their checks in podos. An upgrade to a new Linux (`wip/upgrade`) | A choice of system on the site |
 | 9 | run programs made for x86-64 | Nothing | A trial with Box64 in the guest | Product decision |
 | 10 | trust it: no lost work, restore points, backup, clear words | Disk that survives crashes, saved files. The faults below | See the faults | Restore points, a test of 8 hours of use |
 | 11 | start it in 1 to 2 s | Later visits 1 to 1.5 s. A start from the disk 3.3 to 5.3 s | | A first visit after a restart of the PC, measured |
 | 12 | work without a network, install it, use keys and a screen reader, use their language | Starts without internet after the whole system is there. Install as an app. Screen reader inside the desktop (Orca) as a choice. Language and keyboard of Linux programs | | The page in other languages. A check of the page with a screen reader and an accessibility tool |
-| 13 | use devices | Sound out. Full screen of the desktop. Pen and touch | All keys to Linux in full screen (branch `try/immersive`) | Microphone, camera, printer, USB, serial, gamepad, several monitors |
-| 14 | understand it at once | Setup with one main button, plain words for faults | Help and download words (branch `try/site`). Three small faults after setup (below) | A test with a person who does not know it |
+| 13 | use devices | Sound out. Full screen of the desktop. Pen and touch | All keys to Linux in full screen (`wip/full-screen-keys`) | Microphone, camera, printer, USB, serial, gamepad, several monitors |
+| 14 | understand it at once | Setup with one main button, plain words for faults | Help and download words (`wip/help-pages`). Three small faults after setup (below) | A test with a person who does not know it |
 
 ## Open faults
 
@@ -60,23 +61,21 @@ These are the largest known faults. Files are safe.
    2 s after the return lost the programs; on a quick PC 0 of 8. Cause: after a
    return Linux writes to the disk, the older saved memory then does not fit the
    disk, and the new save is still being written. The repair is to keep one complete
-   pair of disk and memory until the next one is whole. It is in work on the
-   branch `try/memory` and is not reviewed (`mem/`, `disk/`).
+   pair of disk and memory until the next one is whole. `wip/memory` has work
+   on it; the fault is still open (`mem/`, `disk/`).
 2. **A tab that closes during the first save on a slow PC.** The same root.
 3. **A save that Linux refuses right after "Stay" in the question of the
-   browser.** Then 15 s pass with no save. A repair is on `try/r10-stay`
-   (commit 7be67aa1); a later review saw 3 of 24 page changes cold-start on the
-   candidate and did not pass it. Whether the public version does the same as
-   often is not known.
+   browser.** Then 15 s pass with no save. A repair is on `wip/save-after-stay`;
+   its review is open (below).
 
 ### Wrong behaviour
 
 4. **A paste of several lines before the prompt** of a slow login runs the
    first line before Enter. The fault is older than r10. A repair is on
-   `try/prompt`; its review still saw the fault in one case.
+   `wip/terminal-login`; it waits for a review.
 5. **A change of the relay while Linux runs:** waiting frames for the old relay
    go out through the new one (20 of 20 in a test; after a restart 0 of 20). A
-   first part of the repair, on the page, is on `try/net`.
+   repair is on `wip/relay-change`.
 6. **Letters typed while Linux is saved** just after the desktop came back can
    come two times (1 of 144 lines). Once a test lost some letters. The cause is
    not known.
@@ -95,7 +94,7 @@ These are the largest known faults. Files are safe.
     closed. "Program changes finished" does not name the program.
 12. A wallpaper rectangle can stay around the welcome note after a resize; with
     large text on a screen 320 wide its button is off the screen
-    (`try/desktop-review`).
+    (`wip/desktop-details`).
 13. The host refuses about 1000 requests in 10 s from one address (HTTP 429).
     Many PCs behind one address can meet this (not tried).
 14. The workflow `night.yml` is red: `app/test/plant.ts` copies the sources
@@ -128,41 +127,103 @@ Do not try these again without a new reason.
 
 ## Unfinished work
 
-These branches are on GitHub. None is reviewed as ready. A clean-up of `try/`
-branches must keep them ([AGENTS.md](../AGENTS.md), "Git").
+Paused work is on GitHub as `wip/NAME`. None of it has a verdict to land. These
+branches are never cleaned away. Some have notes of their worker (`NOTES.md`,
+or `mem/REPORT.md`). The notes can name test machines and scripts that are not
+in this repository.
 
 | Branch | Commit | What | State |
 | --- | --- | --- | --- |
-| `try/setup-live-fix` | 03a40ea4 | The repair in the beta | In the beta |
-| `try/next-pkg` | 46ad0d5a | Add a desktop to a Linux that has text only, and update an added desktop (package `bunix-desktop`) | Review did not pass it, see below |
-| `try/setup-desk` | c03c020e | The same work, the tree for tests in Edge | Older |
-| `try/memory` | dd0e4010 | Saved memory that survives a cut after a return | Not reviewed |
-| `try/memory-review-260221` | b5072a6b | Disk checkpoint, with review tests | Not passed: a full drive with a bad read can retry without end |
-| `try/r10-stay` | 7be67aa1 | Save again after a refused save | See fault 3 |
-| `try/r12` | 779ace67 | next-join with the hold off | Superseded as one change. Take single parts |
-| `try/page` | 26f3d68a | A shell check after a background wake | Not reviewed |
-| `try/prompt` | 7cea8d7b | Hold a multiline paste | Review not passed |
-| `try/net` | 27472876 | Relay change and restart notice | Not reviewed to the end |
-| `try/immersive` | c278b114 | All keys to Linux in full screen | Some cases in Windows fail |
-| `try/site` | 9ff16714 | Help and download words | Not reviewed |
-| `try/desktop-review` | 5ffd20a4 | Review tests of the welcome note | Not passed |
-| `selections`, `next-setup` | a4121762, 15cba276 | Old commits that `main` does not have | Look, then take or delete |
+| `wip/desktop-later` | 731c071b | Add, renew and remove a desktop later | Below |
+| `wip/memory` | ca09ed8c | Saved memory | Below |
+| `wip/terminal-login` | 7cea8d7b | Paste and stray characters at a slow login | Below |
+| `wip/save-after-stay` | a844b515 | Save again after "Stay" | Below |
+| `wip/relay-change` | eb25516d | A change of the relay | Below |
+| `wip/firefox-start` | f7b0aca8 | Measurements and tools for the first start of Firefox | Below |
+| `wip/folder-copy` | f1d174a9 | Open a copy in a folder of the PC (one commit) | Its test is red on `main` and green with it. Cost measured once. Review open |
+| `wip/setup-cache` | 12c08a07 | Free unused image parts during setup | Review open |
+| `wip/desktop-details` | fc9695aa | Welcome note, wallpaper, defaults of Firefox | Review did not pass it |
+| `wip/help-pages` | 46ed7b47 | Help and download words, a guide without network | Not reviewed to the end |
+| `wip/own-linux` | ad270da0 | "Use my own Linux", switched off | 2 of 4 registry tests fail. Do not land |
+| `wip/full-screen-keys` | a0254411 | All keys to Linux in full screen, Pinyin input | Three cases in Edge run out of time |
+| `wip/layers` | ce259d36 | Layers of programs | Not reviewed |
+| `wip/upgrade` | e21bd788 | Upgrade to a new Linux | A test lost files. Do not land |
+| `wip/program-windows` | 0469763e | Programs in windows of their own | Early |
+| `wip/companion-design` | 54f7350a | Text only: a helper program for Windows, third design | Not judged |
 
-Other work was on a machine of the pause and was not pushed: program windows,
-later repairs of the added desktop, the upgrade to a new Linux, "Use my own
-Linux" repairs. Treat it as not there unless it appears in this repository.
+Some older `try/` branches have no `wip/` copy:
+`try/memory-review-260221` (b5072a6b, review tests of the disk checkpoint),
+`try/page` (26f3d68a, a shell check after a background wake),
+`try/desktop-review` (5ffd20a4, review tests of the welcome note), and the
+evidence for the table "Tried and not taken": `try/r12`, `try/r10-qbs`,
+`try/r10-first-cases`.
 
-### Add a desktop later (nearly ready)
+### wip/desktop-later: add a desktop later
 
-`try/next-pkg` adds a desktop to a text-only Linux of r10 and keeps the files.
-Its review found these, and repairs of them were begun and not pushed:
+* Proven: the four review findings of the first candidate were repaired, and 28
+  browser cases passed on the build before the last merge. On the last build
+  4 cases passed. Types, 1028 unit tests and `check.sh all` passed at 203c990a.
+* Red or open: no landing verdict. No time or memory measurement. It has the
+  repair of 03a40ea4, not the last repair of the commit of the release.
+* Next: merge the commit of the release. Build, then run
+  `node app/test/repair-ownership.ts`, `node app/test/repair-add-cut.ts add-cut`,
+  `node app/test/cut-change.ts`, `node app/test/desktop-findings.ts` and
+  `node app/test/desktop-later.ts` with `OUT` and `OLD_SITE` set. Then a fresh
+  review. It supersedes `try/next-pkg` and `try/setup-desk`.
 
-1. A removal of the desktop that is cut is never finished, and the page says
-   that it is (5 of 5). About 560 MB stay.
-2. After a way back to r10 and forward again, an added desktop has no button.
-3. Remove and add again in one visit: no button until the next visit.
-4. `README.md` says that a text-only Linux cannot get a desktop. Change it
-   when this lands.
+### wip/memory: saved memory
 
-The beta changed the same files of setup (`app/src/setup/`), so expect to merge
-by hand.
+* Proven: a metadata read that is wrong one time no longer loses a good save
+  (test red before, green after; Chromium and Edge). 280 memory tests passed.
+* Red or open: the loss of open programs after a return is not repaired. A cut
+  after a flushed change starts Linux from the disk and loses the programs. The
+  public disk checkpoint part retries without a wait on a full drive: hold it.
+* Next: the branch stands on next-join, which was taken out. Take its commits
+  as single parts onto `main`. Start with `mem/test/snapshot-read.test.ts`.
+  For the root cure, the test is `node mem/test/return-close.ts reload sealed`:
+  both the file and the program must survive, and no confirmed byte may go back.
+
+### wip/terminal-login: paste and stray characters
+
+* Proven at 7cea8d7b: a paste of several lines waits for Enter during a slow
+  login and after a return (Chromium and Edge). Stock shell, resize and cursor
+  answers passed. 394 unit tests passed. Five paired timings were within 10 %.
+* Red or open: nothing known. No independent review of this commit.
+* Next: an independent review. Run
+  `node app/test/prompt-profile.ts status delay reader`,
+  `node app/test/typing.ts coldpaste resumepaste` and the type check. Then
+  land, and change the two limits about pasting and `R;80R` in `README.md`.
+
+### wip/save-after-stay: save again after "Stay"
+
+* Proven: after a refused save the page saves again at the first quiet pause.
+  In one pair of runs each version kept the programs in 24 of 24 page changes.
+* Red or open: review 3 is open. In another run of the candidate, 21 of 24 page
+  changes kept the programs. The review also saw an old park answer end the
+  short pause early.
+* Next: 4 runs of 24 with each version, in turns, with
+  `node app/test/e2e.ts leave`. If it is not worse than the public version,
+  land it and name the limit. It replaces `try/r10-stay`.
+
+### wip/relay-change: a change of the relay
+
+* Proven: a changed relay is used from the next start or return of Linux. In 20
+  restarts no old frame of 2580 reached the new relay. The packed page test
+  passed in Chromium and Edge.
+* Red or open: `node net/bench/relay-return-stream.ts streams --require-end`
+  fails: an old connection after a return ends only by its own time limit. r10
+  does the same. The change of the first visit is not measured.
+* Next: measure the first visit against the public version (limit 5 %), run the
+  product check on a machine with internet, then review.
+
+### wip/firefox-start: the first start of Firefox
+
+* Proven: medians on the test server, stock: toolbar 76.6 s at one full
+  processor, 80.4 s at half a processor, 3 visits each. The product is as
+  before.
+* Red or open: the goal (one third faster) is not reached. One pair at another
+  setting gave 67.6 s without and 59.8 s with a pack of 3.8 MB, which cannot
+  decide it. A test with a kept start cache of Firefox did not finish.
+* Next: find why more processor hardly helps. Trace one slow and one quick
+  start (`aot/test/firefox-start.mjs`, `aot/test/firefox-compare.py`). Then
+  six matched pairs.

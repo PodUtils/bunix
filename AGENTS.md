@@ -92,13 +92,14 @@ everything must be statically compiled." (the owner, 2026-11-05)
 
 * Work on `main`. A release comes from `main` only. Other branches at
   GitHub, and nothing else:
-  * `wip/NAME`: unfinished work at the end of a session (recorded in
-    `docs/HANDOFF.md`).
+  * `wip/NAME`: paused work (recorded in `docs/status.md`, "Unfinished
+    work"). Never clean it away.
   * `next`: the candidate of the next release. The same commit goes to
     `main` when it is good.
   * `try/NAME`: test runs. Delete the branch when its runs are done; a
     clean-up deletes those older than three days, after a backup. Keep the
-    branches that `docs/status.md`, "Unfinished work", names.
+    few that `docs/status.md`, "Unfinished work", names as having no `wip/`
+    copy.
   * `inputs`, `layers`, `packs` and `programs/NAME`: a push there starts
     the workflow of that name.
 * Parallel agents use local worktrees under `.claude/worktrees/` on local

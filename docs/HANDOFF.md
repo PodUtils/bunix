@@ -21,8 +21,6 @@ Follow [AGENTS.md](../AGENTS.md), "Start here after a pause".
   documents name the kind of machine, not the machine.
 * The login of GitHub and the key of Cloudflare. The owner has them. A
   publication needs both (`deploy/README.md`).
-* Work that was not pushed at the pause ([status.md](status.md), "Unfinished
-  work").
 
 ## Open blockers and questions
 

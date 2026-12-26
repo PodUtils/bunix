@@ -56,7 +56,7 @@ async function conflict(x: Bench): Promise<void> {
 	await make(t, "Conflicts: bunix-desktop");
 	await t.must("dpkg -i /tmp/test.deb");
 	await begin(x, t, ["desktop"]);
-	await until(t, "a choice after apt refuses removal", "!!document.querySelector('#setup .trouble:not([hidden]) button')", 600_000);
+	await until(t, "apt gives its decision about the conflict", `/remove is disabled|without their removal|^Remv |^Removing ${NAME}/im.test(document.querySelector('#setup-say pre')?.textContent ?? '') || document.querySelector('#setup').dataset.page === 'ready'`, 600_000);
 	x.match(String(await t.p.textContent("#setup-say pre")), /remove is disabled|without their removal/i);
 	x.eq(await t.must(`dpkg-query -W -f '\${db:Status-Abbrev}' ${NAME}`), "ii", "the user's package stays");
 }

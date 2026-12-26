@@ -22,8 +22,11 @@ const dense = (n: number): number => {
 
 async function limited(bytes: number, o: DiskOptions = {}): Promise<{ dir: ModelDir; d: SegDisk; limit: Limit; states: string[] }> {
 	const dir = new ModelDir(), limit = new Limit(bytes), states: string[] = [];
-	const onEvent = (e: DiskEvent) => states.push(e.type === "space" ? e.state : String(e.error));
-	const d = await SegDisk.open(limit.files(dir.mount()), { ...OPTS, onEvent, ...o, create: true });
+	const onEvent = (e: DiskEvent) => {
+		states.push(e.type === "space" ? e.state : String(e.error));
+		o.onEvent?.(e);
+	};
+	const d = await SegDisk.open(limit.files(dir.mount()), { ...OPTS, ...o, onEvent, create: true });
 	await d.format({ size: BLOCKS * BLOCK, segment: SEGMENT });
 	return { dir, d, limit, states };
 }
@@ -59,7 +62,8 @@ for (const [what, blocks] of [["single blocks", 1], ["whole clusters", 16]] as c
 }
 
 test("a lower limit refuses only growth; a higher one lets the writes go on", async () => {
-	const { d, limit, states } = await limited(Infinity, { delay: () => new Promise((r) => setTimeout(r, 2)) });
+	const reports: DiskEvent[] = [];
+	const { d, limit, states } = await limited(Infinity, { onEvent: (e) => reports.push(e), delay: () => new Promise((r) => setTimeout(r, 2)) });
 	for (let b = 0; b < 2048; b += 16) await d.write(b * BLOCK, [dataOf(dense(1), b, 16)]);
 	await d.flush();
 	assert.equal(roomOf(d, Infinity), Infinity);
@@ -76,6 +80,7 @@ test("a lower limit refuses only growth; a higher one lets the writes go on", as
 	})();
 	while (!states.includes("stalled")) await new Promise((r) => setTimeout(r, 2));
 	assert.equal(done, false);
+	assert.ok(reports.some((e) => e.type === "space" && e.state === "stalled" && e.limit));
 	limit.bytes = Infinity;
 	d.retry();
 	await work;

@@ -12,7 +12,7 @@ import { Reader } from "./read.ts";
 /** What a disk tells its owner. */
 export type DiskEvent =
 	/** `ok`: normal. `low`: the host is full, and the guest uses the reserve. `stalled`: the writes of the guest wait. */
-	| { type: "space"; state: Space }
+	| { type: "space"; state: Space; limit?: true }
 	/** The disk is damaged or its files do not work. After a failed write or flush, all writes fail. */
 	| { type: "error"; error: Error };
 
@@ -175,10 +175,13 @@ export class Keeper {
 
 	// --- space ---------------------------------------------------------------------
 
+	#limited = false;
 	#setSpace(state: Space): void {
-		if (this.space === state) return;
+		const limited = state !== "ok" && this.be.fitsLimit?.(2 * this.store.segBytes) === false;
+		if (this.space === state && limited === this.#limited) return;
+		this.#limited = limited;
 		this.space = state;
-		this.emit({ type: "space", state });
+		this.emit({ type: "space", state, ...(limited && { limit: true as const }) });
 	}
 
 	/** The owner made space on the host: try again now. */

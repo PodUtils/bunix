@@ -75,6 +75,7 @@ export class Limit {
 	/** The files of one directory. `at` is its name, for a home. */
 	files(be: Backend, at = ""): Backend {
 		const out: Backend = {
+			fitsLimit: (bytes) => this.#used + bytes <= this.bytes,
 			list: () => be.list(),
 			open: async (name, create) => this.#file(at + name, await be.open(name, create)),
 			size: (name) => be.size(name),

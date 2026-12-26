@@ -26,6 +26,8 @@ export interface SyncFile {
 }
 
 export interface Backend {
+	/** Can the limit set by the user hold this many more bytes? */
+	fitsLimit?(bytes: number): boolean;
 	/** The names of all files. */
 	list(): Promise<string[]>;
 	/**

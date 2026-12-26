@@ -10,7 +10,7 @@ import type { Content } from "../content.ts";
 import { diskRef, setupEnd, type MachineRecord, type Machines } from "../machines.ts";
 import { NEW_LOGIN } from "../new-login.ts";
 import { part, type Digest, type Release, type System } from "../release.ts";
-import { roomOf } from "../room.ts";
+import { reportRoom, roomOf } from "../room.ts";
 import type { Session, SessionOptions } from "../session.ts";
 import { goneWith } from "../without.ts";
 import { partsFor } from "./catalog.ts";
@@ -150,6 +150,7 @@ export class SetupWork implements Work {
 		// Linux waits without a word when the disk cannot be written: the disk says it, and the page must.
 		const full = this.o.full, disk = this.#disk = full ? new DiskControl(diskRef(this.record.id)) : null;
 		if (full && disk) disk.onReport = (r) => {
+			reportRoom(s, r);
 			if (r.type === "space" && r.state !== "low") full(r.state === "ok" ? null : () => void disk.retry().catch((e: Error) => this.o.log(e.message)));
 		};
 		s.addEventListener("stats", (e) => { if (this.session === s) this.#stats((e as CustomEvent<MachineStats>).detail); });

@@ -12,7 +12,7 @@ import type { Point } from "./super.ts";
 
 /** What the page sees of an event: an error object does not go through a channel on each browser. */
 export type DiskReport =
-	| { type: "space"; state: Space }
+	| Extract<DiskEvent, { type: "space" }>
 	| { type: "error"; name: string; message: string }
 	/** Bytes that an export has written, and all bytes. */
 	| { type: "export"; done: number; all: number };
@@ -34,7 +34,7 @@ export class ControlServer {
 	#device: SegDevice<GuestDisk> | null = null;
 	#closed = false;
 	/** The newest space state, for a page that comes later. */
-	#space: Space = "ok";
+	#space: Extract<DiskEvent, { type: "space" }> = { type: "space", state: "ok" };
 
 	constructor(r: DiskRef) {
 		this.#c = new BroadcastChannel(channelName(r));
@@ -47,14 +47,14 @@ export class ControlServer {
 
 	/** For DiskOptions.onEvent. */
 	readonly onEvent = (e: DiskEvent): void => {
-		if (e.type === "space") this.#space = e.state;
+		if (e.type === "space") this.#space = e;
 		this.#say(e.type === "error" ? { type: "error", ...plain(e.error) } : e);
 	};
 
 	/** The page hears the state at once: it can still show the one of an older worker of the same machine. */
 	attach(d: SegDevice<GuestDisk>): void {
 		this.#device = d;
-		this.#say({ type: "space", state: this.#space });
+		this.#say(this.#space);
 	}
 
 	#say(m: DiskReport | Answer | Gone): void {
@@ -63,7 +63,7 @@ export class ControlServer {
 
 	async #do(a: Ask): Promise<unknown> {
 		const d = this.#device!;
-		if (a.what === "info") return { ...d.disk.info(), space: this.#space };
+		if (a.what === "info") return { ...d.disk.info(), space: this.#space.state };
 		if (a.what === "retry") return d.disk.retry();
 		let last = 0, point: Point | null = null;
 		const out = await a.file.createWritable();

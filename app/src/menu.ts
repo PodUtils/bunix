@@ -3,6 +3,7 @@
 // erase, the relay, and the reports of the disk.
 
 import { DiskControl } from "../../disk/src/control.ts";
+import { reportRoom, roomOf } from "./room.ts";
 import { Claim } from "./claim.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
@@ -188,7 +189,9 @@ export class Menu {
 	watch(s: Session): void {
 		this.#disk?.close();
 		const disk = this.#disk = new DiskControl(diskRef(s.record.id));
+		roomOf(s);
 		disk.onReport = (r) => {
+			reportRoom(s, r);
 			if (r.type === "error") notice("disk", words.diskError, [{ text: words.saveFile, run: () => this.do("save") }]);
 			else if (r.type === "space") {
 				if (r.state === "ok") dropNotice("space");

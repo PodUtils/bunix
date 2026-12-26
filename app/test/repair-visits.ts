@@ -40,17 +40,21 @@ echo edited >/etc/review-local.conf
 echo mine >/home/user/keep
 sync`;
 
-const marked = "printf 'review-local purge\\n' | dpkg --set-selections; sync";
+const marked = "printf 'zip deinstall\\n' | dpkg --set-selections; sync";
 
 async function ask(t: Tab): Promise<void> {
-	await until(t, "the removal question", "!document.getElementById('notice').hidden && document.getElementById('notice-text').innerText.includes('review-local')", 120_000);
+	await until(t, "the removal question", "!document.getElementById('notice').hidden && document.getElementById('notice-text').innerText.includes('zip')", 120_000);
 	await t.p.click(prompt("Finish removing"));
 }
 
-async function start(x: Bench): Promise<Tab> {
+async function start(x: Bench, catalogued = true): Promise<Tab> {
 	const t = await x.first();
 	await t.waitRunning();
-	await t.must(fixture);
+	await t.must(catalogued ? fixture.replaceAll("review-local", "zip") : fixture);
+	if (catalogued) {
+		// Model the old record after a cut. The first setup chose Zip.
+		await t.p.evaluate("bunix.session.set({ recipe: { ...bunix.session.record.recipe, features: ['zip'] } })");
+	}
 	return t;
 }
 
@@ -64,7 +68,7 @@ async function restart(x: Bench, t: Tab): Promise<Tab> {
 
 async function checked(x: Bench, t: Tab): Promise<void> {
 	x.eq(await t.must(check), "mine\napt-ok", "the user file and apt");
-	x.eq(await t.must("test ! -e /etc/review-local.conf && echo gone"), "gone", "the approved purge");
+	x.eq(await t.must("cat /etc/zip.conf; dpkg-query -W -f '\${db:Status-Abbrev}' zip"), "edited\nrc", "remove preserves edited settings");
 	x.eq(await t.p.evaluate("bunix.record.change ?? null"), null, "the page record");
 }
 
@@ -124,8 +128,8 @@ async function refused(x: Bench) {
 	t = await restart(x, t);
 	await ask(t);
 	await t.waitFor("bunix.log.some(l => l.includes('the repair of the packages ended with'))");
-	x.note("dpkg refused the purge");
-	x.eq(await t.must("test -e /etc/review-local.conf && echo present"), "present", "the purge failed");
+	x.note("dpkg refused removal");
+	x.eq(await t.must("test -e /etc/zip.conf && echo present"), "present", "the edited file survived");
 	const words = await t.p.evaluate("document.querySelector('#notice:not([hidden])')?.innerText ?? ''");
 	x.note("notice after refusal: " + JSON.stringify(words));
 	x.match(String(words), /couldn.t|failed|unfinished|try again/i, "the refusal is visible to the user");
@@ -181,7 +185,7 @@ async function roundtrip(x: Bench) {
 		await checked(x, t);
 		t = await visit(x, t, show, before);
 		await checked(x, t);
-		x.note("clean old Linux opened, the approved package was purged, and the old page reopened it");
+		x.note("clean old Linux opened, the approved removal kept the edited file, and the old page reopened it");
 	} finally {
 		show.end();
 	}
@@ -247,7 +251,7 @@ async function mixed(x: Bench) {
 }
 
 async function terminal(x: Bench) {
-	let t = await start(x);
+	let t = await start(x, false);
 	await t.must("touch /home/user/pause-hook; sync");
 	const removing = t.sh("apt-get -y --no-download remove review-local").catch(() => null);
 	x.eq(await t.must("for n in $(seq 1 60); do if [ -s /home/user/hook-count ]; then cat /home/user/hook-count; exit; fi; sleep 1; done; exit 1"), "1", "apt reached the package script");
@@ -259,13 +263,14 @@ async function terminal(x: Bench) {
 	t = await open(x, "kill");
 	await t.mayStartAnew("the terminal removal was cut");
 	await t.must("rm -f /home/user/pause-hook");
-	await ask(t);
-	await t.waitFor("bunix.log.some(l => l.includes('repaired what a cut'))", 120_000);
+	await t.p.evaluate("bunix.programs.start(bunix.session)");
+	const offered = await t.p.evaluate("document.querySelector('#notice:not([hidden])[data-id=programs]')?.innerText ?? ''");
+	x.eq(offered, "", "a terminal removal does not belong to a page change");
 	x.eq(await t.must("cat /etc/review-local.conf"), "edited", "apt remove keeps the user's settings");
 }
 
 async function unrelated(x: Bench) {
-	let t = await start(x);
+	let t = await start(x, false);
 	await t.must("printf 'review-local deinstall\\n' | dpkg --set-selections; sync");
 	// The saved add is the only request the page owns.
 	await t.p.evaluate("bunix.session.set({ change: { add: ['zip'], remove: [] } })");

@@ -157,10 +157,10 @@ const left = (finished: boolean) => async (x: Bench) => {
 		}
 		if (!finished) await goOn(x, t);
 		else {
-			// No change is in the record. The next start makes apt answer, and asks about the rest.
+			// A look without a change record must leave the guest as r10 left it.
 			await until(t, "the question", "/Finish removing/.test(document.getElementById('notice').innerText) && !document.getElementById('notice').hidden", 10 * 60_000);
 			x.note(`the page asks: ${await notice(t)}`);
-			x.eq((await state(x, t, "before the answer")).endsWith("apt=ok"), true, "apt answers before the answer");
+			x.eq(await state(x, t, "before the answer"), broken, "the page waits for the answer");
 			await t.p.click("#notice-buttons button:text-is('Finish removing')");
 			await until(t, "the end of the repair", "bunix.log.some(l => /repaired/.test(l))", 10 * 60_000);
 			await gone(x, t, "after Finish removing");

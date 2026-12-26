@@ -24,14 +24,6 @@ n=$(cat /home/user/hook-count 2>/dev/null || echo 0)
 echo $((n+1)) >/home/user/hook-count
 sync
 if [ -f /home/user/pause-hook ] && [ "$n" -lt 2 ]; then sleep 45; fi
-if [ -f /home/user/refuse-hook ]; then echo "cannot finish the test removal" >&2; exit 1; fi
-if [ -f /home/user/fill-each-hook ]; then
-  target=$(mktemp /home/user/fill.XXXXXX)
-  dd if=/dev/urandom of="$target" bs=1M count=192 conv=fsync status=none
-elif [ -f /home/user/fill-hook ] && [ ! -f /home/user/filled ]; then
-  dd if=/dev/urandom of=/home/user/fill bs=1M count=96 conv=fsync status=none
-  touch /home/user/filled
-fi
 HOOK
 chmod 755 "$d/DEBIAN/postrm"
 dpkg-deb --build "$d" /tmp/review-local.deb >/dev/null

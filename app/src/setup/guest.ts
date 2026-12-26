@@ -129,17 +129,23 @@ printf '%s\\n' "$removing" | awk -v manual="$manual" -v asked="$asked" '
 	/** Stream dpkg output so a tab can show progress before the command ends. */
 	async #packages(op: "install" | "remove", names: string[], script: string, args: string[], part: (n: number) => void): Promise<string[]> {
 		if (!names.every(packageName)) throw new CodedError("guest-refused", "Invalid package name.");
-		let reply = "", detail = "";
+		let reply = "", detail = "", fault: Code = "guest-refused";
 		const retained: string[] = [];
 		const end = await stream(this.#machine(), { file: "/bin/sh", args: ["-c", script, "sh", ...args], silence: 300_000 }, (fd, line) => {
-			if (fd === 1 && line.startsWith("keep ")) retained.push(line.slice(5));
+			const progress = fd === 1 && /^(dlstatus|pmstatus):.*?:([0-9.]+):/.exec(line);
+			if (progress) {
+				const value = Math.min(1, Number(progress[2]) / 100);
+				if (Number.isFinite(value)) part(op === "remove" ? value : progress[1] === "dlstatus" ? value * 0.4 : 0.4 + value * 0.6);
+			} else if (fd === 1 && line.startsWith("keep ")) retained.push(line.slice(5));
 			else if (fd === 1) reply = line;
 			else {
 				detail = (detail + "\n" + line).slice(-1200);
+				if (/no space left|not enough free space/i.test(line)) fault = "disk-full";
+				else if (fault === "guest-refused" && /could not resolve|temporary failure resolving|could not connect|connection (refused|timed out)/i.test(line)) fault = "content-offline";
 				this.onLine(line);
 			}
 		});
-		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", detail.trim() || `Linux could not finish the ${op} request.`);
+		if (end.code !== 0 || end.silent) throw new CodedError(fault, detail.trim() || `Linux could not finish the ${op} request.`);
 		if (reply === "other") await this.run(op, names, part);
 		else if (reply !== "done") throw new CodedError("guest-silent", `Linux did not confirm the ${op} request.`);
 		return retained;

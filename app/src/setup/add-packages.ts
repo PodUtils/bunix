@@ -2,7 +2,11 @@
 // A program request must not finish another unfinished installation.
 export const ADD_PACKAGES = `set -eu
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
-command -v apt-get >/dev/null || { echo other; exit 0; }
+if ! command -v apt-get >/dev/null; then
+  [ ! -d /var/lib/dpkg ] || { echo "Linux could not start apt-get." >&2; exit 1; }
+  echo other
+  exit 0
+fi
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 printf '%s\\n' "$@" >"$d/asked"
@@ -20,7 +24,7 @@ HOOK
 chmod 700 "$d/check"
 install() {
   apt-get -y --no-remove --no-install-recommends -o DPkg::ConfigurePending=false \\
-    -o DPkg::Options::=--force-confold -o DPkg::Lock::Timeout=120 -o "DPkg::Pre-Install-Pkgs::=$d/check" install -- "$@" >&2
+    -o APT::Status-Fd=3 -o DPkg::Use-Pty=0 -o DPkg::Options::=--force-confold -o DPkg::Lock::Timeout=120 -o "DPkg::Pre-Install-Pkgs::=$d/check" install -- "$@" 3>&1 >&2
 }
 install "$@" || {
   # Only a missing package index needs a refresh.

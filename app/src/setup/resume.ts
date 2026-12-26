@@ -2,7 +2,11 @@
 // apt sends its actual actions to this hook while it holds its frontend lock.
 export const RESUME = `set -eu
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
-command -v apt-get >/dev/null || { echo other; exit 0; }
+if ! command -v apt-get >/dev/null; then
+  [ ! -d /var/lib/dpkg ] || { echo "Linux could not start apt-get." >&2; exit 1; }
+  echo other
+  exit 0
+fi
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 native=$(dpkg --print-architecture)
@@ -51,9 +55,9 @@ done
 HOOK
 chmod 700 "$d/check"
 apt-get -y --no-download --auto-remove -o APT::Get::Purge=false -o DPkg::ConfigurePending=false \\
-  -o DPkg::Options::=--force-confold -o DPkg::Lock::Timeout=120 \\
+  -o APT::Status-Fd=3 -o DPkg::Use-Pty=0 -o DPkg::Options::=--force-confold -o DPkg::Lock::Timeout=120 \\
   -o "DPkg::Pre-Install-Pkgs::=$d/check" -o "DPkg::Tools::Options::$d/check::Version=3" \\
-  remove -- "$@" >&2
+  remove -- "$@" 3>&1 >&2
 rows=$(dpkg-query -W -f '\${binary:Package} \${db:Status-Abbrev}\\n')
 [ -n "$rows" ]
 printf '%s\\n' "$rows" | awk -v native="$native" 'NR==FNR {asked[$1]=1; next}

@@ -7,7 +7,7 @@ import { Claim } from "./claim.ts";
 import type { App } from "./main.ts";
 import type { Session } from "./session.ts";
 import { CodedError, faultOf } from "../../mem/src/codes.ts";
-import { openSaved, saveMachine } from "./files.ts";
+import { folderPicker, folderTitle, openCopy, openSaved, saveMachine } from "./files.ts";
 import { diskRef, lockName } from "./machines.ts";
 import { part, type Release } from "./release.ts";
 import { exportSetup } from "./setup/export.ts";
@@ -15,7 +15,7 @@ import { getNote, setNote } from "./store.ts";
 import { ask, dialog, dropNotice, el, notice, show } from "./ui.ts";
 import { noRelayText, say, size, words } from "./words.ts";
 
-export type Do = "save" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "recipe";
+export type Do = "save" | "copy" | "open" | "relay" | "memory" | "restart" | "install" | "erase" | "off" | "home" | "programs" | "recipe";
 
 interface InstallPrompt extends Event {
 	prompt(): Promise<{ outcome: string }>;
@@ -63,6 +63,14 @@ export class Menu {
 			`${title}, ${session?.memoryMiB ?? p.memoryMiB} MB of memory at most`, ...(s ? [`${size(s.dataBytes)} of changes on the drive`] : []),
 			...(record?.started?.kernel ? [`Linux ${record.started.kernel}`] : []),
 		].join(", ") + (session && this.app.offline.state.ready ? `. ${words.offlineReady}` : ".");
+		if (folderPicker() && !el("open-folder")) {
+			const row = document.createElement("li"), button = document.createElement("button");
+			button.id = "open-folder";
+			button.textContent = folderTitle;
+			button.onclick = () => { dialog("d-more").close(); void this.do("copy"); };
+			row.append(button);
+			document.querySelector("[data-do=open]")!.closest("li")!.after(row);
+		}
 		const programs = document.querySelector<HTMLElement>("[data-do=programs]")!.closest("li")!;
 		programs.hidden = !this.app.programs.can;
 		el("recipe-choice").hidden = session?.state !== "running";
@@ -116,6 +124,10 @@ export class Menu {
 
 	_save(): Promise<void> {
 		return saveMachine(this.app);
+	}
+
+	_copy(): Promise<void> {
+		return openCopy(this.app);
 	}
 
 	_open(): Promise<void> {

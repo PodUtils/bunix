@@ -355,6 +355,12 @@ export class Machines {
 		return this.change(r, { state: r.setup ? "making" : "ready", used: this.#now() });
 	}
 
+	/** Publish the verified disk with the release and parent of the checkpoint that opened. */
+	async restored(r: MachineRecord, fit: { release: Release; system: string }, parent: MachineRecord["parent"], memoryMiB: number | null): Promise<MachineRecord> {
+		const text = JSON.stringify(fit.release), release = await digestOf(new TextEncoder().encode(text));
+		return this.change(r, { state: "ready", used: this.#now(), system: fit.system, release, parent, memoryMiB }, { name: releaseFile(release), text });
+	}
+
 	/** The guest has answered after a start. So its release is good for this machine. */
 	proven(r: MachineRecord, resumed: boolean, started: MachineRecord["started"]): Promise<MachineRecord> {
 		const { visits: v } = r, visits = { resumed: v.resumed + (resumed ? 1 : 0), started: v.started + (resumed ? 0 : 1) };

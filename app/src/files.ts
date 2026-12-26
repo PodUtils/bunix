@@ -8,6 +8,7 @@ import { newId } from "../../disk/src/machine.ts";
 import type { About, Head } from "./envelope.ts";
 import { lockName } from "./machines.ts";
 import type { App } from "./main.ts";
+import type { FolderCopy } from "./folder-restore.ts";
 import { freeSpace } from "./checks.ts";
 import { MiB } from "./site.ts";
 import { part, type Named, type Release, type System } from "./release.ts";
@@ -191,6 +192,71 @@ async function open(app: App, given?: File): Promise<void> {
 	dropNotice("open");
 	await go(app, id);
 }
+
+export const folderTitle = "Open a copy in a folder";
+
+type FolderPicker = (options: { mode: "read"; id: string }) => Promise<FileSystemDirectoryHandle>;
+export const folderPicker = () => (globalThis as { showDirectoryPicker?: FolderPicker }).showDirectoryPicker;
+
+async function chooseCopy(all: FolderCopy[], relay: boolean): Promise<FolderCopy | null> {
+	const label = document.createElement("label"), which = document.createElement("select");
+	label.append("Saved copy ", which);
+	for (const { dir, states } of all) {
+		const { about, saved } = states[0]!;
+		which.add(new Option(`${dir.name} · ${about.system} ${about.machine.id.slice(0, 8)} · ${new Date(saved).toLocaleString()}`));
+	}
+	el("ask-text").after(label);
+	try {
+		const yes = await ask(folderTitle, ["This opens a separate Linux in this browser. The files in the folder stay as they are.", words.openWarning, ...(relay ? [words.openRelay] : [])].join(" "), words.openYes);
+		return yes ? all[which.selectedIndex]! : null;
+	} finally {
+		label.remove();
+	}
+}
+
+export const openCopy = (app: App): Promise<void> => once(async () => {
+	const stop = new AbortController(), id = newId();
+	const tell = (done: number, all: number) => notice("open", all ? `Opening the copy. ${size(done)} of ${size(all)}.` : "Opening the copy.", [{ text: words.stop, run: () => stop.abort() }], "");
+	let older = false, saved = 0;
+	try {
+		const dir = await folderPicker()?.({ mode: "read", id: "bunix-open-copy" });
+		if (!dir) return;
+		const found = await onFiles(app.base, { t: "find", dir });
+		if (!found.length) return notice("open", "This folder has no bunix checkpoint.");
+		const copy = await chooseCopy(found, !!app.relay.length);
+		if (!copy) return;
+		tell(0, 0);
+		await navigator.locks.request(IMPORT, { signal: stop.signal }, () => navigator.locks.request(lockName(id), () => app.content.hold(async () => {
+			const newest = app.newest ??= await app.content.release(app.site.release);
+			const codec = await app.content.bytes(part(newest, newest.systems[newest.system]!.runtime), "codec.wasm");
+			const need = Math.max(...copy.states.map(s => s.bytes)) * 1.2 + SPARE;
+			const free = await freeSpace(need);
+			if (free !== null && free < need) throw new CodedError("disk-full", "the browser needs space for the copy");
+			const record = await app.machines.create({ id, release: newest, system: newest.system });
+			try {
+				const result = await onFiles(app.base, { t: "unfold", to: id, copy, codec }, tell, stop.signal);
+				const { about, images: [image, ...layers] } = result;
+				const fit = await releaseFor(about, newest, app.content).catch(() => null) ?? releaseWith(image!, about, newest, layers);
+				if (!fit) throw new CodedError("content-missing", "the site cannot start this system");
+				stop.signal.throwIfAborted();
+				await app.machines.restored(record, fit, { machine: about.machine.id, saved: result.saved }, memoryOf(about.machine.memoryMiB));
+				({ older, saved } = result);
+			} catch (e) {
+				await app.machines.remove(id);
+				throw e;
+			}
+		})));
+	} catch (e) {
+		if (stop.signal.aborted || (e as Error).name === "AbortError") return dropNotice("open");
+		const f = faultOf(e);
+		app.note(`open a copy: ${f.code}: ${f.detail}`);
+		void cleanSoon(app);
+		return notice("open", f.code === "content-missing" ? "The system image or a required layer is missing, damaged, or unavailable on this site." : FAULTS[f.code] ?? "The folder is unreadable or has no complete copy.");
+	}
+	dropNotice("open");
+	await go(app, id);
+	if (older) notice("open", `A checkpoint could not be read. Opened the copy from ${new Date(saved).toLocaleString()}.`);
+});
 
 /** An image that nobody needs can have hundreds of MB. Another tab that imports now holds the lock for some time. */
 async function cleanSoon(app: App): Promise<void> {

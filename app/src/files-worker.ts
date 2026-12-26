@@ -22,7 +22,11 @@ import { baseOf, diskRef, sameBase, type MachineId } from "./machines.ts";
 import { base64Bytes, type Named } from "./release.ts";
 import { sameList } from "../systems/layers.ts";
 
+import { findCopies, unfold, type FolderCopy } from "./folder-restore.ts";
+
 export type FilesOrder =
+	| { t: "find"; dir: FileSystemDirectoryHandle }
+	| { t: "unfold"; copy: FolderCopy; to: MachineId; codec: ArrayBuffer }
 	/** Read only the head: what the file is, and what it needs. */
 	| { t: "look"; file: Blob }
 	/** Read the image and the layers in the file, and compute their hashes and the hashes of their chunks. */
@@ -41,6 +45,8 @@ export type FilesOrder =
 
 /** The answer to each order. */
 export interface FilesAnswer {
+	find: FolderCopy[];
+	unfold: Awaited<ReturnType<typeof unfold>>;
 	look: Head;
 	hash: Described[];
 	/** The base and the layers, in their order. All of them are in the image store. */
@@ -142,8 +148,33 @@ async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" 
 	return out;
 }
 
-const run = (o: FilesOrder): Promise<FilesAnswer[keyof FilesAnswer]> =>
-	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? hasAll(o.base, o.codec) : o.t === "volumes" ? keepVolumes(o) : write(o);
+async function restore(o: FilesOrder & { t: "unfold" }): Promise<FilesAnswer["unfold"]> {
+	let total = -1, say = progress(total);
+	return unfold(o.to, o.copy, async (file, image, layer) => {
+		const named: Named = { ...image, role: layer ? "layer" : "image", need: "offline", files: [] };
+		const store = await openStore(named, o.codec);
+		try {
+			if (!await keepImage(file, named, store, true, progress(file.size))) throw new CodedError("disk-in-use", "the image could not be kept");
+		} finally {
+			store.close();
+		}
+	}, (done, bytes) => {
+		if (bytes !== total) { total = bytes; say = progress(total); }
+		say(done);
+	});
+}
+
+function run(o: FilesOrder): Promise<FilesAnswer[keyof FilesAnswer]> {
+	switch (o.t) {
+		case "find": return findCopies(o.dir);
+		case "unfold": return restore(o);
+		case "look": return readEnvelope(o.file);
+		case "hash": return hash(o.file);
+		case "has": return hasAll(o.base, o.codec);
+		case "volumes": return keepVolumes(o);
+		case "write": return write(o);
+	}
+}
 
 scope.onmessage = ({ data }) => {
 	run(data).then((answer) => scope.postMessage({ t: "done", answer }), (e) => scope.postMessage({ t: "error", error: faultOf(e) }));

@@ -25,6 +25,25 @@ test("what a machine or the page needs stays, and only the rest goes", async () 
 	assert.deepEqual([...store.dirs.keys()], [now.release.systems.test!.image]);
 });
 
+test("two setups keep their image tree while cleanup removes a foreign tree", async () => {
+	const root = new MemDir(), c = content(new Map(), { root });
+	const images = await root.getDirectoryHandle("images", { create: true });
+	const tree = "a".repeat(64), foreign = "f".repeat(64);
+	for (const d of [tree, foreign]) await images.getDirectoryHandle(d, { create: true });
+	const first = await c.holdOpen([tree]), second = await c.holdOpen([tree]);
+	const clean = () => c.collect(async () => new Set());
+	try {
+		assert.deepEqual(await clean(), [foreign]);
+		await first();
+		assert.deepEqual(await clean(), []);
+		assert.ok(images.dirs.has(tree));
+	} finally {
+		await first();
+		await second();
+	}
+	assert.deepEqual(await clean(), [tree]);
+});
+
 test("a kept part is good whatever its address was", async () => {
 	const r = await release(), caches = new MemCaches(), files = new Map([...r.files].map(([p, b]) => [`mirror/${p}`, b]));
 	const p = part(r.release, r.release.systems.test!.packs[0]!);

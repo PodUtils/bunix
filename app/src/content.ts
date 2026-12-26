@@ -14,6 +14,7 @@ import { contentPath, digestOf, isDigest, isFileName, isPiece, parseRelease, typ
 export const CACHE = "bunix-parts";
 /** An import holds it with others, and a clean-up alone: so nothing goes between the look for a part and its use. */
 const LOCK = "bunix-content";
+const SETUP = "bunix-setup-parts:";
 export const BUCKET = "web-disk";
 export const contentRoot = async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
 const IMAGES = "images";
@@ -344,14 +345,18 @@ export class Content {
 	}
 
 	/** Keep unclaimed setup parts until the page releases them or the tab closes. */
-	async holdOpen(): Promise<() => void> {
-		const held = Promise.withResolvers<void>(), end = Promise.withResolvers<void>();
-		void this.hold(() => {
-			held.resolve();
-			return end.promise;
-		}).catch(held.reject);
-		await held.promise;
-		return end.resolve;
+	async holdOpen(parts: Digest[]): Promise<() => Promise<void>> {
+		// Register the names between sweeps. The browser releases this lock if the tab dies.
+		return this.hold(async () => {
+			const held = Promise.withResolvers<void>(), end = Promise.withResolvers<void>();
+			const name = SETUP + [...new Set(parts)].join(" ");
+			const released = navigator.locks.request(name, { mode: "shared" }, () => {
+				held.resolve();
+				return end.promise;
+			}).catch(held.reject);
+			await held.promise;
+			return async () => { end.resolve(); await released; };
+		});
 	}
 
 	/**
@@ -361,7 +366,17 @@ export class Content {
 	 * removed, and the result is null.
 	 */
 	async collect(names: () => Promise<ReadonlySet<Digest>>): Promise<Digest[] | null> {
-		return await navigator.locks.request(LOCK, { ifAvailable: true }, async (l) => (l ? this.#collect(await names()) : null));
+		return navigator.locks.request(LOCK, { ifAvailable: true }, async (l) => {
+			if (!l) return null;
+			// A setup may hand its parts to a machine while we read the records.
+			const { held } = await navigator.locks.query();
+			if (!held) return null;
+			const needed = new Set(await names());
+			for (const { name } of held) {
+				if (name?.startsWith(SETUP)) for (const d of name.slice(SETUP.length).split(" ")) needed.add(d);
+			}
+			return this.#collect(needed);
+		});
 	}
 
 	async #collect(needed: ReadonlySet<Digest>): Promise<Digest[]> {

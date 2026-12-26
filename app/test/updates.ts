@@ -88,7 +88,7 @@ await main({
 		for (let i = 0; i < 3; i++) {
 			const b = await x.tab();
 			await b.waitView("setup");
-			await b.p.evaluate("bunix.clean()");
+			x.ok(Array.isArray(await b.p.evaluate("bunix.clean()")), "cleanup ran with both setups open");
 			x.eq(await has(a), true, "a setup of the newer build leaves it");
 			const young = await build(b) === readSite(next).site.build;
 			if (!young) await wait(() => worker(b, "waiting"), "the new version waits");
@@ -99,7 +99,7 @@ await main({
 		const observer = await x.b.ctx.newPage();
 		await observer.goto(x.s.url + "tools/");
 		await a.p.close();
-		await wait(() => observer.evaluate("navigator.locks.query().then(q => !q.held.some(l => l.name === 'bunix-content'))"), "the setup lock to end");
+		await wait(() => observer.evaluate("navigator.locks.query().then(q => !q.held.some(l => l.name.startsWith('bunix-setup-parts:')))"), "the setup lock to end");
 		await observer.close();
 		const c = await x.tab();
 		await c.waitView("setup");

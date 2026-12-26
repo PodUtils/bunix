@@ -437,7 +437,7 @@ await main({
 		await works1.waitText(/\ntab-here\n/);
 		// This is about the two tabs. A hard end right after a write is another question (soon.ts), and its answer depends on the speed of the machine.
 		await works1.parked();
-		x.ok(Array.isArray(await waits.p.evaluate("bunix.clean()")), "both tabs released their setup locks");
+		x.eq(await waits.p.evaluate("navigator.locks.query().then(q => q.held.some(l => l.name.startsWith('bunix-setup-parts:')))"), false, "both tabs released their setup locks");
 		await works1.p.close();
 		// This tab saw the setup, and it comes to the machine only after its end: its record is an old one.
 		x.ok(await waits.p.evaluate("!!bunix.record.setup"), "the record of the late tab is the one of the setup");

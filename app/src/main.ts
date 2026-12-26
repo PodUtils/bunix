@@ -19,7 +19,7 @@ import { askWithout, dropQuestion, fetching, showWithout, type LayerNews } from 
 import { afterInstall, keepFiles } from "./keep.ts";
 import { saveAtTheEnd } from "./leaving.ts";
 import { Look } from "./look.ts";
-import { isId, lockName, Machines, opens, usual, type MachineRecord } from "./machines.ts";
+import { isId, lockName, Machines, names, opens, usual, type MachineRecord } from "./machines.ts";
 import { Menu } from "./menu.ts";
 import { NetNotices } from "./net-notices.ts";
 import type { NetReport } from "./net-worker.ts";
@@ -153,9 +153,9 @@ export class App {
 		if (wanted && !record) return this.fail({ code: "machine-gone", detail: `no machine ${wanted.slice(0, 40)}` });
 		if (record && !another) return this.open(record);
 		const r = await release;
-		const free = await this.clean().then(() => freeSpace(), () => space);
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
-		endSetupHold = await this.content.holdOpen();
+		endSetupHold = await this.content.holdOpen([this.site.release, ...names(r)]);
+		const free = await this.clean().then(() => freeSpace(), () => space);
 		await this.setup.open(r, problems, free, another);
 	}
 

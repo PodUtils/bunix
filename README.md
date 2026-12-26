@@ -69,7 +69,7 @@ of 7 runs, the kernel of upstream without our translator):
   power. `sudo apt -f install` repairs it. Setup repairs this by itself.
 * If the browser closes or crashes while bunix adds or removes a program,
   choose "Continue" at your next visit. A Linux that an earlier version left
-  with a program half removed gets pt back at its next start, and the page
+  with a program half removed gets `apt` back at its next start, and the page
   offers to finish the removal. That version lost the choice, so choose
   "Finish removing" there.
 * After the drive was full, `apt` can say for about a minute that it is locked,

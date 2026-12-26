@@ -184,7 +184,7 @@ test("an error while the old save is emptied is no failed save", async () => {
 
 test("a file of another form is not empty, and stays until this release runs", async () => {
 	const magic1 = (b: Uint8Array) => b.set(new TextEncoder().encode("BXSNAPH1"), 4096);
-	for (const change of [magic1, (b: Uint8Array) => b.set([9], 4096 + 8), (b: Uint8Array) => b.set([1], 4096 + 12)]) {
+	for (const change of [magic1, (b: Uint8Array) => b.set([9], 4096 + 8), (b: Uint8Array) => b.set([128], 4096 + 12)]) {
 		const d = new MemDir(), codec = new Codec(wasm);
 		let s = await open(d, codec);
 		await s.save(memory(1), undefined, "newer");

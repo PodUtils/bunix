@@ -180,7 +180,7 @@ test("a program that Linux does not show afterwards is neither added nor removed
 test("nothing to install is not added, and nothing to remove is not removed", async () => {
 	const w = world({ has: ["layer"] });
 	assert.deepEqual(await w.go({ add: ["empty"], remove: ["layer"] }), { left: ["empty"], failed: [], kept: ["layer"] });
-	assert.deepEqual([w.did, w.record.features], [[], ["layer"]]);
+	assert.deepEqual([w.did, w.record.features], [["finish false"], ["layer"]]);
 });
 
 test("a switch counts as off only when its test fails", async () => {

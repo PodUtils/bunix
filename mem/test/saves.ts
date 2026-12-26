@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { ChunkStore, CHUNK } from "../src/chunkstore.ts";
 import { Codec, PAGE } from "../src/codec.ts";
+import { CodedError } from "../src/codes.ts";
 import { SnapFile } from "../src/snapfile.ts";
 import { codecWasm, rng } from "./util.ts";
 import { Drive, Failure, aborted, closed, flushError, interrupted, noSpace, snapshotName, writeError } from "./saves-disk.ts";
@@ -228,7 +229,9 @@ async function runCase(seed: number, plant: number): Promise<Result> {
 			for (const [i, outcome] of outcomes.entries()) {
 				if (outcome.status === "fulfilled") continue;
 				const e = outcome.reason;
-				if ((died && e === interrupted) || (didClose && (e === closed || /files of the saves are closed/.test(e?.message))) ||
+				// A read after a cut reports the storage failure with the injected cause.
+				const cause = e instanceof CodedError && e.code === "disk-failed" ? e.cause : e;
+				if ((died && cause === interrupted) || (didClose && (cause === closed || /files of the saves are closed/.test(e?.message))) ||
 					(mode === "abort" && ac.signal.aborted && e === aborted) ||
 					(mode === "write" && fired && e === writeError) ||
 					(mode === "flush" && fired && e === flushError) ||

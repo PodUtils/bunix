@@ -115,7 +115,7 @@ export async function checkOwnStart(app: Pick<App, "base" | "content">, record: 
 	const input = h("input", { type: "file", accept: ".bunix", hidden: true });
 	const choose = h("button", { className: "main", onclick: () => input.click() }, "Choose a whole copy");
 	const save = h("button", { className: "plain" }, "Save my data disk");
-	const canExport = record.state === "ready" && !record.storage?.base;
+	const canExport = record.state === "ready";
 	const explain = h("p", {}, "Without a whole copy, you can save the data disk. This needs temporary space in this browser. Extract data.img from the tar file and open it with an ext4 reader. Look under distros for your Linux, then open its upper folder.");
 	const busy = (working: boolean) => { choose.disabled = save.disabled = working; };
 	save.onclick = async () => {

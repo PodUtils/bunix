@@ -6,12 +6,3 @@
  * understand.
  */
 export const PROTOCOL = 3;
-
-/**
- * The result of a save at the end of the page. 0: none yet.
- *   SAVED    it is on the drive, and proven
- *   FAILED   there is no save of now
- *   WRITTEN  it is in its file, and the next visit checks it
- *   OLDER    the guest could not stand still in the moments after its return. The save that it came from stays good, because no change of the disk has passed. What programs did by themselves since then is not in it
- */
-export const SAVED = 1, FAILED = 2, WRITTEN = 3, OLDER = 4;

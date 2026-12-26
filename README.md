@@ -67,6 +67,15 @@ of 7 runs, the kernel of upstream without our translator):
 * If the browser dies in the moment when `apt` in the terminal writes the files
   of a package, `apt` can refuse all work after it, as on a PC that loses its
   power. `sudo apt -f install` repairs it. Setup repairs this by itself.
+* If the browser closes or crashes while bunix removes a program, for example
+  Office, the removal stops halfway. After "Continue" the page says that it is
+  finished, and that is wrong: parts of the program stay on the drive, and
+  `apt` can refuse to work. Your files are safe. This repairs it in the
+  terminal: `sudo dpkg --configure -a && sudo dpkg --purge --pending`.
+  Until bunix does it by itself, leave the tab open until the removal ends.
+* If the storage of the browser is full during the first setup, setup stops
+  and the page does not say why. If nothing moves for some minutes, look
+  whether the drive of the PC is full.
 * After the drive was full, `apt` can say for about a minute that it is locked,
   because Linux repairs its packages. Wait, then try again.
 * If the drive of the PC changes a stored byte by itself, Linux never gets the

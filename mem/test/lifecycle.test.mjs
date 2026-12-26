@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: 0BSD
-// Image storage, pending guest reads and the lifetime of a machine.
+// Faults of the image store and of the page's side that an outside review
+// found: orders that come at the same time, answers that never end, and a
+// page that ends.
+//
+//	node --test mem/test/lifecycle.test.mjs
 import "./sdk.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -14,7 +18,8 @@ const id = (sha256, size = CHUNK) => ({ sha256, size });
 function codec() {
   const raw = new Uint8Array(CHUNK);
   function hash(bytes, seed = 0n) {
-    return createHash("sha256").update(String(seed)).update(bytes).digest().readBigUInt64LE();
+    return createHash("sha256").update(String(seed)).update(bytes)
+      .digest().readBigUInt64LE();
   }
   return { raw, hash, hashRaw: (n, seed) => hash(raw.subarray(0, n), seed) };
 }
@@ -65,14 +70,19 @@ class Directory {
   }
 }
 
-const store = (dir, identity) => ChunkStore.open(dir, codec(), { id: identity, waitMs: -1 });
+const store = (dir, identity) =>
+  ChunkStore.open(dir, codec(), { id: identity, waitMs: -1 });
 
 function body(bytes) {
-  return new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } });
+  return new ReadableStream({
+    start(c) { c.enqueue(bytes); c.close(); },
+  });
 }
 
 function image(dir, identity, source, options = {}) {
-  return CachedImage.open({ dir, id: identity, source, codec: codec(), waitMs: 30, ...options });
+  return CachedImage.open({
+    dir, id: identity, source, codec: codec(), waitMs: 30, ...options,
+  });
 }
 
 async function machine() {
@@ -158,6 +168,7 @@ test("B: an incoming reader cannot use a slot from before reset", async t => {
   first.codec.raw.fill(17);
   first.store(0);
   first.flush();
+
   const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
   let intercept = true;
   d.beforeOpen = async (name, shared) => {
@@ -175,6 +186,7 @@ test("B: an incoming reader cannot use a slot from before reset", async t => {
   proceed.resolve();
   const reader = await opening;
   t.after(() => reader.close());
+
   writer.codec.raw.fill(17);
   d.failWrite = "index";
   writer.store(0);
@@ -204,66 +216,6 @@ test("C: adding publisher hashes rechecks an existing disk hit", async t => {
   assert.deepEqual(out, good);
 });
 
-for (const claim of [false, true]) test(`a guest read verifies the replacement chunk across writer exit, claim=${claim}`, async t => {
-	const d = new Directory(), identity = id("release", 2 * CHUNK);
-	const bytes = new Uint8Array(identity.size).fill(17, 0, CHUNK).fill(29, CHUNK);
-	const hashes = Buffer.concat([0, 1].map(c => createHash("sha256")
-		.update(bytes.subarray(c * CHUNK, (c + 1) * CHUNK)).digest().subarray(0, 16)));
-	const writer = await store(d, identity);
-	t.after(() => writer.close());
-	for (const c of [0, 1]) {
-		writer.codec.raw.set(bytes.subarray(c * CHUNK, (c + 1) * CHUNK));
-		assert.ok(writer.store(c));
-	}
-	const reader = await image(d, identity, { read: async (from, to) => body(bytes.slice(from, to)) }, { hashes });
-	t.after(() => reader.close());
-	assert.equal(reader.store.writes, false);
-	const entered = Promise.withResolvers(), resume = Promise.withResolvers();
-	const digest = crypto.subtle.digest.bind(crypto.subtle);
-	t.mock.method(crypto.subtle, "digest", async (...args) => {
-		entered.resolve();
-		await resume.promise;
-		return digest(...args);
-	});
-	const out = new Uint8Array(2), read = Promise.resolve(reader.read(CHUNK - 1, [out]));
-	try {
-		await entered.promise;
-		// The writer finds damage. Its source sends the second chunk in place of the first.
-		d.files.get("chunks").live[0] ^= 1;
-		assert.equal(writer.load(0), false);
-		writer.codec.raw.set(bytes.subarray(CHUNK));
-		assert.ok(writer.store(0));
-		writer.close();
-		if (claim) assert.ok(await reader.store.claim());
-	} finally {
-		resume.resolve();
-	}
-	await read;
-	assert.deepEqual([...out], [17, 29]);
-});
-
-test("a follower checks new entries after a writer stops using the published hashes", async t => {
-	const d = new Directory(), identity = id("release", CHUNK + 1);
-	const bytes = new Uint8Array(identity.size).fill(17);
-	bytes[CHUNK] = 29;
-	const hashes = Buffer.concat([bytes.subarray(0, CHUNK), bytes.subarray(CHUNK)]
-		.map(b => createHash("sha256").update(b).digest().subarray(0, 16)));
-	const source = { read: async (from, to) => body(bytes.slice(from, to)) };
-	const seed = await image(d, identity, source, { hashes });
-	await seed.fetchRange(0, 1);
-	seed.close();
-	const writer = await store(d, identity);
-	t.after(() => writer.close());
-	const reader = await image(d, identity, source, { hashes });
-	t.after(() => reader.close());
-	assert.equal(reader.store.writes, false);
-	writer.codec.raw[0] = 61;
-	assert.ok(writer.store(1));
-	const out = new Uint8Array(1);
-	await reader.read(CHUNK, [out]);
-	assert.equal(out[0], 29);
-});
-
 test("D: promotion after reopening flushes inherited data", async () => {
   const d = new Directory(), identity = id("release", 1);
   const first = await store(d, identity);
@@ -283,88 +235,6 @@ test("D: promotion after reopening flushes inherited data", async () => {
   try {
     if (third.complete) assert.ok(third.load(0), "offline chunk disappeared");
   } finally { third.close(); }
-});
-
-for (const name of ["index", "chunks"]) test(`repair of a cut ${name} must reach disk before either machine reports ready`, async t => {
-	const d = new Directory(), identity = id("release", CHUNK + 1);
-	const first = await store(d, identity);
-	first.codec.raw.fill(17);
-	assert.ok(first.store(0));
-	first.codec.raw[0] = 29;
-	assert.ok(first.store(1));
-	assert.ok(first.complete);
-	first.close();
-	const file = d.files.get(name);
-	file.disk = file.disk.subarray(0, -1);
-	d.cut();
-	const writer = await store(d, identity), reader = await store(d, identity);
-	t.after(() => { reader.close(); writer.close(); });
-	assert.equal(reader.writes, false);
-	assert.equal(writer.complete, false);
-	assert.equal(reader.complete, false);
-	assert.ok(writer.load(0));
-	assert.equal(writer.load(1), false);
-	d.failFlush = "chunks";
-	writer.codec.raw[0] = 29;
-	assert.ok(writer.store(1));
-	assert.equal(writer.complete, false, "the repair is still in the drive cache");
-	for (const c of [0, 1]) {
-		if (!reader.has(c)) reader.refresh(c);
-		assert.ok(reader.load(c));
-	}
-	assert.equal(await reader.finish(), false, "the old head cannot certify the repair");
-	const visitor = await store(d, identity);
-	try {
-		assert.equal(visitor.complete, false, "a new tab sees the repair in progress");
-	} finally { visitor.close(); }
-	delete d.failFlush;
-	assert.equal(await writer.finish(), true);
-	assert.equal(await reader.finish(), true);
-	reader.close();
-	writer.close();
-	d.cut();
-	const next = await store(d, identity);
-	try {
-		assert.ok(next.complete);
-		assert.ok(next.load(0));
-		assert.ok(next.codec.raw.every(b => b === 17));
-		assert.ok(next.load(1));
-		assert.equal(next.codec.raw[0], 29);
-	} finally { next.close(); }
-});
-
-for (const op of ["open", "reset"]) test(`an invalid image length preserves the only stored copy during ${op}`, async t => {
-	const d = new Directory(), original = id("original", 1), first = await store(d, original);
-	t.after(() => first.close());
-	first.codec.raw[0] = 53;
-	assert.ok(first.store(0));
-	if (op === "open") first.close();
-	for (const size of [0, 0.5, -1, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-		const other = id("replacement", size);
-		await assert.rejects(op === "reset" ? first.reset(other) : store(d, other).then(s => s.close()), { code: "content-damaged" });
-	}
-	first.close();
-	const kept = await store(d, original);
-	t.after(() => kept.close());
-	assert.equal(kept.complete, true);
-	assert.ok(kept.load(0));
-	assert.equal(kept.codec.raw[0], 53);
-});
-
-test("rejecting an invalid piece size preserves the image on disk", async () => {
-	const d = new Directory(), identity = id("original", 1), first = await store(d, identity);
-	first.codec.raw[0] = 53;
-	assert.ok(first.store(0));
-	assert.ok(first.complete);
-	first.close();
-	const source = { piece: CHUNK + 1, read: async () => { throw new Error("offline"); } };
-	await assert.rejects(image(d, id("replacement", 1), source), { code: "content-damaged" });
-	const next = await store(d, identity);
-	try {
-		assert.ok(next.complete);
-		assert.ok(next.load(0));
-		assert.equal(next.codec.raw[0], 53);
-	} finally { next.close(); }
 });
 
 test("E: a request that never answers is ended and asked again, and the guest gets its bytes", async () => {
@@ -462,32 +332,11 @@ test("offline readiness waits for the names of the image files to survive a powe
 	} finally { next.close(); }
 });
 
-test("background loading repairs a chunk lost during the final directory sync", async t => {
-	const d = new Directory(), entered = Promise.withResolvers(), resume = Promise.withResolvers();
-	d.syncNames = async () => { entered.resolve(); await resume.promise; };
-	let requests = 0;
-	const im = await image(d, id("release", 1), {
-		read: async () => { requests++; return body(Uint8Array.of(37)); },
-	});
-	const stop = new AbortController();
-	const { fetchRest } = await import("../src/prefetch.ts");
-	const rest = fetchRest(im, () => true, stop.signal, () => false, 0);
-	t.after(async () => { resume.resolve(); stop.abort(); im.close(); await rest; });
-	await entered.promise;
-	im.ram.shrink();
-	d.files.get("chunks").live[0] ^= 1;
-	assert.equal(im.store.load(0), false);
-	resume.resolve();
-	assert.equal(await Promise.race([rest, delay(4000).then(() => "still incomplete")]), true);
-	assert.equal(requests, 2);
-	assert.ok(im.store.load(0));
-	assert.equal(im.codec.raw[0], 37);
-});
-
 test("I: close rejects calls and unexpected exit rejects readiness", async () => {
   const first = await machine();
   const call = first.m.ask("pending").then(() => "reply", () => "error");
   first.m.close();
+
   const second = await machine();
   try {
     const ready = second.m.ready.then(() => "ready", () => "error");

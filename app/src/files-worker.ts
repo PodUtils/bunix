@@ -5,13 +5,11 @@
 // known (machines.ts). So a bad file, a full drive or a closed tab never
 // harms a machine that is there.
 
-import { copiesIn } from "../../disk/src/folder-copy.ts";
 import { BLOCK, CLUSTER, CLUSTER_BLOCKS } from "../../disk/src/format.ts";
 import { fix, type Fixed } from "../../disk/src/moment.ts";
 import { opfsHome } from "../../disk/src/opfs.ts";
-import { openDisk, switchDisk } from "../../disk/src/home.ts";
+import { openDisk } from "../../disk/src/home.ts";
 import { importDisk } from "../../disk/src/image.ts";
-import { LayerDisk } from "../../disk/src/layer.ts";
 import { diskDir, diskHome } from "../../disk/src/place.ts";
 import { ChunkStore } from "../../mem/src/chunkstore.ts";
 import { Codec } from "../../mem/src/codec.ts";
@@ -21,23 +19,15 @@ import { opfsDir, storageRoot } from "../../mem/src/files.ts";
 import { listName } from "../../mem/src/image.ts";
 import { freeSpace } from "./checks.ts";
 import { BUCKET, placeOf } from "./content.ts";
-import { readAbout, readEnvelope, sectionOf, type About, type Head, type Section } from "./envelope.ts";
-import { openBase } from "./in-place.ts";
-import { restoreCopyImage } from "./share/restore-copy.ts";
-import { COPY, userDir } from "./user-files.ts";
+import { readEnvelope, sectionOf, type Head, type Section } from "./envelope.ts";
 import { describe, type Described } from "./image-hash.ts";
 import { holdsAll, keepImage } from "./image-store.ts";
 import { dropImport, holdImport, volumeFile } from "./import-files.ts";
 import { baseOf, diskRef, sameBase, type Base, type MachineId } from "./machines.ts";
 import { base64Bytes, type Named } from "./release.ts";
-import { sameWanted, type Wanted } from "./releases.ts";
 import { MAX_LAYERS, sameList, validLayers } from "../systems/layers.ts";
 
 export type FilesOrder =
-	/** The copies in a folder of the user (disk/src/folder-copy.ts). */
-	| { t: "find"; dir: FileSystemDirectoryHandle }
-	/** Make the disk of the machine `to`, which the page has made, from a copy. */
-	| { t: "unfold"; dir: FileSystemDirectoryHandle; at: string; to: MachineId; codec: ArrayBuffer; allowed: Wanted[] }
 	/** Read only the head: what the file is, and what it needs. */
 	| { t: "look"; file: Blob }
 	/** Read the image and the layers in the file, and compute their hashes and the hashes of their chunks. */
@@ -53,27 +43,12 @@ export type FilesOrder =
 	/** Whether the whole image and the layers after it in the list are on the disk, and each chunk of them can be read. */
 	| { t: "has"; base: Named[]; codec: ArrayBuffer }
 	/**
-	 * Make the machine `to` for a file that stays where it is: only its index
-	 * is read, and its image and layers if `only` (in-place.ts).
-	 */
-	| { t: "place"; file: File; to: MachineId; base: Named[]; only: boolean; codec: ArrayBuffer }
-	/**
 	 * Read all of the file, and write its base and its disk for the machine
 	 * `to`, which the page has made. `base` is the image and its layers, from a
 	 * release of the site, or from "hash". `only`: the site does not have it,
 	 * so all of it must be here.
 	 */
 	| { t: "write"; file: Blob; to: MachineId; base: Named[]; only: boolean; codec: ArrayBuffer };
-
-/** A copy in a folder. `at`: the name of its directory in the folder that the user picked; "": that folder itself. */
-export interface FoundCopy {
-	at: string;
-	/** The time of its newest state. */
-	saved: number;
-	bytes: number;
-	about: About;
-	choices: About[];
-}
 
 /** The answer to each order. */
 export interface FilesAnswer {
@@ -87,10 +62,6 @@ export interface FilesAnswer {
 	has: boolean;
 	/** Whether the whole base is on the disk now. */
 	write: { complete: boolean; imageFault?: Fault };
-	place: { complete: boolean };
-	find: FoundCopy[];
-	/** The state that was good. `older`: the newest one was not. `images`: its image and its layers. */
-	unfold: { about: About; saved: number; older: boolean; images: Described[] };
 }
 export type FilesReport =
 	| { t: "progress"; done: number; all: number }
@@ -147,68 +118,6 @@ async function write(o: FilesOrder & { t: "write" }): Promise<FilesAnswer["write
 	await disk.stop();
 	return { complete, imageFault };
 }
-
-async function place(o: FilesOrder & { t: "place" }): Promise<{ complete: boolean }> {
-	// One version of the file for all: the one that the user said yes to.
-	const { to, file } = o, base = await openBase(file), ref = diskRef(to), { sections } = await readEnvelope(file), inFile = imagesIn(sections), own = baseOf(base.head.identity);
-	if (!own || !isBase(own, o.base) || o.only && !inFile.length) throw new CodedError("disk-other", "the disk in the file lies on another image");
-	const say = progress(inFile.reduce((n, s) => n + s.bytes, 0));
-	let done = 0, complete = o.only;
-	for (const [i, s] of o.only ? inFile.entries() : []) {
-		if (!await takeImage(sectionOf(file, s), o.base[i]!, true, o.codec, (n) => say(done + n))) complete = false;
-		done += s.bytes;
-	}
-	const { disk } = await LayerDisk.open(await diskHome(ref, { create: true }), { ...ref, create: true, size: 0 }, base);
-	await disk.stop();
-	return { complete };
-}
-
-const isDir = (h: FileSystemHandle): h is FileSystemDirectoryHandle => h.kind === "directory";
-
-/** Look in the folder, and in the directories that the page makes for copies. */
-async function find(dir: FileSystemDirectoryHandle): Promise<FoundCopy[]> {
-	const out: FoundCopy[] = [], look = async (d: FileSystemDirectoryHandle, at: string) => {
-		const indexes = await copiesIn(userDir(d)), choices: About[] = [];
-		let first: typeof indexes[number] | undefined;
-		for (const x of indexes) {
-			try {
-				choices.push(readAbout(x.about));
-				first ??= x;
-			} catch {
-				// An invalid description must not hide a usable fallback.
-			}
-		}
-		if (first) out.push({ at, saved: first.saved, bytes: first.ckpt.bytes + first.segments.reduce((n, s) => n + s.pieces.at(-1)!.to, 0), about: choices[0]!, choices });
-		else if (indexes.length) throw new CodedError("disk-damaged", "the copy has no valid machine description");
-	};
-	let bad: unknown = null;
-	const all: [FileSystemDirectoryHandle, string][] = [[dir, ""]];
-	for await (const [name, h] of (dir as FileSystemDirectoryHandle & { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) if (isDir(h) && COPY.test(name)) all.push([h, name]);
-	// One that is not right does not hide the others.
-	for (const [d, at] of all) await look(d, at).catch((e) => { bad = e; });
-	if (!out.length && bad) throw bad;
-	return out.sort((a, b) => b.saved - a.saved);
-}
-
-async function unfold(o: FilesOrder & { t: "unfold" }): Promise<FilesAnswer["unfold"]> {
-	const ref = diskRef(o.to), dir = o.at ? await o.dir.getDirectoryHandle(o.at) : o.dir;
-	const home = await diskHome(ref, { create: true });
-	const result = await restoreCopyImage(home, ref, dir, async (files, about) => {
-		if (!o.allowed.some((x) => sameWanted(x, about))) throw new CodedError("content-missing", "the site cannot start this system");
-		const out: Described[] = [];
-		for (const [i, file] of files.entries()) {
-			const image = await describe(file, progress(file.size));
-			if (image.digest !== [about.image, ...about.layers ?? []][i]) throw new CodedError("content-damaged", "the system image changed");
-			const named: Named = { ...image, role: i ? "layer" : "image", need: "offline", files: [] };
-			if (!await takeImage(file, named, true, o.codec, progress(file.size))) throw new CodedError("disk-in-use", "the image could not be kept");
-			out.push(image);
-		}
-		return out;
-	}, (done, all) => (say ??= progress(all))(done));
-	await switchDisk(home, ref, result.staged.dir);
-	return { about: result.about, saved: result.saved, older: result.older, images: result.images };
-}
-let say: ((done: number) => void) | null = null;
 
 /** The image and the layers in a file, in their order. */
 const imagesIn = ({ image, layers = [] }: Head["sections"]): Section[] => (image ? [image, ...layers] : []);
@@ -348,7 +257,7 @@ async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" 
 /** The disk code can settle a checkpoint on open. Give it a private working copy. */
 async function copyDiskDirectory(from: FileSystemDirectoryHandle, to: FileSystemDirectoryHandle): Promise<void> {
 	for await (const [name, entry] of (from as FileSystemDirectoryHandle & { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-		if (isDir(entry)) await copyDiskDirectory(entry, await to.getDirectoryHandle(name, { create: true }));
+		if (entry.kind === "directory") await copyDiskDirectory(entry, await to.getDirectoryHandle(name, { create: true }));
 		else {
 			const file = await (entry as FileSystemFileHandle).getFile();
 			const out = await to.getFileHandle(name, { create: true });
@@ -454,7 +363,7 @@ async function saveOwnData(o: FilesOrder & { t: "save-own-data" }): Promise<true
 
 const run = (o: FilesOrder): Promise<FilesAnswer[keyof FilesAnswer]> =>
 	o.t === "save-own-data" ? saveOwnData(o) : o.t === "check-own" ? checkOwn(o.base, o.codec) : o.t === "repair-own" ? repairOwn(o) :
-	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? hasAll(o.base, o.codec) : o.t === "volumes" ? keepVolumes(o) : o.t === "place" ? place(o) : o.t === "find" ? find(o.dir) : o.t === "unfold" ? unfold(o) : write(o);
+	o.t === "look" ? readEnvelope(o.file) : o.t === "hash" ? hash(o.file) : o.t === "has" ? hasAll(o.base, o.codec) : o.t === "volumes" ? keepVolumes(o) : write(o);
 
 scope.onmessage = ({ data }) => {
 	run(data).then((answer) => scope.postMessage({ t: "done", answer }), (e) => scope.postMessage({ t: "error", error: faultOf(e) }));

@@ -94,16 +94,6 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 			}
 			if (!left) {
 				if (await store.finish()) break;
-				// A read can discover damage after its step passed, even during the directory sync.
-				for (let c = 0; c < store.chunks; c++) {
-					const s = Math.floor(c / STEP);
-					if (done[s] && !store.ready(c)) {
-						done[s] = 0;
-						next = Math.min(next, s);
-						left++;
-					}
-				}
-				if (left) continue;
 				await im.pause(flushWait);
 				flushWait = Math.min(LONGEST, flushWait * 2);
 				continue;
@@ -120,8 +110,8 @@ export async function fetchRest(im: CachedImage, quiet: () => boolean, signal: A
 				await im.pause(Math.max(50, at - now()), progress.signal);
 				continue;
 			}
-			if (blocked() && !(await here(s).catch(() => false))) {
-				await im.pause(5000, signal);
+			if (blocked() && !(await here(s))) {
+				await im.pause(5000);
 				continue;
 			}
 			open.add(s);

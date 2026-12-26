@@ -60,8 +60,6 @@ export interface SnapMeta {
 	host: Record<string, unknown>;
 	/** What the page wants back with the memory. */
 	page?: PageState;
-	/** The same for the hooks of the worker (Vm.onParked). */
-	hooks?: unknown;
 }
 
 /** The state of the page at a save. */

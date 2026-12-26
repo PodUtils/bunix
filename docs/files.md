@@ -2,13 +2,11 @@
 
 ## Start without internet
 
-Open **More** and look for “Your Linux also starts without internet.” You can use Linux while the rest of the system downloads. The prompt can appear before the offline copy is ready.
+Open **More** and look for “It also starts without internet.” You can use Linux while the rest of the system downloads. The prompt can appear before the offline copy is ready.
 
 The browser keeps the read-only system image in pieces. If one piece fails, other pieces can still arrive. A program that needs the missing bytes waits. Leave the tab open to retry. You can also reopen the machine later. Verified pieces already on the drive can serve the next visit.
 
-Two machines in the same browser profile can use the same system image. If the tab downloading it closes, the other machine can finish the download. It checks the pieces already on the drive and requests the missing ones. Each machine keeps its own files.
-
-The offline message appears after the browser has saved the image data, its index, and their file names. The page also checks that its startup files are available. If the drive fills, you can free space and leave the tab open for another attempt.
+Machines in the same browser profile can share the image. One worker writes it. A reader can use a piece as soon as it verifies the stored bytes. The offline message also requires the writer to finish saving the data, index, and file names. The page, kernel, and runtime files must be available too.
 
 ## Keep a copy outside the browser
 

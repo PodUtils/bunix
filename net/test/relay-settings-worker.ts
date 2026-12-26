@@ -21,7 +21,7 @@ const worker = await build({
 
 type Report = { relay: string; sent: number; open: number };
 
-export function routeWorker(relay?: (server: string) => NetBackend, stack = NetStack, fetch?: typeof globalThis.fetch) {
+export function routeWorker(relay?: (server: string) => NetBackend, stack = NetStack, fetch?: typeof globalThis.fetch, forward = false) {
 	const connections: { server: string; received: string[] }[] = [];
 	const pending: NetConnectionEvents[] = [];
 	const reports: Report[] = [];
@@ -38,6 +38,7 @@ export function routeWorker(relay?: (server: string) => NetBackend, stack = NetS
 		onmessage: (_event: { data: object }) => {},
 		NetStack: ObservedCard, Date, setTimeout, clearTimeout, URL, TextEncoder, TextDecoder, AbortController,
 		AbortSignal, btoa, fetch, performance, queueMicrotask, Uint8Array, ArrayBuffer, DataView,
+		...(forward && { WebSocketStream: class { constructor() { throw new Error("unexpected forward connection"); } } }),
 		clearInterval(timer: ReturnType<typeof setInterval>) { clearInterval(timer); timers.delete(timer); },
 		setInterval(fn: () => void, ms: number) {
 			const timer = setInterval(fn, ms);
@@ -64,7 +65,7 @@ export function routeWorker(relay?: (server: string) => NetBackend, stack = NetS
 	};
 	runInNewContext(worker.outputFiles[0]!.text, scope);
 	const order = (data: object) => scope.onmessage({ data });
-	const route = (server: string | null) => order({ t: "road", file: null, mirrors: {}, relay: server ? [server] : [] });
+	const route = (server: string | null, file: string | null = null) => order({ t: "road", file, mirrors: {}, relay: server ? [server] : [] });
 	const open = () => order({ t: "open", mac: "52:54:00:12:34:56" });
 	const attach = () => {
 		const { port1, port2 } = new MessageChannel();

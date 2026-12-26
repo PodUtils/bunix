@@ -5,6 +5,35 @@ import { setImmediate } from "node:timers/promises";
 import { first, frame, next, routeWorker } from "./relay-settings-worker.ts";
 import { Guest } from "./memory.ts";
 
+test("a site relay list read ends only when Linux replaces its network card", { timeout: 5000 }, async t => {
+	const requests: AbortSignal[] = [];
+	const w = routeWorker(undefined, undefined, async (url, init) => {
+		assert.equal(url, "https://site.invalid/relays.json");
+		const signal = init!.signal!;
+		requests.push(signal);
+		return new Promise<Response>((_, reject) => {
+			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+		});
+	}, true);
+	t.after(() => w.close());
+	w.route(null, "https://site.invalid/relays.json");
+	w.open();
+	const reader = new Guest();
+	w.card.connect({ host: "192.0.2.1", port: 22 }, reader);
+	await t.waitFor(() => assert.equal(requests.length, 1));
+	w.route(null);
+	w.wake();
+	assert.equal(requests[0]!.aborted, false);
+	w.open();
+	assert.equal(requests[0]!.aborted, true);
+	await reader.until(() => reader.error !== null);
+	const fresh = new Guest();
+	w.card.connect({ host: "192.0.2.1", port: 22 }, fresh);
+	await fresh.until(() => fresh.error !== null);
+	assert.equal(w.connections.length, 0);
+	assert.equal(requests.length, 1);
+});
+
 test("Linux keeps its relay and its open connections until its next start", { timeout: 10_000 }, async t => {
 	const w = routeWorker();
 	t.after(() => w.close());

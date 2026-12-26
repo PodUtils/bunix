@@ -11,8 +11,9 @@ machine. To apply it now, save your work, choose **Restart Linux now**, and
 confirm. Restart closes your programs.
 
 The new machine opens a new network card. The worker discards frames queued
-on the old message port. It cancels pending DNS lookups and forward relay
-connections that were opening on that card. The new card can use the freed
+on the old message port. It cancels pending DNS lookups, requests for the
+site relay list, and forward relay connections that were opening on that
+card. The new card can use the freed
 browser connections. On return in another tab, a Linux program waiting for
 a reply on an old connection can still wait until its own timeout.
 

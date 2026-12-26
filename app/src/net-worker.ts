@@ -56,7 +56,7 @@ let direct: ReturnType<typeof directFetch> | null = null, wake: (() => void) | u
 let refused: Refused | null = null, names: boolean | null = null;
 let received = 0, sent = 0, last = "";
 
-let dns: AbortController | undefined;
+let cardLifetime: AbortController | undefined;
 let pending = false;
 
 function changed(): void {
@@ -81,11 +81,11 @@ function resolver(signal: AbortSignal): Transport["resolve"] {
 }
 
 /** The relays that this browser can use. */
-function relays({ relay, file }: Road, resolve: Transport["resolve"]): Uplink[] {
+function relays({ relay, file }: Road, resolve: Transport["resolve"], signal: AbortSignal): Uplink[] {
 	const list: Uplink[] = [];
 	if (relay.length) list.push({ name: "own", transport: wisp({ client: (servers) => wispBackend(servers as string | string[]), servers: relay, resolve }) });
 	if (file && canForward()) {
-		const { hosts, token } = relayTokens(file);
+		const { hosts, token } = relayTokens(file, { signal });
 		// The page supplies this file only when the site settings apply.
 		list.push({ name: "site", tier: 1, transport: forward({ hosts, token, resolve }) });
 	}
@@ -97,16 +97,16 @@ function openRoad(r: Road): void {
 	const s = net?.stats();
 	received += (s?.received ?? 0) + (direct?.direct.bytes ?? 0);
 	sent += s?.sent ?? 0;
-	dns?.abort(new NetError("ECONNRESET", "the network is closed", "closed"));
-	dns = new AbortController();
-	const resolve = resolver(dns.signal);
+	cardLifetime?.abort(new NetError("ECONNRESET", "the network is closed", "closed"));
+	cardLifetime = new AbortController();
+	const resolve = resolver(cardLifetime.signal);
 	// NetStack.close() leaves its backend usable. End it while the old card can still send resets.
 	direct?.close?.();
 	peer?.close();
 	peer = null;
 	link?.card.close?.();
 	names = refused = null;
-	const list = relays(r, resolve), all = list.length ? uplinks(list) : null;
+	const list = relays(r, resolve, cardLifetime.signal), all = list.length ? uplinks(list) : null;
 	state = all && all.state;
 	if (all) all.onState = changed;
 	// Without a relay each connection must fail with its true reason.

@@ -126,6 +126,8 @@ export class Steps {
 
 export interface Action {
 	text: string;
+	/** The next report clears this notice. */
+	keepOpen?: boolean;
 	run: () => unknown;
 }
 
@@ -138,7 +140,7 @@ export function notice(id: string, text: string, actions: Action[] = [], closeTe
 	el("notice").dataset.id = id;
 	el("notice-text").textContent = text;
 	const button = (a: Action) => make("button", a.text, { onclick: () => {
-		dropNotice(id);
+		if (!a.keepOpen) dropNotice(id);
 		void a.run();
 	} });
 	el("notice-buttons").replaceChildren(...actions.map(button), ...(closeText ? [button({ text: closeText, run: () => {} })] : []));

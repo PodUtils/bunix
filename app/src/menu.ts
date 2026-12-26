@@ -192,7 +192,7 @@ export class Menu {
 			if (r.type === "error") notice("disk", words.diskError, [{ text: words.saveFile, run: () => this.do("save") }]);
 			else if (r.type === "space") {
 				if (r.state === "ok") dropNotice("space");
-				else notice("space", r.state === "low" ? words.low : words.stalled, r.state === "low" ? [] : [{ text: words.tryAgain, run: () => disk.retry() }], r.state === "low" ? "Close" : "");
+				else notice("space", r.state === "low" ? words.low : words.stalled, r.state === "low" ? [] : [{ text: words.tryAgain, keepOpen: true, run: () => disk.retry() }], r.state === "low" ? "Close" : "");
 			}
 		};
 		let busySince = 0, wanted = false;

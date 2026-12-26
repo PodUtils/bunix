@@ -107,6 +107,9 @@ async function full(x: Bench, cuts = 0) {
 		await t.waitFor("document.getElementById('notice').dataset.id === 'space' && document.getElementById('notice-buttons').innerText.includes('Try again')", 240_000);
 		x.note("the disk reported no space during the removal");
 		if (i === cuts) {
+			await t.p.click(prompt("Try again"));
+			await sleep(1000);
+			x.eq(await t.p.evaluate("!!document.querySelector('#notice:not([hidden])[data-id=space]')"), true, "the stalled disk still has a retry button");
 			await cdp.send("Storage.overrideQuotaForOrigin", { origin });
 			await t.p.click(prompt("Try again"));
 		} else {

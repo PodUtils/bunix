@@ -269,6 +269,17 @@ const EN = {
 		stayed: (what: string) => `Still in Linux, because you installed them yourself: ${what}.`,
 		noRecord: "The programs that came with the desktop are still in Linux, because it has no record of which ones they were.",
 		goOn: "Continue",
+		repairing: "Linux is repairing a program change that was interrupted. This can take a minute or two.",
+		leftovers: (n: number, what: string) => `A removal of programs was interrupted earlier. ${n === 1 ? "One package of it is" : `${n} packages of it are`} still in Linux: ${what}.`,
+		more: (n: number) => `${n} more`,
+		finish: "Finish removing",
+		keepThem: "Keep them",
+		busy: (who: string) => `Another program in Linux is installing or removing software (${who}). This page waits until it is done. Finish it in the terminal.`,
+		halfBefore: (what: string) => `Linux has a package that isn't set up completely: ${what}. If this doesn't work, that can be why. In the terminal, "sudo dpkg --configure -a" says what is wrong.`,
+		unfinished: (what: string) => `Still not finished: ${what}.`,
+		broken: (what: string) => `Not set up completely in Linux: ${what}.`,
+		notDone: "Program changes are not finished",
+		notDoneLead: "Some packages are still unfinished. You can go back to Linux, and continue later.",
 	},
 
 	home: {

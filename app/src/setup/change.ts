@@ -23,6 +23,8 @@ export interface Change {
 	stayed?: string[];
 	/** The work was cut because this Linux moved to another tab. */
 	moved?: boolean;
+	/** Remove what earlier removals that were cut have left. */
+	leftovers?: boolean;
 }
 
 export function planChange(all: Record<string, Feature>, has: string[], wants: string[]): Change {
@@ -55,12 +57,23 @@ export interface ChangeOptions {
 	file: (part: string) => Promise<Uint8Array>;
 	/** The desktop package of the release, for `update`. */
 	desktop?: Feature;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "install" | "update">;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "install" | "update"> & Partial<Pick<SetupOps, "heal" | "left" | "settle" | "unfinished">>;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
 
-export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[]; kept?: string[]; stayed?: string[] }> {
+export interface Changed {
+	left: string[];
+	failed: string[];
+	kept?: string[];
+	stayed?: string[];
+	/** Packages of this change that are not finished. The change stays in the record, and can go on. */
+	unfinished?: string[];
+	/** Other packages that are not set up completely. */
+	broken?: string[];
+}
+
+export async function runChange(o: ChangeOptions, change: Change): Promise<Changed> {
 	const { system, view, stop, pause } = o, all = system.features ?? {};
 	const machine = () => {
 		const m = o.machine();
@@ -74,7 +87,10 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const patient = <T>(what: string, fn: () => Promise<T>, id: string | null, tested = false) => patiently({ view, stop, pause, what, tested }, fn, id);
 	const keep = (x: Partial<MachineRecord>) => patient("save program choices", () => o.set(x), null);
 	const { moved: _, ...plan } = change;
-	let pending: Change = plan;
+	// This change was begun before and cut. It is finished from its own record:
+	// a program that is half removed is not "there" any more, and still has to go.
+	const resumed = !!o.record().change;
+	let pending: Change = { ...plan, ...(resumed && plan.remove.length ? { leftovers: true } : {}) };
 	await keep({ change: pending });
 	const of = change.add.length + change.remove.length + (change.update ? 1 : 0);
 	let n = 0;
@@ -122,17 +138,28 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	};
 	const order = async (program: string[] | undefined, id: string): Promise<boolean> =>
 		!program || changeGuest("switch a program", id, () => ops.order(program));
+	if (resumed && ops.heal) await ops.heal().catch((e: Error) => view.log(`programs: ${e.message}`));
 	for (const id of change.remove) {
 		n++;
 		const installed = has();
 		let features = installed;
-		if (installed.includes(id) && all[id] && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
+		if ((resumed || installed.includes(id)) && all[id] && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
 			show(id, "remove");
 			if (await off(id)) features = installed.filter((x) => x !== id);
+			else if (!installed.includes(id)) features = [...installed, id];
 		}
 		if (features.includes(id)) kept.push(id);
 		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept], ...(stayed.length ? { stayed: [...stayed] } : {}) };
 		await keep({ features, change: pending });
+	}
+	// A cut can leave parts that no program names: the history of apt has them.
+	if (change.leftovers || resumed && change.remove.length) {
+		await patient("remove what a cut left", async () => {
+			const m = machine(), there = await ops.left?.() ?? [];
+			if (there.length) stayed.push(...(await ops.run("remove", there, part))?.stayed ?? []);
+			await ops.settle?.();
+			if (!await m.sync()) throw new CodedError("disk-failed", "the guest disk has not finished writing");
+		}, null);
 	}
 	if (change.update) {
 		n++;
@@ -164,7 +191,14 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		pending = { ...pending, add: pending.add.slice(1), testing: undefined, left: [...left], failed: [...failed] };
 		await keep({ change: pending });
 	}
-	await keep({ change: undefined });
+	// "Finished" is what the package manager shows, and nothing less.
+	const half = await ops.unfinished?.().catch((e: Error) => (view.log(`programs: ${e.message}`), [])) ?? [];
+	const ours = new Set([...change.add, ...change.remove].flatMap((id) => all[id]?.packages ?? []));
+	const taking = change.remove.length > 0 || !!change.leftovers;
+	const unfinished = half.filter((p) => ours.has(p.name) || taking && p.removal).map((p) => p.name);
+	const broken = half.map((p) => p.name).filter((name) => !unfinished.includes(name));
+	// What the user chose to keep or to leave out is not asked again.
+	await keep({ change: unfinished.length && !kept.length && !left.length ? { ...pending, leftovers: true } : undefined });
 	view.part(1);
-	return { left, failed, ...(kept.length ? { kept } : {}), ...(stayed.length ? { stayed } : {}) };
+	return { left, failed, ...(kept.length ? { kept } : {}), ...(stayed.length ? { stayed } : {}), ...(unfinished.length ? { unfinished } : {}), ...(broken.length ? { broken } : {}) };
 }

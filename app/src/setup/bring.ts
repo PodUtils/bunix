@@ -21,7 +21,7 @@ export class LinuxSpaceError extends CodedError {
 	}
 }
 
-const HAD = "dpkg-query -W -f '${db:Status-Abbrev} ${Package}\\n' | awk '$1 ~ /^.i/ { print $2 }' | LC_ALL=C sort -u";
+const HAD = "dpkg-query -W -f '${db:Status-Abbrev} ${Package}\\n' | awk '$1 ~ /^[ih]i/ { print $2 }' | LC_ALL=C sort -u";
 /** What was there before our package and what it needs came. Written once, before the first of them. */
 const BEFORE = `mkdir -p ${DIR} && [ -e ${DIR}/had ] || { ${HAD} >${DIR}/had.new && mv ${DIR}/had.new ${DIR}/had; }`;
 const PUT = `[ "$2" != 0 ] || : >${DIR}/package.new
@@ -45,6 +45,8 @@ if [ -s ${DIR}/package.deb ]; then
 	esac
 fi
 [ -z "$(ls /var/lib/dpkg/updates)$(dpkg --audit)" ] || dpkg --force-confold --force-confdef --configure -a`;
+/** Our package is not known to apt at all any more: what only it needed still goes. */
+export const AUTOREMOVE = `export LC_ALL=C DEBIAN_FRONTEND=noninteractive; apt-get -y -q --auto-remove purge -o DPkg::Lock::Timeout=300`;
 /**
  * apt installs our file and what it needs in one step, so that only our
  * package is a choice of the user in apt, and what comes for it is not. What
@@ -63,7 +65,7 @@ n=$(stat -f -c '%a %S' /)
 free=$((\${n% *} * (\${n#* } / 1024)))
 [ $((need + need / 20 + 1024)) -le "$free" ] || { echo "No space left: the packages need $need KiB on the disk, and $free KiB are free." >&2; exit 1; }
 R
-a() { apt-get -y -q --no-install-recommends -o APT::Status-Fd=3 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 \\
+a() { apt-get -y -q --no-install-recommends -o APT::Status-Fd=3 --no-remove -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 \\
 	-o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef \\
 	-o DPkg::Pre-Install-Pkgs::="sh ${DIR}/room" install ./package.deb 3>&1; }
 # The lists of the image can be older than the archive. What apt says is kept in memory: the disk can be full.
@@ -88,7 +90,9 @@ export LC_ALL=C
 mkdir -p /var/lib/bunix && cd /var/lib/bunix
 # An earlier try.
 [ ! -s desktop-keep ] || xargs apt-mark auto <desktop-keep >/dev/null
-apt-get -s --auto-remove remove bunix-desktop >desktop-plan
+# A cut can have taken it away wholly, and apt has no other source for its name.
+p=bunix-desktop; dpkg-query -W $p >/dev/null 2>&1 || p=
+apt-get -s --auto-remove remove $p >desktop-plan
 awk '$1 == "Remv" { print $2 }' desktop-plan | sed 's/:.*//' | grep -vx bunix-desktop | sort -u >desktop-plan.names || :
 touch desktop-brought.sorted; [ ! -e desktop-brought ] || sort -u desktop-brought >desktop-brought.sorted
 [ -e desktop-brought ] || : >desktop-brought.sorted

@@ -10,7 +10,8 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { before, bring, desktopVersion, free, heal, INSTALL, keep, LinuxSpaceError, newer } from "./bring.ts";
+import { AUTOREMOVE, before, bring, desktopVersion, free, heal, INSTALL, keep, LinuxSpaceError, newer } from "./bring.ts";
+import { leftovers, settle, unfinished } from "./left.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -184,15 +185,40 @@ export class SetupOps {
 	/** `limit` is the longest silence. A working package manager may take minutes. */
 	async run(op: SetupOp, args: string[], on: (part: number) => void = () => {}): Promise<SetupAnswer> {
 		if (op !== "remove" || !args.includes("bunix-desktop")) return this.#run(op, args, on);
-		await this.#asked(args);
+		const gone = !(await this.#machine().exec({ file: "/usr/bin/dpkg-query", args: ["-W", "bunix-desktop"], timeout: 60_000 })).stdout.trim();
+		if (!gone) await this.#asked(args);
 		await keep(this.#machine());
 		let answer: SetupAnswer, stayed: string[] = [];
 		try {
-			answer = await this.#run(op, args, on);
+			answer = gone ? await this.#autoremove(op) : await this.#run(op, args, on);
 		} finally {
 			stayed = await free(this.#machine()).catch(() => []);
 		}
 		return { ...answer, stayed };
+	}
+
+	async #autoremove(op: SetupOp): Promise<SetupAnswer> {
+		const end = await stream(this.#machine(), { file: "/bin/sh", args: ["-c", AUTOREMOVE], silence: (this.#agent.limits.remove ?? 600) * 1000 }, (_, s) => this.onLine(s));
+		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", `the removal of what is left ended with ${end.code ?? "a signal"}`);
+		return { op, ok: true, ms: 0, faults: [] };
+	}
+
+	/** What a cut leaves unfinished is set up, before anything else. */
+	async heal(): Promise<void> {
+		await heal(this.#machine());
+	}
+
+	/** What cut removals of this page have left (left.ts). */
+	left(): Promise<string[]> {
+		return leftovers(this.#machine());
+	}
+
+	settle(): Promise<void> {
+		return settle(this.#machine());
+	}
+
+	unfinished(): Promise<{ name: string; removal: boolean }[]> {
+		return unfinished(this.#machine());
 	}
 
 	/** Before a removal: does a program that the user installed by hand need one of these? */

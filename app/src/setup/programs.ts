@@ -17,6 +17,7 @@ import { chooser } from "./choose.ts";
 import { SetupOps } from "./guest.ts";
 import { desktopVersion, heal } from "./bring.ts";
 import { changes, look, type Here } from "./here.ts";
+import { busy, leftovers, settle, unfinished, whole } from "./left.ts";
 import { featureWords, list, systemWords, text } from "./words.ts";
 import { DARK, packageFile } from "./work.ts";
 import { dropNotice, el, notice, show } from "../ui.ts";
@@ -47,7 +48,8 @@ export class Programs {
 		// What the release of this Linux does not know stays in its record as it is.
 		const all = session.system.features ?? {}, has = [...was.filter((id) => !Object.hasOwn(all, id)), ...here.has];
 		const same = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
-		if (session.state !== "gone" && !same(singles(here.all, was), singles(here.all, has))) {
+		// While a change is not finished, the record is its plan: nothing is taken out of it.
+		if (session.state !== "gone" && !session.record.change && !same(singles(here.all, was), singles(here.all, has))) {
 			app.note(`programs: the record had ${was.join(", ") || "nothing"}, and Linux has ${has.join(", ") || "nothing"}`);
 			await session.set({ features: has });
 			if (app.session === session) app.record = session.record;
@@ -61,9 +63,16 @@ export class Programs {
 		roomOf(session);
 		const { change, features = [] } = session.record, { features: all = {}, layered = [] } = session.system;
 		// Linux is in order again before the user does anything, also when they never go on with the change.
-		if (change && session.machine) await heal(session.machine).catch((e: Error) => this.app.note(`programs: ${e.message}`));
+		if (change && session.machine) {
+			// This can take a minute or more: say it first.
+			notice("programs", text.programs.repairing);
+			await heal(session.machine).catch((e: Error) => this.app.note(`programs: ${e.message}`));
+			if (this.app.session !== session) return;
+		}
 		if (change) return notice("programs", change.moved ? text.programs.moved : text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
 		if (!this.can) return;
+		await this.#follow(session).catch((e: Error) => this.app.note(`programs: ${e.message}`));
+		if (await this.#askLeftovers(session)) return;
 		const desktop = features.includes("desktop") || layered.includes("desktop");
 		if (!desktop && !features.some((id) => all[id] && !changes(all[id]) && !all[id].onBase && !layered.includes(id))) return;
 		const here = await this.#look(session), offer = here.desktop;
@@ -71,6 +80,29 @@ export class Programs {
 		if (!offer?.newer || session.record.desktopAsked === offer.feature.own!.version || this.app.session !== session || this.#stop) return;
 		await session.set({ desktopAsked: offer.feature.own!.version });
 		notice("programs", text.programs.newer(size(offer.feature.own!.size)), [{ text: text.programs.show, run: () => void this.open() }], text.programs.notNow);
+	}
+
+	/** An older release takes a desktop that came later out of the record. Linux says that it is there. */
+	async #follow(session: Session): Promise<void> {
+		const { app } = this, m = session.machine, { features = [] } = session.record;
+		if (!m || features.includes("desktop") || !session.system.features?.desktop || !await whole(m, "bunix-desktop") || this.app.session !== session) return;
+		app.note("programs: Linux has the desktop, and the record did not");
+		await session.set({ features: [...features, "desktop"] });
+		app.record = session.record;
+		app.look.machine(session.record);
+		app.desktop.reset();
+	}
+
+	/** A removal that was cut and then forgotten: the user decides about what is left. */
+	async #askLeftovers(session: Session): Promise<boolean> {
+		const m = session.machine, t = text.programs;
+		const names = m ? await leftovers(m).catch((e: Error) => (this.app.note(`programs: ${e.message}`), [])) : [];
+		if (!names.length || this.app.session !== session || this.#stop) return false;
+		notice("programs", t.leftovers(names.length, list([...names.slice(0, 6), ...(names.length > 6 ? [t.more(names.length - 6)] : [])])), [
+			{ text: t.finish, run: () => void this.run({ add: [], remove: [], leftovers: true }) },
+			{ text: t.keepThem, run: () => void settle(session.machine!).catch((e: Error) => this.app.note(`programs: ${e.message}`)) },
+		], t.notNow);
+		return true;
 	}
 
 	async open(): Promise<void> {
@@ -156,9 +188,10 @@ export class Programs {
 				notice("programs-wait", trouble.words, [{ text: "Show progress", run: () => this.open() }]);
 			}
 		};
+		const warn = h("p", { className: "test", id: "programs-warn", role: "status", hidden: true }), tellUser = (s: string) => ((warn.textContent = s), (warn.hidden = !s));
 		drawFrame(root, PAGES, "progress", {
 			title: t.working, lead: t.workingLead,
-			body: [h("div", { className: "setup-total" }, bar, now), trouble.box, says.box],
+			body: [h("div", { className: "setup-total" }, bar, now), warn, trouble.box, says.box],
 			side: [plain(t.behind, () => { this.#back(); waiting(); }, "setup-back")],
 		});
 		show("setup");
@@ -166,9 +199,16 @@ export class Programs {
 		try {
 			const { all, packageRelease, desktop: pack } = await this.#look(session);
 			stop.signal.throwIfAborted();
+			// Somebody else installs or removes: it waits for them, and says so.
+			const m = session.machine;
+			for (let who = ""; m && (who = await busy(m).catch(() => "")); await pause(3000, stop.signal)) tellUser(t.busy(who));
+			const half = m ? await unfinished(m).catch(() => []) : [];
+			// A package of the user that is not set up can stop every installation. Name it before that.
+			tellUser(half.length && !session.record.change && (change.add.length || change.update) ? t.halfBefore(list(half.map((p) => p.name))) : "");
+			const had = !!session.record.features?.includes("desktop");
 			// Only what the disk says from now on explains a fault of this change.
 			roomOf(session).take();
-			const { left, failed, kept, stayed } = await runChange({
+			const { left, failed, kept, stayed, unfinished: open, broken } = await runChange({
 				system: { ...session.system, features: { ...session.system.features, ...all } }, record: () => session.record, machine: () => session.machine, set: (x) => session.set(x), stop: stop.signal, pause,
 				desktop: pack?.feature,
 				file: (d) => packageFile(app.content, packageRelease?.parts[d] ? packageRelease : session.release, d),
@@ -185,14 +225,18 @@ export class Programs {
 			stop.signal.throwIfAborted();
 			app.record = session.record;
 			app.look.machine(session.record);
-			if (change.remove.includes("desktop") && !session.record.features?.includes("desktop")) app.desktop.reset();
+			// The button for the desktop follows at once, also when it came back in the same visit.
+			if (had !== !!session.record.features?.includes("desktop")) app.desktop.reset();
 			const names = (ids: string[]) => list(ids.map((id) => featureWords(id).title));
 			const notes = [
 				...(kept?.length ? [`Still installed: ${names(kept)}.`] : []),
 				...(stayed?.includes("?") ? [t.noRecord] : stayed?.length ? [t.stayed(list(stayed))] : []),
 				...(change.update && left.includes("desktop") ? [t.notUpdated] : left.length ? [text.ready.missing(names(left))] : []),
 				...(failed.length ? [text.ready.untested(names(failed))] : []),
+				...(open?.length ? [t.unfinished(list(open))] : []),
+				...(broken?.length ? [t.broken(list(broken))] : []),
 			];
+			const title = open?.length ? t.notDone : t.done;
 			const d = this.#screen(session), got = change.add.includes("desktop") && session.record.features?.includes("desktop") && d;
 			if (got && isDark()) await session.machine?.exec({ file: "/bin/sh", args: ["-c", DARK], user: "user", timeout: 30_000 }).catch((e: Error) => app.note(`programs: the desktop stays light: ${e.message}`));
 			// Linux gets its screen, and the memory that a desktop needs, only at a start. A newer desktop starts with it too.
@@ -205,12 +249,12 @@ export class Programs {
 				void session.restart(Math.max(session.memoryMiB, d ? d.memoryMiB : 0)).catch((e: Error) => app.note(`programs: ${e.message}`));
 			} : null;
 			drawFrame(root, PAGES, "ready", {
-				title: t.done, lead: again ? updated ? t.updatedLead : t.restartLead : t.doneLead, body: notes.map((s) => h("p", { className: "test" }, s)),
+				title, lead: open?.length ? t.notDoneLead : again ? updated ? t.updatedLead : t.restartLead : t.doneLead, body: notes.map((s) => h("p", { className: "test" }, s)),
 				main: again ? { text: updated ? t.restartOnly : t.restart, run: again } : { text: t.back, run: () => this.#back() },
 				...(again ? { side: [plain(t.later, () => (app.desktop.next(session), this.#back()), "setup-back")] } : {}),
 			});
 			if (document.body.dataset.view === "setup") root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
-			else if (document.body.dataset.view === "machine") notice("programs", [t.done, ...notes].join(" "));
+			else if (document.body.dataset.view === "machine") notice("programs", [title, ...notes].join(" "));
 		} catch (e) {
 			if (!stop.signal.aborted) throw e;
 		} finally {

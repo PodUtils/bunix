@@ -100,8 +100,10 @@ Known limits of the new desktop:
 * A Linux that an earlier version set up keeps its old desktop, also after an
   update: a pen can lose the first line, only one program at a time has sound,
   and "Screen reader" is not offered. Set up a new Linux to get the repairs.
-* A Linux with text only cannot get a desktop later. The page says so before
-  you install it. Set up another Linux with a desktop for that.
+* A Linux with text only can get a desktop later, under "Add or remove
+  programs". That needs the internet, a few minutes and one restart of Linux.
+* If the browser closes while programs are being added or removed, choose
+  "Continue" at your next visit. Linux finishes the change from where it was.
 * Look at what you typed in the first seconds after the desktop came back. While
   Linux is saved, a letter can come two times (1 of 144 lines in a test), and
   one time in our tests some letters were lost.

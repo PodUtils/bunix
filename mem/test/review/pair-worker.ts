@@ -5,6 +5,7 @@ import { Hold } from "../../../disk/src/hold.ts";
 import { Vm } from "../../src/vm.ts";
 import type { SnapMeta } from "../../src/guard.ts";
 import { SnapFile } from "../../src/snapfile.ts";
+import { FRAME_HEAD } from "../../src/codec.ts";
 import { DATA } from "../../src/snaphead.ts";
 import { traceReturnBlocks } from "./return-blocks.ts";
 import { startRetainedCopy } from "./retained-start.ts";
@@ -70,6 +71,15 @@ if (phase === "pending") {
 	};
 }
 
+let loading = false;
+if (query.has("stall-frame")) {
+	const load = SnapFile.prototype.load;
+	SnapFile.prototype.load = async function (...args) {
+		loading = true;
+		try { return await load.apply(this, args); }
+		finally { loading = false; }
+	};
+}
 const open = SnapFile.open;
 SnapFile.open = (dir, codec, wait) => open.call(SnapFile, {
 	...dir,
@@ -77,7 +87,11 @@ SnapFile.open = (dir, codec, wait) => open.call(SnapFile, {
 		const f = await dir.open(...args);
 		let last: "head" | "body" | undefined;
 		return {
-			read: f.read.bind(f), close: f.close.bind(f),
+			read(buf, opts) {
+				if (loading && opts.at >= DATA && buf.length === FRAME_HEAD) return 0;
+				return f.read(buf, opts);
+			},
+			close: f.close.bind(f),
 			getSize: f.getSize.bind(f), truncate: f.truncate.bind(f),
 			write(bytes, opts) {
 				// A cleared slot has zero magic. It does not publish a pair.

@@ -86,6 +86,10 @@ service `web-desktop-hid` makes these two for the agent, and no others
 browser makes clicks of the first touch. More than one finger needs a kernel
 with `CONFIG_HID_MULTITOUCH`. The wheel goes in steps of 1/120 click; a kernel
 without the podos patch for `kwinput` gets whole clicks, and none to the side.
+On the released GTK 3 desktop, the first wheel turn after the pointer enters
+a window can have no effect. XInput reports both wheel turns. The GTK event
+handler receives a scroll distance of zero for the first turn and one for the
+second. Run `node app/test/desktop-first-input.ts wheel` to compare them.
 
 GLX and DRI are on. Without a GPU of the page Mesa draws in software. The start
 of the desktop pays about 100 million instructions of the guest for them.

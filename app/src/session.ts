@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: 0BSD
-// The controller of one machine: the start (golden, resumed or cold), the new
-// identity of a copy, saves, sleep, a new release, and a new start after a
-// fault. It has no text for the user, and it does not know the page: host.ts
-// has what it needs of its surroundings.
+// Start, restore, copy, save and update one machine. Restart it after a fault.
+// The host interface supplies the platform. The page supplies the user messages.
 
 import { CodedError, faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
 import type { Machine } from "../../mem/src/machine.ts";

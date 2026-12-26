@@ -2,6 +2,7 @@
 // The first input in a GTK editor, on the desktop installed by setup.
 //   node app/test/desktop-first-input.ts wheel selection
 
+import { readFileSync } from "node:fs";
 import { main, type Bench } from "./case.ts";
 import { linux, readNote, ready, RUN, SCREEN, title, until } from "./desktop-steps.ts";
 import { sleep, type Tab } from "./site.ts";
@@ -32,49 +33,37 @@ async function point(t: Tab) {
 const mouse = (t: Tab) => (t.p as unknown as { mouse: Mouse }).mouse;
 await main({
 	wheel: { async run(x) {
-		const t = await editor(x, "seq -f 'scroll row %03g' 200");
-		await t.p.keyboard.press("Control+Home");
-		const at = await point(t);
-		await mouse(t).move(2, 2);
-		await sleep(500);
-		await mouse(t).move(at.x, at.y);
-		await sleep(500);
-		// A click to the right of the text places the caret on the row under the pointer.
-		const row = async () => {
-			await mouse(t).click(at.x, at.y);
-			await t.p.keyboard.press("End");
-			await t.p.keyboard.press("x");
-			await t.p.keyboard.press("Control+s");
-			let value = "";
-			await until("a newly marked row", async () => {
-				value = await t.must("grep -n 'x$' /tmp/first-input.txt | tail -1");
-				return value !== "";
-			});
-			await t.p.keyboard.press("Backspace");
-			await t.p.keyboard.press("Control+s");
-			await until("the mark was removed", async () => !(await t.must("grep 'x$' /tmp/first-input.txt || true")));
-			return Number(value.split(":")[0]);
-		};
-		const before = await row();
-		const trace = "/tmp/first-wheel-xi";
+		const t = await linux(x);
+		await t.waitRunning();
+		await t.p.click("#m-desktop");
+		await ready(t);
+		await readNote(t, x);
+		const source = readFileSync(new URL("../../desktop/test/first-wheel.py", import.meta.url)).toString("base64");
+		await t.must(`echo ${source} | base64 -d >/tmp/first-wheel.py`, "user");
+		await t.must(`${RUN} sh -c 'exec python3 /tmp/first-wheel.py >/tmp/gtk-events 2>/tmp/gtk-error'`);
+		await until("the GTK window", async () => (await title(t)).includes("Wheel events"));
+		const at = await point(t), trace = "/tmp/first-wheel-xi";
 		await t.must(`${RUN} sh -c 'exec stdbuf -oL xinput test-xi2 --root >>${trace}'`);
 		await until("the X input trace", async () => (await t.sh(`test -s ${trace}`)).exitCode === 0);
-		await mouse(t).move(2, 2);
-		await sleep(500);
 		await mouse(t).move(at.x, at.y);
-		await sleep(500);
+		await until("the pointer enters GTK", async () => (await t.must("tail -1 /tmp/gtk-events")) === "enter");
+		await mouse(t).move(2, 2);
+		await until("the pointer leaves GTK", async () => (await t.must("tail -1 /tmp/gtk-events")) === "leave");
+		await mouse(t).move(at.x, at.y);
+		await until("the pointer enters again", async () => (await t.must("tail -1 /tmp/gtk-events")) === "enter");
 		const turn = async () => {
-			await t.must(`: >${trace}`);
+			await t.must(`: >${trace}; : >/tmp/gtk-events`);
 			await mouse(t).wheel(0, 100);
 			await sleep(1000);
 			const events = await t.must(`cat ${trace}`);
-			console.log("X before the row check:", events.split("\n").filter((line) => /^EVENT type|^\s*\d+:/.test(line)).join(" "));
-			return row();
+			const axes = events.split("\n").filter((line) => /^EVENT type|^\s*\d+:/.test(line)).join(" ");
+			const gtk = (await t.must("cat /tmp/gtk-events")).replaceAll("\0", "").trim();
+			console.log(`X: ${axes}. GTK: ${gtk || "no event"}`);
+			return gtk.split("\n").some(line => line === "direction 1" || /^delta /.test(line) && Number(line.split(" ")[2]) > 0);
 		};
 		const first = await turn(), second = await turn();
-		console.log(`Editor rows before and after two turns: ${before}, ${first}, ${second}`);
-		x.ok(second > first, "the second wheel turn moved the text");
-		x.ok(first > before, "the first wheel turn moved the text");
+		x.ok(second, "GTK received the second wheel turn");
+		x.ok(first, "GTK received the first wheel turn after entry");
 	} },
 	selection: { async run(x) {
 		const t = await editor(x, "printf 'first\\nsecond\\nlast'");

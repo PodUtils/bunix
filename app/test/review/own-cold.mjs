@@ -226,7 +226,7 @@ async function cold(x, mode, choose = false) {
 }
 
 /** Repair a private volume from a backup that predates the user's file. */
-async function repairFromBackup(x, pageFault, openDialog = false, saveData = false) {
+async function repairFromBackup(x, pageFault, { openDialog = false, saveData = false } = {}) {
 	const tab = await x.tab("delete globalThis.showDirectoryPicker");
 	await tab.waitView("setup");
 	const { id, volumes } = await imported(x, tab);
@@ -356,12 +356,12 @@ const dialogSite = { first(_req, res, path) {
 } };
 
 await main({
-	"save-data-page": { run: x => repairFromBackup(x, "missing", false, true) },
-	"save-data": { options: dialogSite, run: x => repairFromBackup(x, "missing", true, true) },
-	"repair-dialog": { options: dialogSite, run: x => repairFromBackup(x, "damaged", true) },
-	"missing-dialog": { options: dialogSite, run: x => repairFromBackup(x, "missing", true) },
+	"save-data-page": { run: x => repairFromBackup(x, "missing", { saveData: true }) },
+	"save-data": { options: dialogSite, run: x => repairFromBackup(x, "missing", { openDialog: true, saveData: true }) },
+	"repair-dialog": { options: dialogSite, run: x => repairFromBackup(x, "damaged", { openDialog: true }) },
+	"missing-dialog": { options: dialogSite, run: x => repairFromBackup(x, "missing", { openDialog: true }) },
 	repair: { run: x => repairFromBackup(x) },
-	"repair-page": { run: x => repairFromBackup(x, "damaged") },
+	"repair-page": { run: x => repairFromBackup(x, "damaged", { saveData: true }) },
 	"missing-page": { run: x => repairFromBackup(x, "missing") },
 	missing: { run: x => cold(x, "missing") },
 	damaged: { run: x => cold(x, "damaged") },

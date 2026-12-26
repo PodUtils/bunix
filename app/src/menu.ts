@@ -153,8 +153,11 @@ export class Menu {
 		const saveError = el("relay-save-error");
 		saveError.hidden = true;
 		el("relay-bad").hidden = true;
-		const ways = this.app.session?.net?.ways ?? [];
-		el("relay-none").textContent = ways.length ? ways.map((w) => `${words.ways[w.name]}: ${words.wayState[w.state]}`).join(" ") : this.app.hasRelay ? "" : noRelayText(this.app.hasMirror);
+		const ways = this.app.session?.net?.ways;
+		const status = el("relay-none");
+		if (ways?.length) status.textContent = ways.map((w) => `${words.ways[w.name]}: ${words.wayState[w.state]}`).join(" ");
+		else if (ways || !this.app.hasRelay) status.textContent = noRelayText(this.app.hasMirror);
+		else status.textContent = "";
 		const save = () => {
 			saveError.hidden = true;
 			const list = relayAddresses(input.value);

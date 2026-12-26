@@ -89,6 +89,10 @@ await main({
 				await other.p.evaluate(address => localStorage.setItem("bunix.relay", JSON.stringify([address])), saved);
 				await tab.p.click("#relay-ok");
 				assert.equal(await tab.p.evaluate(() => localStorage.getItem("bunix.relay")), JSON.stringify([saved]));
+				await tab.p.click("#s-net");
+				assert.equal(await tab.p.evaluate("document.getElementById('relay').value"), saved);
+				assert.match(await tab.p.textContent("#relay-none") ?? "", /This page has no relay/);
+				await tab.p.click("#d-relay button[value=close]");
 				await other.p.evaluate(() => localStorage.setItem("bunix.relay", "{"));
 				await tab.p.click("#s-net");
 				assert.equal(await tab.p.evaluate("document.getElementById('relay-read-error').getClientRects().length > 0"), true);

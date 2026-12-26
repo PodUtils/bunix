@@ -60,6 +60,11 @@ export class Saver {
 		this.#readyAt = 0;
 		this.#plan.started();
 	}
+	/** The page ends, and that save is made for it. If the user stays after all, what comes next makes it old, and the page can end again soon: the next save is due as early as the first one. */
+	ending(): void {
+		this.#stood = false;
+		this.#plan.started();
+	}
 	/** The boot ends with this answer of the guest. */
 	async ready<T>(answer: Promise<T>): Promise<T> {
 		const r = await answer;
@@ -142,7 +147,9 @@ export class Saver {
 				return bytes;
 			} catch (e) {
 				// Something needed the guest during the save, or it has work that must go on. That is no fault, and the next quiet moment is soon.
-				if (!NO_FAULT.includes(faultOf(e).code)) this.#plan.wrote(null);
+				const { code } = faultOf(e);
+				if (code === "state") this.#plan.refused();
+				else if (!NO_FAULT.includes(code)) this.#plan.wrote(null);
 				throw e;
 			}
 		});

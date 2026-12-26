@@ -420,7 +420,7 @@ export class Session extends EventTarget {
 		// Its owner saves it, or it is not worth a save: nobody has to wait.
 		if (this.o.auto === false) return true;
 		// Also while it opens or wakes, but the first start of a machine has nothing to save yet.
-		return !!this.machine && !(this.#fresh && this.state === "starting") && this.system.abilities.includes("save") && this.machine.saveNow(ms);
+		return !!this.machine && !(this.#fresh && this.state === "starting") && this.system.abilities.includes("save") && (this.#saver.ending(), this.machine.saveNow(ms));
 	}
 
 	/** Write the machine to a file, while it runs. False: the guest could not write its newest changes to its disk first. A drive with a fault needs the file most. */

@@ -303,8 +303,12 @@ await main({
 		x.b.stays = false;
 		// Between two workers the machine is saved already, and the next worker waits until the page goes on.
 		const between = await t.p.evaluate(`(async () => {
-			const m = bunix.session.machine, at = (s) => new Promise((go) => { const look = () => m.state === s && (m.removeEventListener("state", look), go()); m.addEventListener("state", look); look(); });
-			const renew = bunix.session.keep("renew");
+			const m = bunix.session.machine, at = (s) => new Promise((go, no) => { const look = () => m.state === s && (m.removeEventListener("state", look), go()); m.addEventListener("state", look); setTimeout(() => no(new Error("never " + s + " in 60 s, now " + m.state + ", refused " + refused + " times " + why)), 60_000); look(); });
+			let refused = 0, why = "";
+			// If Linux answered before the save of the question began, that save still runs, and the page refuses a second one. It says so, and asks again.
+			const renew = (async () => { for (;;) try { return await bunix.session.keep("renew"); } catch (e) { why = e.message; if (e.code !== "state" || ++refused > 100) throw e; await new Promise((go) => setTimeout(go, 100)); } })();
+			renew.catch(() => {});
+			// Nothing may come between this moment and the next line: the page goes on to the next worker at once.
 			await at("suspended");
 			const saved = m.saveNow(900);
 			await new Promise((go) => setTimeout(go, 1500));
@@ -314,12 +318,21 @@ await main({
 			bunix.session.write("Q=late\\n");
 			const again = m.saveNow(900);
 			m.goOn();
-			await renew;
-			return [saved, state, again, m.state];
-		})()`);
+			await Promise.race([renew, new Promise((_, no) => setTimeout(() => no(new Error("no new worker in 60 s, now " + m.state)), 60_000))]);
+			return [saved, state, again, m.state, refused];
+		})()`) as unknown[];
+		x.note(`a new worker right after "Stay" was refused ${between.pop()} times`);
 		x.eq(between, [true, "suspended", false, "running"], "the end of the page between two workers");
 		await t.type("echo q$Q");
 		await t.waitText(/\nqlate\n/);
+		// The user stays and works on, and the page asks for a save while the one of the question still runs. That one is refused, and the
+		// next must come soon: a browser that ends suddenly before it loses the programs.
+		const code = await t.p.evaluate(`(async () => { const m = bunix.session.machine; m.saveNow(0); m.goOn(); return await bunix.session.keep("park").then(() => "none", (e) => e.code); })()`), t1 = Date.now();
+		await t.type("W=works; echo w$W");
+		await t.waitText(/\nwworks\n/);
+		await t.waitFor("bunix.session.machine.state === 'parked'", 40_000);
+		x.note(`after "Stay" and a save that came too early (${code}), the next whole save was there after ${Date.now() - t1} ms`);
+		x.ok(Date.now() - t1 < 8000, "a save soon after the user stays");
 		// It writes to the disk all the time. So a guest that runs for a moment after the last save makes that save useless.
 		await t.type("(while :; do date >>~/beat; sync; done) & sleep 1; echo beats");
 		await t.waitText(/\nbeats\n/);

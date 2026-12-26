@@ -617,3 +617,23 @@ process set gives a null total. The two offset ranges bound each counter read
 relative to its paint or click clock. The CPU count cannot assign time to one
 guest function. Use the separate instruction profile for guest code coverage.
 The stock score and paired comparison commands turn this observation off.
+
+For a Linux diagnostic in a private cgroup v2 box, set
+`FIREFOX_BOX_CPU=1`. The runner reads cpu.stat and cpu.pressure between
+the two browser clock reads of each renderer sample. Each cpuPhase row
+includes the whole box's CPU use, throttle time, throttled period count
+and CPU pressure (some). Time counters use microseconds. Pressure counts
+time when at least one runnable task waits for a CPU. Throttle time can
+include several CPUs. These counters overlap. They cannot give the
+exclusive wait of the Firefox process. The scored runs disable this probe.
+
+The diagnostic worker measures successful decompressions of compressed
+writable-disk blocks. Run `python3 aot/test/firefox-costs.py LOG --view unpack`
+to see call counts, input bytes, output bytes and elapsed time. EROFS and
+archive work inside the guest is outside this counter.
+
+For the three-visit main stock control, put `# CPUS=0.50` or `# CPUS=1.0`
+on the first line of the order. Print `cat /sys/fs/cgroup/cpu.max`. Set
+`FIREFOX_CPU_PERCENT` to 50 or 100 and run
+`sh aot/test/firefox-stock.sh linux 1`. Check both CPU observations
+and the final exit status.

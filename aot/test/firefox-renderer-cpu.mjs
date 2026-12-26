@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: 0BSD
 // The guest worker runs in a Chromium renderer. Count CPU across its threads.
-export async function rendererSample(session, page) {
+import { boxCpuChange } from './firefox-box-cpu.mjs';
+
+export async function rendererSample(session, page, sampleBox) {
   const askedAt = await page.evaluate('performance.now()');
   const {processInfo} = await session.send('SystemInfo.getProcessInfo');
+  const box = sampleBox?.();
   const receivedAt = await page.evaluate('performance.now()');
   const renderers = new Map();
   for (const {id, type, cpuTime} of processInfo) {
@@ -12,7 +15,7 @@ export async function rendererSample(session, page) {
     renderers.set(id, cpuTime);
   }
   if (!renderers.size) throw Error('missing renderer CPU sample');
-  return {askedAt, receivedAt, renderers};
+  return {askedAt, receivedAt, renderers, box};
 }
 
 export function rendererInterval(before, after, start, end) {
@@ -26,7 +29,8 @@ export function rendererInterval(before, after, start, end) {
     else if (cpu < prior) throw Error('renderer CPU time decreased');
     else seconds += cpu - prior;
   }
-  return {elapsedMs: end - start, rendererCpuMs: changed ? null : Math.round(seconds * 1000),
+  if (Boolean(before.box) !== Boolean(after.box)) throw Error('missing cgroup CPU sample');
+  return {...(before.box && {boxCpu: boxCpuChange(before.box, after.box)}), elapsedMs: end - start, rendererCpuMs: changed ? null : Math.round(seconds * 1000),
     changed, beforeRenderers: before.renderers.size, afterRenderers: after.renderers.size,
     startOffsetMs: [before.askedAt - start, before.receivedAt - start],
     endOffsetMs: [after.askedAt - end, after.receivedAt - end]};

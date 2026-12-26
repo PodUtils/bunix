@@ -26,3 +26,10 @@ assert.throws(() => rendererInterval(b, a, 25, 300), /interval/);
 const lower = await sample([306, 307], renderer(2, 7));
 assert.throws(() => rendererInterval(a, lower, 25, 300), /decreased/);
 console.log('Renderer CPU sums, clock offsets and process changes passed.');
+const before = {...a, box: {usageUs: 5, throttledUs: 2, throttledPeriods: 1, pressureUs: 2}};
+const after = {...b, box: {usageUs: 12, throttledUs: 6, throttledPeriods: 3, pressureUs: 10}};
+assert.deepEqual(rendererInterval(before, after, 25, 300).boxCpu,
+  {usageUs: 7, throttledUs: 4, throttledPeriods: 2, pressureUs: 8});
+assert.throws(() => rendererInterval(before, b, 25, 300), /missing cgroup/);
+assert.throws(() => rendererInterval(before, {...after, box: {...after.box, usageUs: 4}}, 25, 300), /decreased/);
+console.log('Box CPU use, pressure and throttling deltas passed.');

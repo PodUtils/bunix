@@ -39,6 +39,17 @@ class FirefoxCosts(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 list(reader["image_costs"](row))
 
+    def test_unpack_costs(self):
+        for key, n in (("before", 1), ("atWindow", 3), ("after", 3)):
+            self.row[key]["diagnostic"] = dict(diskUnpackCalls=n, diskPackedBytes=16*n,
+                                               diskUnpackedBytes=4096*n, diskUnpackMs=n/4)
+        rows = list(reader["unpack_costs"](self.row))
+        self.assertEqual(rows[0][4:], ["2", "32", "8192", "0.500"])
+        self.assertEqual(rows[1][4:], ["0", "0", "0", "0.000"])
+        del self.row["after"]["diagnostic"]["diskPackedBytes"]
+        with self.assertRaises(ValueError):
+            list(reader["unpack_costs"](self.row))
+
     def test_guest_counters(self):
         self.row["before"].update(guestNetBytes=[1, 2], profileRegistry="unobserved")
         self.row["after"].update(guestNetBytes=[13, 7], profileRegistry="present")

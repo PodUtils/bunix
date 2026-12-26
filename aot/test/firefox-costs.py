@@ -119,6 +119,18 @@ def image_costs(row):
                    *(str(change(a, b, k)) for k in ("ramBytesRead", "diskBytes", "netBytes"))]
 
 
+def unpack_costs(row):
+    for interval, _, _, first, last in intervals(row):
+        if last is None:
+            continue
+        a, b = first["diagnostic"], last["diagnostic"]
+        fields = ("diskUnpackCalls", "diskPackedBytes", "diskUnpackedBytes", "diskUnpackMs")
+        if any(not s or not all(k in s for k in fields) for s in (a, b)):
+            raise ValueError("the worker did not measure disk decompression")
+        yield [row["trial"], str(row["round"]), row["phase"], interval,
+               *(str(change(a, b, k)) for k in fields[:-1]), f'{change(a, b, fields[-1]):.3f}']
+
+
 def guest_costs(row):
     first, last = row["before"], row["after"]
     for sample in (first, last):
@@ -137,9 +149,9 @@ def guest_costs(row):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
-    parser.add_argument("--view", choices=("costs", "images", "guest"), default="costs")
+    parser.add_argument("--view", choices=("costs", "images", "guest", "unpack"), default="costs")
     args = parser.parse_args()
-    reader = {"costs": costs, "images": image_costs, "guest": guest_costs}[args.view]
+    reader = {"costs": costs, "images": image_costs, "guest": guest_costs, "unpack": unpack_costs}[args.view]
     rows = []
     with args.log.open() as lines:
         for line in lines:
@@ -159,6 +171,7 @@ def main():
                   "Data flushes", "Data busy ms"],
         "images": ["Interval", "Image SHA-256", "Guest read calls", "Synchronous read ms",
                    "Read from RAM (bytes)", "Read from disk (bytes)", "Fetched (bytes)"],
+        "unpack": ["Interval", "Disk unpack calls", "Compressed bytes", "Output bytes", "Disk unpack ms"],
         "guest": ["Received bytes", "Sent bytes", "Profile before click", "Profile after page"],
     }
     columns = ["Trial", "Round", "Launch", *headings[args.view]]

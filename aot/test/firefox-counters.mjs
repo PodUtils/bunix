@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // Add launch counters to a diagnostic VM.
 import { CachedImage } from '../../mem/src/image.ts';
+import { diskUnpackStats } from './firefox-unpack.mjs';
 import { observeDataDisk } from './firefox-data-io.mjs';
 import { Vm } from '../../mem/src/vm.ts';
 
@@ -54,7 +55,7 @@ Vm.prototype.stats = function () {
       diskBytes, netBytes, ramBytesRead: ramHits};
   });
   return {...base, firefoxImages, firefox: {
-    ...diskCounters.get(this)?.(),
+    ...diskCounters.get(this)?.(), ...diskUnpackStats(),
     jitCompileMs: jit.compileMs, jitCompiled: jit.compiled, packInsns: packs.insns,
     packActive: packs.active, packErrors: packs.errors.length, kernelIdleMs, imageReadPendingMs: waitedMs + (waiting ? performance.now() - since : 0),
   }};

@@ -290,3 +290,19 @@ test("an answer that does not end is left when it is longer than the part", asyn
 	assert.ok(await c.has(p));
 	assert.ok(sent < p.bytes * p.files.length + 10_000, `${sent} bytes of ${p.bytes}`);
 });
+
+test("a damaged package gets one fresh copy before setup asks the user", async () => {
+	const file = "desktop.deb", good = new Uint8Array([1, 2, 3]);
+	const digest = await partDigest([[file, good.buffer]]);
+	for (const bad of [good.slice(0, 2), new Uint8Array([1, 0, 3])]) {
+		const requests: RequestCache[] = [];
+		const c = new Content({ page: PAGE, caches: new MemCaches(), pauses: [0, 0], fetch: async (_, init) => {
+			requests.push(init!.cache!);
+			return new Response(bad);
+		} });
+		const p = { role: "package" as const, need: "demand" as const, bytes: good.length, files: [file], digest };
+		await assert.rejects(c.bytes(p, file), { code: "content-damaged" });
+		assert.deepEqual(requests, ["force-cache", "reload"]);
+		assert.equal(await c.kept(digest, file), undefined);
+	}
+});

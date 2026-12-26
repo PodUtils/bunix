@@ -210,6 +210,7 @@ const EN = {
 		offline: "You're offline. Setup has kept your files and progress. It will continue when you're back online.",
 		slow: "The site isn't responding. Setup has kept your files and progress. It will try again on its own.",
 		shared: "Another tab is downloading the same files. Setup continues here when they're ready.",
+		damaged: "The downloaded file is damaged or incomplete. Setup could not use it. Choose \"Try again\" to download it again.",
 		gaveUp: "The site isn't responding. Setup has kept your files and progress. Choose \"Try again\" when you're ready, or close this tab and come back later.",
 		storeFull: "This browser can't give this site any more room, so setup is waiting. Free up space on the drive of this PC, or delete a copy of Linux on this site that you don't need, then choose \"Try again\".",
 		full: "This browser couldn't save any more Linux files. Free up space on the drive, then choose \"Try again\". Setup will pick up where it left off.",

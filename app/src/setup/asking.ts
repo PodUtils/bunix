@@ -53,7 +53,7 @@ export class Messages {
 }
 
 const say = (f: Fault): string => ({
-	"content-offline": navigator.onLine ? text.trouble.slow : text.trouble.offline, "content-missing": text.trouble.slow, "content-damaged": text.trouble.slow, "disk-in-use": text.trouble.shared, "disk-full": text.trouble.full,
+	"content-offline": navigator.onLine ? text.trouble.slow : text.trouble.offline, "content-missing": text.trouble.slow, "content-damaged": text.trouble.damaged, "disk-in-use": text.trouble.shared, "disk-full": text.trouble.full,
 } as Partial<Record<Fault["code"], string>>)[f.code] ?? text.trouble.other;
 
 /** The questions of patiently(), on a page. */
@@ -79,6 +79,7 @@ export function asking(show: (x: Trouble | null) => void, line: (s: string) => v
 				const short = room?.()?.take();
 				reason = short === "full" ? t.noRoomHere : short === "reached" ? t.atLimit : t.guestFull;
 			}
+			else if (f.code === "content-damaged") reason = t.damaged;
 			else if (PASSES.includes(f.code)) reason = t.gaveUp;
 			else if (!full && operation === "update the desktop") reason = t.update;
 			else if (!full && id) {

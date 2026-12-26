@@ -32,7 +32,7 @@ export interface Patience {
 }
 
 /** Faults that pass without the user: the line, or a server. */
-export const PASSES: Code[] = ["content-offline", "content-missing", "content-damaged"];
+export const PASSES: Code[] = ["content-offline", "content-missing"];
 /** A server that answers, and says each time that it does not have the file or sends wrong bytes: after this many times the user must know. */
 const WAITS = 8, TRIES = 3;
 
@@ -60,7 +60,7 @@ export async function patiently<T>({ view, stop, pause, what, tested }: Patience
 			}
 			const { steps, needed, inLinux } = e as Refused;
 			// A full drive does not get better by itself, and a program that others need stays needed.
-			if (f.code !== "disk-full" && !needed?.length && !PASSES.includes(f.code) && tries++ < TRIES) {
+			if (f.code !== "content-damaged" && f.code !== "disk-full" && !needed?.length && !PASSES.includes(f.code) && tries++ < TRIES) {
 				await pause(1000, stop);
 				continue;
 			}

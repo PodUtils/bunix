@@ -188,7 +188,7 @@ export class Content {
 	 * all are asked again after pauses that grow, but not without internet.
 	 * `once`: the caller has another way.
 	 */
-	async #from<T>(take: (place: string, init: RequestInit) => Promise<T>, once = false): Promise<T> {
+	async #from<T>(take: (place: string, init: RequestInit) => Promise<T>, once: boolean | "damaged" = false): Promise<T> {
 		if (!line.waits) heard();
 		line.loads++;
 		try {
@@ -197,7 +197,7 @@ export class Content {
 				try {
 					return await this.#round(take);
 				} catch (e) {
-					if (once) throw e;
+					if (once === true || once === "damaged" && codeOf(e) === "content-damaged") throw e;
 					if (signal.aborted) continue;
 					// A local site can answer even when the browser has no route to the internet.
 					if (i >= this.#pauses.length || e instanceof TypeError && typeof navigator === "object" && navigator.onLine === false) throw e;
@@ -316,7 +316,7 @@ export class Content {
 
 	/** All files of a part, from one place. */
 	#load(p: Named): Promise<[string, ArrayBuffer][]> {
-		return this.#from((place, init) => this.#readPart(p, (f) => this.#get(place, p.digest, f, { cache: "force-cache", ...init })));
+		return this.#from((place, init) => this.#readPart(p, (f) => this.#get(place, p.digest, f, { cache: "force-cache", ...init })), p.role === "package" && "damaged");
 	}
 
 	async #readPart(p: Named, get: (f: string) => Promise<Answer | undefined>): Promise<[string, ArrayBuffer][]> {

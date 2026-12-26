@@ -380,7 +380,7 @@ await main({
 			await desktop(m.t, x);
 			const keys = p.keyboard as typeof p.keyboard & { down(k: string): Promise<void>; up(k: string): Promise<void> };
 			const got = await events(m, "keyboard", async () => {
-				for (const full of [true, false]) {
+				for (const full of [true, false, true]) {
 					await keys.down("Control");
 					await keys.down("Alt");
 					await keys.press("Enter");
@@ -395,12 +395,15 @@ await main({
 					await other.bringToFront();
 					await until("the desktop lost focus", () => p.evaluate("!document.hasFocus()"));
 					await other.keyboard.press("KeyB");
+					await (other.keyboard as typeof keys).up("Shift");
 				} finally {
 					await other.close();
 					await p.bringToFront();
-					await keys.up("Shift");
 				}
+				// The guest must release Shift on blur before this driver sends its own release.
 				await keys.press("KeyA");
+				await keys.up("Shift");
+				x.note(await p.evaluate(FULL) ? "Full screen stayed on after focus returned." : "The browser left full screen while focus was away.");
 			});
 			const held = new Set<number>(), pressed = new Set<number>();
 			for (const event of got) {

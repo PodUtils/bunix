@@ -73,7 +73,10 @@ without it, after 3 seconds if a letter still waits for it (`#wayOut()` in
 
 The agent owns the selection of the middle button when no program has it. The
 editor asks for that text in the middle of each click, and takes keys while it
-waits (`empty-selection` in `input.ts`).
+waits (`empty-selection` in `input.ts`). If a second program owns the
+selection and is slow to reply, a letter can reach the old cursor position.
+The same fault occurs when XTEST sends the click and key inside Linux.
+Run `node app/test/desktop-first-input.ts selection` to compare both paths.
 
 Programs use XInput 2. X names the pointer `web pointer`: GTK takes a pointer
 with absolute places for a touch screen if its name does not say what it is,

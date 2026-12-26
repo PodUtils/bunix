@@ -6,6 +6,7 @@ import { resolve, join } from "node:path";
 import { chromium } from "playwright-core";
 import { listen, siteServer } from "../../../app/serve.ts";
 
+const baseline = process.argv[3] === "--before-guides";
 const root = resolve(process.argv[2]);
 const { build } = JSON.parse(await readFile(join(root, "site.json"), "utf8"));
 const archive = "/p/" + build + "/help-pages.json";
@@ -29,9 +30,9 @@ try {
 			const page = await ctx.newPage();
 			await page.goto(origin);
 			await page.locator("#setup-next").waitFor({ timeout: 60000 });
-			if (!refuse) {
+			if (!refuse || baseline) {
 				await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-				for (guideStatus of [503, 429]) {
+				for (guideStatus of baseline ? [] : [503, 429]) {
 					const guide = await ctx.newPage();
 					const response = await guide.goto(origin + "/help/saving/");
 					const ok = await guide.getByRole("heading", { name: "Save a copy and move to another PC" }).count() === 1;
@@ -49,10 +50,11 @@ try {
 			let error = "";
 			try { await back.goto(origin + "/?home&review=offline"); }
 			catch (e) { error = e.message.split("\n")[0].replace(origin, "site"); }
+			if (!error) await back.locator("#setup-next").waitFor({ timeout: 30000 });
 			const visible = await back.locator("#setup-next").isVisible();
 			console.log("Offline return. Archive fault", refuse, "welcome visible", visible, error);
-			if (!error && !visible) await back.locator("#setup-next").waitFor({ timeout: 30000 });
-			results.push({ check: "offline Linux page with archive fault " + refuse, ok: !error });
+			results.push({ check: "offline Linux page with archive fault " + refuse, ok: visible });
+			if (baseline) assert.equal(failures, 0, "the old worker does not need the archive");
 		} finally { await ctx.close(); }
 	}
 } finally {

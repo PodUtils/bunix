@@ -28,7 +28,10 @@ async function controls(o: Options, run: (p: Page, ctx: BrowserContext) => Promi
 		const target = document.querySelector("#term");
 		target.tabIndex = 0;
 		target.onkeydown = e => e.stopImmediatePropagation();
-		window.mode = new Immersive({ desktop: { focus() { target.focus(); } }, note() {} });
+		window.received = [];
+		window.app = { session: {}, screen: { term: { paste: text => window.received.push(text) } },
+			desktop: { focus() { target.focus(); } }, note() {} };
+		window.mode = new Immersive(window.app);
 	`, resolveDir: process.cwd() }, bundle: true, write: false });
 	const ctx = await chromium.launchPersistentContext("", {
 		executablePath: process.env.CHROME, headless: !o.headed, viewport: null,
@@ -123,6 +126,29 @@ test("leave full screen directly from Send keys with a pending keyboard lock", {
 		await wait(p, "!document.fullscreenElement && !document.querySelector('#d-full').open");
 		await p.evaluate("mode.settings()");
 		assert.equal(await settings.getByRole("button", { name: "Enter full screen" }).isVisible(), true);
+	});
+});
+
+test("send only the text the user confirms to the same Linux session", { skip: !process.env.CHROME }, async () => {
+	await controls({}, async p => {
+		const field = p.getByRole("textbox", { name: "Text to send to Linux" });
+		const send = p.getByRole("button", { name: "Send text", exact: true });
+		await p.evaluate("mode.settings()");
+		assert.equal(await send.isDisabled(), true);
+		await field.fill("discard this text");
+		await p.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+		await wait(p, "!document.querySelector('#d-full textarea')");
+		await p.evaluate("mode.settings()");
+		assert.equal(await field.inputValue(), "");
+		await field.fill("é @ 你好 yz");
+		await send.click();
+		await wait(p, "!document.querySelector('#d-full textarea')");
+		assert.deepEqual(await p.evaluate("received"), ["é @ 你好 yz"]);
+		await p.evaluate("mode.settings()");
+		await field.fill("for the previous machine");
+		await p.evaluate("app.session = {}");
+		await send.click();
+		assert.deepEqual(await p.evaluate("received"), ["é @ 你好 yz"]);
 	});
 });
 

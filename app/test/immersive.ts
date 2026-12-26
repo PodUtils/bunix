@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { main, type Bench } from "./case.ts";
 import { enterGtkUnicode, pressLayout, runWindowsLayoutRows } from "./keys-windows.ts";
 import { RealKeys } from "./real-keys.ts";
-import { open as setup, own, page, ready } from "./setup-steps.ts";
+import { linux, ready as desktopReady } from "./desktop-steps.ts";
 import { PROMPT, sleep, type Tab } from "./site.ts";
 const windows = process.platform === "win32";
 const FULL = "document.fullscreenElement === document.documentElement", BAR = "document.getElementById('bar').checkVisibility()";
@@ -15,27 +15,13 @@ const until = async (what: string, fn: () => Promise<unknown>, ms = 20_000): Pro
 const SENDS: Record<string, string> = { Esc: "033", "Ctrl+W": "027", "Ctrl+T": "024", "Ctrl+N": "016", "Ctrl+R": "022", "Ctrl+J": "\\n", F1: "033 O P", F5: "033 [ 1 5 ~", F11: "033 [ 2 3 ~", F12: "033 [ 2 4 ~", Tab: "\\t", "Alt+Tab": "\\t" };
 const NAMES: Record<string, string> = { Esc: "Escape", Ctrl: "Control", Win: "Meta" };
 
-/** A layered release installs the desktop through setup. A desktop image already has it. */
-async function start(x: Bench, needsDesktop: boolean): Promise<Tab> {
-	if (!needsDesktop || !x.s.main.selections?.some(s => s.features.includes("desktop"))) return x.first();
-	const t = await setup(x);
-	await own(t, "use");
-	await t.p.click("#use-desktop");
-	for (const step of ["use", "features", "pc", "summary"]) {
-		if (await page(t) === step) await t.p.click("#setup button.main");
-	}
-	await ready(x, t);
-	await t.p.click("#setup button.main");
-	return t;
-}
-
 interface Mode { t: Tab; other(title: string): Promise<string>; press(k: string, holdMs?: number): Promise<string>; end(): Promise<void> }
 type ModeOptions = { may?: Record<string, "granted" | "denied" | "prompt">; args?: string[]; needsDesktop?: boolean };
 async function open(x: Bench, { may = {}, args = [], needsDesktop = false }: ModeOptions = {}): Promise<Mode> {
 	const keys = windows ? new RealKeys() : null;
 	await x.b.close();
 	await x.browser({ headless: !windows, args });
-	const t = await start(x, needsDesktop);
+	const t = await (needsDesktop ? linux(x) : x.first());
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	for (const [name, setting] of Object.entries(may)) await (await x.b.ctx.newCDPSession(t.p)).send("Browser.setPermission", { origin: new URL(x.s.url).origin, permission: { name }, setting });
@@ -69,8 +55,8 @@ async function read({ t }: Mode, fn: () => Promise<void>): Promise<string> {
 /** Start the desktop and wait for its first visible frame. */
 async function desktop(t: Tab, x: Bench): Promise<void> {
 	x.eq(await t.p.evaluate("document.getElementById('m-desktop').hidden"), false, "The test site needs a desktop");
-	await t.p.click("#m-desktop");
-	await until("the desktop", () => t.p.evaluate("document.querySelector('#desktop canvas')?.style.visibility === 'visible' && [...document.querySelectorAll('#desktop .dw-cover')].every((c) => !c.checkVisibility())"), 180_000);
+	if (await t.p.evaluate("document.getElementById('desktop').hidden")) await t.p.click("#m-desktop");
+	await desktopReady(t);
 }
 
 /** What the devices of Linux say while `fn` works: "type:code:value" of each event, from the kernel. */
@@ -94,10 +80,10 @@ async function enter(m: Mode, x: Bench): Promise<void> {
 }
 
 /** Read terminal bytes or the file saved by a desktop editor after Windows sends scan codes. */
-async function layouts(x: Bench, surface: "terminal" | "desktop", trial: "native" | "paste" | "unicode" | "menu" = "native"): Promise<void> {
+async function layouts(x: Bench, surface: "terminal" | "desktop", trial: "native" | "paste" | "unicode" | "menu" | "text" = "native"): Promise<void> {
 	await x.b.close();
 	await x.browser({ headless: !windows, csp: true });
-	const t = await start(x, surface === "desktop"), { p } = t;
+	const t = await (surface === "desktop" ? linux(x) : x.first()), { p } = t;
 	await t.waitRunning();
 	await t.waitText(PROMPT);
 	if (trial === "native") x.ok(await p.evaluate("navigator.userAgent.includes('Edg/')"), "The layout matrix needs Microsoft Edge");
@@ -178,6 +164,11 @@ async function layouts(x: Bench, surface: "terminal" | "desktop", trial: "native
 	const text = "é @ 你好 yz";
 	const send = async () => {
 		if (trial === "paste") return paste(text);
+		if (trial === "text") {
+			await p.click("#hint button:last-child");
+			await p.fill("#d-full textarea", text);
+			return p.click('#d-full button:text-is("Send text")');
+		}
 		if (windows) {
 			await markWindow();
 			return enterGtkUnicode(title, text);
@@ -227,6 +218,8 @@ async function sendKeys(x: Bench, needsDesktop: boolean): Promise<void> {
 }
 
 await main({
+	"text-terminal": { run: x => layouts(x, "terminal", "text") },
+	"text-desktop": { run: x => layouts(x, "desktop", "text") },
 	"paste-terminal": { run: x => layouts(x, "terminal", "paste") },
 	"menu-desktop": { run: x => layouts(x, "desktop", "menu") },
 	"paste-desktop": { run: x => layouts(x, "desktop", "paste") },

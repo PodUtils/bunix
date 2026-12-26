@@ -236,12 +236,10 @@ public class LayoutInput {
         }
     }
 }`;
-
 /** Scan codes in each chord go down in order and come up in reverse. */
 export async function pressLayout(title: string, layout: string, scans: string, hold = 0): Promise<void> {
 	await pressLayoutSequence(title, [[layout, scans]], hold);
 }
-
 /** Switch layouts in one focused field. Restore the initial layout after the last key. */
 export async function pressLayoutSequence(title: string, rows: readonly (readonly [string, string])[], hold = 0): Promise<boolean> {
 	if (!Number.isInteger(hold) || hold < 0 || hold > 5000) throw new Error("Invalid key hold time");
@@ -353,7 +351,6 @@ if (import.meta.main) {
 	if (process.argv[2] === "--reserved") await reserved(process.argv[3] === "all" ? undefined : process.argv[3], process.argv[4]);
 	else await probe();
 }
-
 /** GTK accepts a Unicode number between Ctrl+Shift+U and Enter. */
 export async function enterGtkUnicode(title: string, text: string, layout = "00000409"): Promise<void> {
 	const digits = ["0b", "02", "03", "04", "05", "06", "07", "08", "09", "0a", "1e", "30", "2e", "20", "12", "21"];
@@ -364,7 +361,6 @@ export async function enterGtkUnicode(title: string, text: string, layout = "000
 	}
 	await pressLayout(title, layout, keys.join(" "));
 }
-
 /** Keep non-ASCII text in result logs that accept ASCII only. */
 export function logText(value: string | null): string {
 	return JSON.stringify(value).replace(/[^ -~]/g, unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"));
@@ -389,7 +385,6 @@ export function layoutControlIssue(source: TextSource, expected: string, field: 
 	if (source === "IME" && commit !== expected) return "The Windows input method did not commit the expected text";
 	return "";
 }
-
 /** Compare Windows text input with the bytes saved by Linux. */
 export async function runWindowsLayoutRows(
 	x: Bench, p: Page, surface: "terminal" | "desktop",
@@ -427,33 +422,36 @@ export async function runWindowsLayoutRows(
 		if (!await pressLayoutSequence(title, sequence.map(id => [id, scans] as const))) throw new Error("Edge lost the foreground window during text input");
 	};
 	console.log(`Microsoft Edge ${await p.evaluate("navigator.userAgent.match(/Edg\\/([0-9.]+)/)?.[1]")}, Windows. Keyboard access granted for this trial.`);
-	console.log("Surface | Windows layout | Keys | Expected | Edge text field | Field key presses | Field IME commit | Linux received | Guest input IME commit | Desktop Keyboard choice | Fallback Windows layout | Paste (Ctrl+V) | GTK Unicode entry | Result");
+	console.log("Surface | Windows layout | Keys | Expected | Edge text field | Field key presses | Field IME commit | Linux via Send text | Linux via physical keys | Guest input IME commit | Desktop Keyboard choice | Fallback Windows layout | Paste (Ctrl+V) | GTK Unicode entry | Result");
 	for (const [name, layout, keys, scans, want, guestLayout, source] of rows) {
 		let outcome = "PASS", got: string | null = null, paste: string | null = null;
-		let fieldKeys: FieldPress[] = [];
+		let fieldKeys: FieldPress[] = [], sent: string | null = null;
 		let field: string | null = null, fieldCommit = "", unicode: string | null = null, menu: string | null = null;
 		try {
 			x.eq(await p.evaluate("bunix.menu.immersive.allKeys"), true, "the keyboard is locked");
-			await p.evaluate(() => {
-				delete document.body.dataset.committed;
-				const box = document.createElement("textarea");
-				box.id = "test-layout-field";
-				const presses: FieldPress[] = [];
-				box.onkeydown = e => {
-					if (e.isTrusted && !e.repeat) presses.push({code: e.code, key: e.key});
-					box.dataset.presses = JSON.stringify(presses);
-				};
-				document.body.append(box);
-				box.focus();
-			});
-			try {
-				await native(layout, scans);
-				field = await p.evaluate("document.querySelector('#test-layout-field').value");
-				fieldKeys = await p.evaluate("JSON.parse(document.querySelector('#test-layout-field').dataset.presses || '[]')");
-				fieldCommit = await p.evaluate("document.body.dataset.committed || ''");
-			} finally {
-				await p.evaluate("document.querySelector('#test-layout-field').remove(); delete document.body.dataset.committed; bunix.desktop.focus()");
-			}
+			sent = await capture(guestLayout, async () => {
+				await p.click("#hint button:last-child");
+				try {
+					await p.evaluate(() => {
+						delete document.body.dataset.committed;
+						const box = document.querySelector<HTMLTextAreaElement>("#d-full textarea")!;
+						const presses: FieldPress[] = [];
+						box.onkeydown = e => {
+							if (e.isTrusted && !e.repeat) presses.push({ code: e.code, key: e.key });
+							box.dataset.presses = JSON.stringify(presses);
+						};
+						box.focus();
+					});
+					await native(layout, scans);
+					field = await p.evaluate("document.querySelector('#d-full textarea').value");
+					fieldKeys = await p.evaluate("JSON.parse(document.querySelector('#d-full textarea').dataset.presses || '[]')");
+					fieldCommit = await p.evaluate("document.body.dataset.committed || ''");
+					if (field) await p.click('#d-full button:text-is("Send text")');
+				} finally {
+					await p.evaluate("document.querySelector('#d-full').close(); delete document.body.dataset.committed; bunix.desktop.focus()");
+				}
+			}, want);
+			if (sent !== field) failures.push(name + ": Linux did not receive the text of the field");
 			got = await capture(guestLayout, () => native(layout, scans), want);
 			if (got !== want) outcome = "Direct input differs";
 		} catch (e) {
@@ -489,12 +487,12 @@ export async function runWindowsLayoutRows(
 					outcome += ` / GTK entry failed: ${(e as Error).message.split("\n")[0]}`;
 				}
 			}
-			const fallback = menu === want || paste === want || unicode === want;
+			const fallback = sent === want || menu === want || paste === want || unicode === want;
 			if (!fallback || got === null || issue) failures.push(`${name} / ${keys}`);
 			else outcome += " / fallback verified";
 		}
 		if (!await p.evaluate("bunix.menu.immersive.allKeys")) failures.push(`${name} / ${keys}: outside keyboard lock at end`);
-		console.log([surface, name, keys, logText(want), logText(field), fieldKeys.map(k => k.code + "=" + logText(k.key)).join(" "), ...[fieldCommit, got, commit, menu].map(logText), fallbackLayout, logText(paste), logText(unicode), outcome].join(" | "));
+		console.log([surface, name, keys, logText(want), logText(field), fieldKeys.map(k => k.code + "=" + logText(k.key)).join(" "), ...[fieldCommit, sent, got, commit, menu].map(logText), fallbackLayout, logText(paste), logText(unicode), outcome].join(" | "));
 	}
 	x.eq(failures, [], "layout rows without a measured direct result and a working input path");
 }

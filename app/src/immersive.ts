@@ -19,7 +19,7 @@ import { words } from "./words.ts";
 /** Linux is there, or on its way. */
 const STAYS: View[] = ["wait", "steps", "machine"];
 const HINT_MS = 3000;
-const WINDOWS_KEYS = "Windows keeps Ctrl+Alt+Del and can take Print Screen or Alt+Space. Use Send keys for shortcuts or Ctrl+V for missing text.";
+const WINDOWS_KEYS = "Windows keeps Ctrl+Alt+Del and can take Print Screen or Alt+Space. Use Send keys for shortcuts or text, or paste with Ctrl+V.";
 
 /** Window management of Chromium: all screens of the PC, after a question to the user. */
 interface OneScreen extends Screen { label: string; isPrimary: boolean; left: number; top: number }
@@ -259,6 +259,39 @@ export class Immersive {
 			: " For Print Screen or a Windows-key shortcut, use Send keys on the Linux desktop.");
 	}
 
+	/** Use a native field for a PC input method. Only the finished text goes to Linux. */
+	#textEntry(d: HTMLDialogElement): void {
+		const desktop = !el("desktop").hidden, session = this.#app.session;
+		const row = document.createElement("div"), label = document.createElement("label");
+		const field = document.createElement("textarea"), send = document.createElement("button");
+		field.rows = 2;
+		field.autocomplete = "off";
+		field.spellcheck = false;
+		label.textContent = "Text to send to Linux ";
+		label.append(field);
+		send.type = "button";
+		send.textContent = "Send text";
+		send.disabled = true;
+		field.oninput = () => { send.disabled = !field.value; };
+		send.onclick = () => {
+			if (!field.value || !session || session !== this.#app.session || document.body.dataset.view !== "machine" || desktop === el("desktop").hidden) {
+				return notice("keys", "Select the Linux window, then enter the text again.");
+			}
+			const text = field.value;
+			d.close();
+			this.#app.desktop.focus();
+			if (!desktop && this.#app.screen) return this.#app.screen.term.paste(text);
+			const target = document.activeElement;
+			if (!target?.matches('#desktop [role="application"]')) return notice("keys", "Select the Linux window, then enter the text again.");
+			const data = new DataTransfer();
+			data.setData("text/plain", text);
+			target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+		};
+		row.append(label, " ", send);
+		el("send-keys-row").after(row);
+		d.addEventListener("close", () => row.remove(), { once: true });
+	}
+
 	#fullButton(): void {
 		el("full-go").textContent = this.on ? "Leave full screen" : "Enter full screen";
 	}
@@ -266,6 +299,7 @@ export class Immersive {
 	settings(): void {
 		const d = dialog("d-full"), list = el<HTMLSelectElement>("full-keys");
 		this.#guestKeys(d);
+		this.#textEntry(d);
 		d.querySelector("p")!.textContent = navigator.platform.startsWith("Win") ? WINDOWS_KEYS : "Paste missing text with Ctrl+V.";
 		list.replaceChildren(...Object.keys(SHORTCUTS).map((s) => new Option(s, s, false, s === this.shortcut)));
 		list.onchange = () => {

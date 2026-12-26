@@ -7,7 +7,9 @@
 //   kill2     cut at the 2nd "Removing" of dpkg, and again during the repair
 //   kill12, kill20   cut later
 //   tab       another tab takes over during the removal
-//   pending   the same cut with OLD_SITE, and the new page comes before "Continue"
+//   pending   the same cut with OLD_SITE, and the new page comes before "Continue".
+//             Packages that the old cut left queued for removal can stay (ri): the
+//             page cannot know who queued them, so it must name each one
 //   store     the browser takes no more in a first setup: the page says it, and goes on after room
 //             (needs the internet for the packages)
 
@@ -77,6 +79,8 @@ manual=$(apt-mark showmanual)
 dpkg-query -W -f '\${binary:Package} \${db:Status-Abbrev}\\n' | awk -v manual="$manual" '
   BEGIN {n=split(manual,a,"\\n"); for(i=1;i<=n;i++) keep[a[i]]=1}
   $2=="rH" {base=$1; sub(/:.*/,"",base); if(keep[$1] || keep[base]) print $1}'`) : "";
+	// What is queued for removal before "Continue": nothing else may be queued after it.
+	const queued = r10 ? (await t.must("dpkg-query -W -f '${db:Status-Want} ${binary:Package}\\n' | awk '$1 == \"deinstall\" {print $2}'")).split("\n") : [];
 	await t.p.click("#notice-buttons button:text-is('Continue')");
 	await until(t, "the end or a refusal", "document.getElementById('setup').dataset.page === 'ready' || !!document.querySelector('#setup .trouble:not([hidden]) button')", 15 * 60_000);
 	if (r10 && await t.p.evaluate("!!document.querySelector('#setup .trouble:not([hidden]) button')")) {
@@ -97,11 +101,19 @@ dpkg-query -W -f '\${binary:Package} \${db:Status-Abbrev}\\n' | awk -v manual="$
 		x.note(String(await t.p.evaluate("document.querySelector('#setup-say pre')?.textContent?.slice(-2000) ?? ''")));
 	}
 	x.match(result, /Program changes finished/);
-	await gone(x, t, "after Continue");
+	if (!r10) return gone(x, t, "after Continue");
+	x.note("the page: " + result);
+	await t.p.screenshot({ path: `${process.env.PICTURES ?? x.dir}/pending-page.png`, fullPage: true });
+	const rows = (await t.must("dpkg-query -W -f '${db:Status-Abbrev} ${binary:Package}\\n' | awk '$1 !~ /^([ih]i|.[nc])$/ {print $1, $2}'")).split("\n").filter(Boolean).map((l) => l.split(" "));
+	x.note(`${rows.length} packages stay queued: ${rows.map((r) => r.join(" ")).join(", ")}`);
+	x.eq(rows.filter(([status]) => status !== "ri"), [], "only queued, installed packages are left");
+	x.eq(rows.filter(([, name]) => !queued.includes(name!)), [], "each was queued before Continue");
+	x.eq(rows.filter(([, name]) => !result.includes(name!)), [], "the page names each");
+	await gone(x, t, "after Continue", rows.length);
 }
 
-async function gone(x: Bench, t: Tab, when: string): Promise<void> {
-	x.eq(await state(x, t, when), "half=0 office=0 apt=ok", when);
+async function gone(x: Bench, t: Tab, when: string, queued = 0): Promise<void> {
+	x.eq(await state(x, t, when), `half=${queued} office=0 apt=ok`, when);
 	x.eq(await t.p.evaluate("[bunix.record.features.toSorted(), bunix.record.change ?? null]"), [["browser", "desktop"], null], "the record");
 	x.eq(await t.must("cat /home/user/file"), "mine", "the file of the user");
 }

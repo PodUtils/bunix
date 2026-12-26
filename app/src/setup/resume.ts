@@ -31,11 +31,13 @@ plan=$(apt-get -s --auto-remove -o APT::Get::Purge=false remove -- "$@")
 printf '%s\\n' "$plan" | awk '$1 == "Remv" {print $2}' >"$d/now"
 while read -r p; do qualified "$p"; done <"$d/now" >"$d/simulated"
 : >"$d/allowed"
+: >"$d/keep"
 while read -r p; do
   [ -n "$p" ] || continue
   if grep -Fxq -- "\${p%%:*}" "$base"; then continue; fi
   keys=$(qualified "$p")
   if ! printf '%s\\n' "$keys" | grep -Fxf "$d/simulated" >>"$d/allowed"; then
+    printf '%s\\n' "$keys" >>"$d/keep"
     state=$(dpkg-query -W -f '\${db:Status-Abbrev}' "$p" 2>/dev/null) || continue
     case "$state" in ?i*) printf 'keep %s\\n' "$p";; esac
   fi
@@ -64,12 +66,21 @@ while read -r name old arch multi direction new newarch newmulti action; do
     exit 1
   fi
 done
+# apt owns the frontend lock here. Cancel only a stale deinstall selection
+# for a saved package that is still fully installed and outside this removal.
+if [ -s "$dir/keep" ]; then
+  rows=$(dpkg-query -W -f '\${binary:Package} \${Architecture} \${db:Status-Abbrev}\\n')
+  printf '%s\\n' "$rows" | awk 'FILENAME != "-" {keep[$1]=1; next}
+    $3=="ri" {name=$1; sub(/:.*/,"",name); if (keep[name ":" $2]) print $1, "install"}' "$dir/keep" - >"$dir/selections"
+  if [ -s "$dir/selections" ]; then DPKG_FRONTEND_LOCKED=true dpkg --set-selections <"$dir/selections"; fi
+fi
 HOOK
 chmod 700 "$d/check"
 apt-get -y --no-download --auto-remove -o APT::Get::Purge=false -o DPkg::ConfigurePending=false \\
   -o APT::Status-Fd=3 -o DPkg::Use-Pty=0 -o DPkg::Options::=--force-confold -o DPkg::Lock::Timeout=120 \\
   -o "DPkg::Pre-Install-Pkgs::=$d/check" -o "DPkg::Tools::Options::$d/check::Version=3" \\
   remove -- "$@" 3>&1 >&2
+dpkg --triggers-only --pending >&2
 rows=$(dpkg-query -W -f '\${binary:Package} \${db:Status-Abbrev}\\n')
 [ -n "$rows" ]
 printf '%s\\n' "$rows" | awk -v native="$native" 'FILENAME != "-" {asked[$1]=1; next}

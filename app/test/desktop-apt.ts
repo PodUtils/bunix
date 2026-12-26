@@ -28,7 +28,7 @@ dpkg-deb --build /tmp/test-pkg /tmp/test.deb`);
 
 async function lock(x: Bench): Promise<void> {
 	const t = await textOnly(x);
-	await make(t, "", "touch /tmp/apt-started; while [ ! -e /tmp/apt-end ]; do sleep 1; done");
+	await make(t, "", "touch /tmp/apt-started; for i in $(seq 180); do [ ! -e /tmp/apt-end ] || exit 0; sleep 1; done; exit 1");
 	await t.type("sudo apt-get install -y /tmp/test.deb\n");
 	await t.must("for i in $(seq 60); do [ ! -e /tmp/apt-started ] || exit 0; sleep 1; done; exit 1");
 	try {
@@ -61,6 +61,22 @@ async function conflict(x: Bench): Promise<void> {
 	x.eq(await t.must(`dpkg-query -W -f '\${db:Status-Abbrev}' ${NAME}`), "ii", "the user's package stays");
 }
 
+/** A removed selection must not become a package that the user asked to keep. */
+async function had(x: Bench): Promise<void> {
+	const t = await textOnly(x);
+	await make(t);
+	await t.must(`dpkg -i /tmp/test.deb && echo '${NAME} deinstall' | dpkg --set-selections`);
+	x.eq(await t.must(`dpkg-query -W -f '\${db:Status-Abbrev}' ${NAME}`), "ri", "installed and marked for removal");
+	await begin(x, t, ["desktop"]);
+	const kept = await t.must(`f=/var/lib/bunix/desktop-install/had
+for i in $(seq 60); do
+	if [ -s "$f" ]; then grep -x dpkg "$f" && { grep -x ${NAME} "$f" || :; }; exit $?; fi
+	sleep 1
+done
+exit 1`);
+	x.eq(kept, "dpkg", "only installed selections count");
+}
+
 /** A cut download gets one fresh copy. The user can then leave the desktop out. */
 async function damaged(x: Bench): Promise<void> {
 	const t = await textOnly(x);
@@ -86,4 +102,4 @@ async function damaged(x: Bench): Promise<void> {
 	x.eq(await t.must("cat /home/user/file"), "mine", "the user's file");
 }
 
-await main({ damaged: { run: damaged }, lock: { run: lock }, half: { run: half }, conflict: { run: conflict } });
+await main({ had: { run: had }, damaged: { run: damaged }, lock: { run: lock }, half: { run: half }, conflict: { run: conflict } });

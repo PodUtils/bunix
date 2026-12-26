@@ -46,7 +46,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 			},
 			ops: {
 				can: () => true,
-				finish: async (cut) => void did.push(`finish ${cut}`),
+				finish: async (cut) => (did.push(`finish ${cut}`), ""),
 				unfinished: async () => o.half ?? [],
 				order: async (program) => void did.push(program.join(" ")),
 				present: async (names) => names.filter((n) => there.has(n)),

@@ -24,6 +24,7 @@ const PAGES: Page[] = ["features", "progress"];
 export class Programs {
 	readonly app: App;
 	#stop: AbortController | null = null;
+	#legacy: Session | null = null;
 
 	constructor(app: App) {
 		this.app = app;
@@ -54,6 +55,7 @@ export class Programs {
 
 	/** After the start of Linux: go on with a change that was cut, and put a record of release three right. */
 	async start(session: Session): Promise<void> {
+		if (this.#stop || this.#legacy === session || this.app.session !== session) return;
 		const { change, features = [] } = session.record, { features: all = {}, layered = [] } = session.system;
 		if (change) {
 			notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
@@ -65,18 +67,31 @@ export class Programs {
 		const stay = new Set([...repairPackages(session.system, features), ...session.record.recipe?.packages ?? []]);
 		const allowed = repairPackages(session.system, missing).filter((p) => !stay.has(p) && !stay.has(p.split(":")[0]!));
 		if (m && allowed.length && canChange(session.system)) {
-			const names = await finish(m, "look", allowed).catch((e: Error) => (this.app.note(e.message), ""));
-			if (this.app.session !== session || session.record.change) return;
-			if (names.trim()) return this.#askLeft(session, names.trim().split("\n"));
+			try {
+				const names = await finish(m, "look", allowed);
+				if (this.app.session !== session || session.record.change || this.#stop || this.#legacy === session) return;
+				if (names.trim()) return this.#askLeft(session, names.trim().split("\n"));
+			} catch (e) {
+				this.#failure(session, e);
+				return;
+			}
 		}
 		if (this.can && features.some((id) => all[id] && !changes(all[id]) && !all[id].onBase && !layered.includes(id))) await this.#look(session);
+	}
+
+	#failure(session: Session, e: unknown): void {
+		this.app.note(String(e));
+		if (this.app.session === session && !this.#stop && !session.record.change) notice("programs", "Repair failed. " + (e as Error).message, [
+			{ text: "Check again", run: () => this.start(session) },
+		]);
 	}
 
 	#askLeft(session: Session, names: string[]): void {
 		const t = text.programs, m = session.machine;
 		if (!m || this.app.session !== session || session.record.change) return;
 		notice("programs", t.leftovers(list(names)), [{ text: t.finish, run: async () => {
-			if (this.app.session !== session || session.machine !== m || session.record.change) return;
+			if (this.app.session !== session || session.machine !== m || session.record.change || this.#stop || this.#legacy === session) return;
+			this.#legacy = session;
 			notice("programs", t.repairing);
 			try {
 				await finish(m, "remove", names);
@@ -88,17 +103,16 @@ export class Programs {
 				if (half.length) notice("programs", t.unfinished(list(half.map((p) => p.name))));
 				else dropNotice("programs");
 			} catch (e) {
-				this.app.note(String(e));
-				if (this.app.session === session) notice("programs", "Repair failed. " + (e as Error).message, [
-					{ text: "Check again", run: () => this.start(session) },
-				]);
+				this.#failure(session, e);
+			} finally {
+				if (this.#legacy === session) this.#legacy = null;
 			}
 		} }], t.notNow);
 	}
 
 	async open(): Promise<void> {
 		const { session } = this.app, t = text.programs, root = el("setup");
-		if (!session || !this.can) return;
+		if (!session || !this.can || this.#legacy === session) return;
 		if (this.#stop) {
 			dropNotice("programs-wait");
 			show("setup");
@@ -109,7 +123,7 @@ export class Programs {
 		if (session.record.change) return void this.run(session.record.change);
 		const here = await this.#look(session), { all, has } = here;
 		// Meanwhile the user can have asked a second time, or closed this Linux.
-		if (this.#stop || this.app.session !== session || !this.can) return;
+		if (this.#stop || this.#legacy === session || this.app.session !== session || !this.can) return;
 		let wants = has;
 		const note = h("p", { className: "quiet", role: "status" }), apply = () => {
 			const c = planChange(all, has, wants);
@@ -155,7 +169,7 @@ export class Programs {
 
 	async run(change: Change): Promise<void> {
 		const { app } = this, { session } = app, t = text.programs, root = el("setup");
-		if (!session || this.#stop || !change) return;
+		if (!session || this.#stop || this.#legacy === session || !change) return;
 		dropNotice("programs");
 		const stop = this.#stop = new AbortController(), says = new Messages(), trouble = new TroubleBox(), bar = h("progress", { id: "setup-bar", max: 1000, value: 0, "aria-labelledby": "setup-title" }), now = h("p", { className: "setup-left", role: "status" });
 		// Opening a saved copy ends this session without handing it to another tab.
@@ -177,7 +191,7 @@ export class Programs {
 		try {
 			const { all } = await this.#look(session);
 			stop.signal.throwIfAborted();
-			const { left, failed, kept, unfinished } = await runChange({
+			const { left, failed, kept, retained, unfinished } = await runChange({
 				system: { ...session.system, features: { ...session.system.features, ...all } }, record: () => session.record, machine: () => session.machine, set: (x) => session.set(x), stop: stop.signal, pause,
 				view: {
 					...asking((x) => {
@@ -194,6 +208,7 @@ export class Programs {
 			app.look.machine(session.record);
 			const names = (ids: string[]) => list(ids.map((id) => featureWords(id).title));
 			const notes = [
+				...(retained?.length ? [`Kept packages marked manual: ${list(retained)}.`] : []),
 				...(kept?.length ? [`Still installed: ${names(kept)}.`] : []),
 				...(left.length ? [text.ready.missing(names(left))] : []),
 				...(failed.length ? [text.ready.untested(names(failed))] : []),

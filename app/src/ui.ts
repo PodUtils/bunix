@@ -131,25 +131,39 @@ export interface Action {
 	run: () => unknown;
 }
 
-let current = "";
+interface Notice { id: string; text: string; actions: Action[]; closeText: string }
+let regular: Notice | null = null;
+let stalled: Notice | null = null;
 
-/** Show one notice. A new one takes the place of the old one. */
-export function notice(id: string, text: string, actions: Action[] = [], closeText = "Close"): void {
-	current = id;
-	el("notice").hidden = false;
-	el("notice").dataset.id = id;
-	el("notice-text").textContent = text;
+function drawNotice(): void {
+	const n = stalled ?? regular, box = el("notice");
+	box.hidden = !n;
+	if (!n) return;
+	box.dataset.id = n.id;
+	el("notice-text").textContent = n.text;
 	const button = (a: Action) => make("button", a.text, { onclick: () => {
-		if (!a.keepOpen) dropNotice(id);
+		if (!a.keepOpen) dropNotice(n.id);
 		void a.run();
 	} });
-	el("notice-buttons").replaceChildren(...actions.map(button), ...(closeText ? [button({ text: closeText, run: () => {} })] : []));
+	el("notice-buttons").replaceChildren(...n.actions.map(button), ...(n.closeText ? [button({ text: n.closeText, run: () => {} })] : []));
+}
+
+export function notice(id: string, text: string, actions: Action[] = [], closeText = "Close"): void {
+	const n = { id, text, actions, closeText };
+	if (id === "space" && !closeText) stalled = n;
+	else {
+		if (id === "space") stalled = null;
+		regular = n;
+		if (stalled) return;
+	}
+	drawNotice();
 }
 
 export function dropNotice(id?: string): void {
-	if (id !== undefined && id !== current) return;
-	current = "";
-	el("notice").hidden = true;
+	const before = stalled ?? regular;
+	if (!id || id === stalled?.id) stalled = null;
+	if (!id || id === regular?.id) regular = null;
+	if (before !== (stalled ?? regular)) drawNotice();
 }
 
 /** A sentence over the terminal while the machine cannot take keys; "" removes it. */

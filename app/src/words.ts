@@ -19,6 +19,9 @@ export const checkIds = ["secure", "jspi", "basics", "browser-check", "files", "
 export type CheckId = typeof checkIds[number];
 
 const EN = {
+	securePage: "The browser needs a secure connection to start Linux here.",
+	secureStep: "Open the HTTPS address for this bunix page in its own tab.",
+	secureLink: "Open bunix at its HTTPS address",
 	close: "Close",
 	pickCopy: "Open a saved copy",
 	pickAgain: "Choose your saved .bunix file to open a copy here.",

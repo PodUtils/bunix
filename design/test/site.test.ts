@@ -10,7 +10,7 @@ import { buildSync } from "esbuild";
 import { judge, type Facts } from "../../app/src/checks.ts";
 import { faultGuide, noticeGuide, welcomeGuide } from "../../app/src/help.ts";
 import { sceneRequests } from "../site/test/scene-requests.ts";
-import { words } from "../../app/src/words.ts";
+import { checkIds, words } from "../../app/src/words.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const out = mkdtempSync(join(tmpdir(), "bunix-site-"));
@@ -64,7 +64,7 @@ test("help uses the same mark as the Linux page", () => {
 
 test("every runtime message and startup check has a fault page with a file answer first", () => {
 	const checks = readFileSync(join(root, "app/src/checks.ts"), "utf8");
-	const ids = new Set([...Object.keys(words.codes), "unknown"]);
+	const ids = new Set([...Object.keys(words.codes), ...checkIds, "unknown"]);
 	for (const match of checks.matchAll(/\b(?:warn|stop)\("([^"]+)"/g)) ids.add(match[1]!);
 	const directory = read("help/faults/index.html");
 	for (const id of ids) {

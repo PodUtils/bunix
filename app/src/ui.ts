@@ -3,7 +3,7 @@
 // time, questions, and the problem page. No state of the machine is here.
 
 import { faultGuide, guideUrl, noticeGuide } from "./help.ts";
-import type { Problem } from "./checks.ts";
+import { secureProblem, type Problem } from "./checks.ts";
 import type { Step } from "./session.ts";
 import { size, words } from "./words.ts";
 
@@ -18,7 +18,8 @@ export const onView = (f: (v: View) => void): void => { watch = f; };
 export function show(v: View): void {
 	document.body.dataset.view = v;
 	watch(v);
-	document.querySelector<HTMLElement>(`#${v} button.main`)?.focus({ preventScroll: true });
+	const first = v === "problem" ? document.querySelector<HTMLElement>("#secure-address") : null;
+	(first ?? document.querySelector<HTMLElement>(`#${v} button.main`))?.focus({ preventScroll: true });
 }
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] {
@@ -35,7 +36,16 @@ function problemNode(p: Problem): HTMLElement {
 	box.append(make("p", p.text));
 	if (p.steps.length) {
 		const ol = make("ol");
-		for (const s of p.steps) ol.append(make("li", s));
+		for (const s of p.steps) {
+			const item = make("li", s);
+			if (p.id === "secure" && /^https?:$/.test(location.protocol)) {
+				const target = new URL(location.href);
+				target.protocol = "https:";
+				target.username = target.password = "";
+				item.replaceChildren(make("a", words.secureLink, { id: "secure-address", href: target.href, target: "_blank", rel: "noopener" }));
+			}
+			ol.append(item);
+		}
 		box.append(ol);
 	}
 	box.append(make("a", words.faultHelp(p.id), { href: guideUrl(faultGuide(p.id)), target: "_blank", rel: "noopener" }));
@@ -43,6 +53,11 @@ function problemNode(p: Problem): HTMLElement {
 }
 
 export function showProblems(title: string, list: Problem[], log = ""): void {
+	// An unavailable browser API can stop startup before the address check.
+	if (window.isSecureContext === false && list[0]?.id === "unknown") {
+		title = words.cannotStart;
+		list = [secureProblem()];
+	}
 	el("problem-title").textContent = title;
 	el("problem-list").replaceChildren(...list.map(problemNode));
 	el("problem-log").textContent = log;

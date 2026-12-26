@@ -16,6 +16,7 @@ import { checkRelayDetail } from "../site/test/relay-detail.ts";
 import { checkStartHelp } from "../site/test/start-help.ts";
 import { checkProgramHelp, checkSetupGuides } from "../site/test/setup-guides.ts";
 import { checkSetupSpace } from "../site/test/setup-space.ts";
+import { checkSecureAddress } from "../site/test/secure-address.ts";
 import { checkFileHelp } from "../site/test/file-help.ts";
 // The browser suite runs the same packer without starting a guest.
 function buildFixture(dir: string): string {
@@ -67,7 +68,7 @@ server.prependListener("request", req => {
 });
 const origin = `http://127.0.0.1:${await listen(server)}`;
 const options = { executablePath: process.env.CHROME, args: ["--no-sandbox"] };
-const browser = await chromium.launch(options);
+const browser = await chromium.launch({ ...options, args: [...options.args, "--no-proxy-server", "--host-resolver-rules=MAP example.test 127.0.0.1"] });
 let installedProfile: Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined;
 const archive = JSON.parse(readFileSync(join(out, "p", site.build, "help-pages.json"), "utf8")) as GuideArchive;
 const paths = Object.keys(archive.pages);
@@ -143,6 +144,7 @@ async function checkReadingPages(page: Page): Promise<void> {
 }
 
 try {
+	await checkSecureAddress(browser, new URL(origin).port, mount);
 	const reading = await browser.newPage();
 	await checkReadingPages(reading);
 	await reading.close();

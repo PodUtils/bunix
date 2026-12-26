@@ -50,13 +50,17 @@ const updateSteps = (b: Browser) => [
 ];
 const brave = (what: string) => ["Click the lion to the right of the address.", what, "Reload this page."];
 
+export const secureProblem = (): Problem => ({
+	id: "secure", stops: true, text: words.securePage, steps: [words.secureStep],
+});
+
 export function judge(f: Facts): Problem[] {
 	const out: Problem[] = [], { browser: b } = f;
 	const stop = (id: CheckId, text: string, steps: string[]) => out.push({ id, stops: true, text, steps });
 	const warn = (id: CheckId, text: string, steps: string[]) => out.push({ id, stops: false, text, steps });
 
-	if (!f.secure) stop("secure", "This address starts with http. Browsers only allow what Linux needs on addresses that start with https.", [`Open https://${f.host}/ instead.`]);
-	else if (!f.jspi) {
+	if (!f.secure) return [secureProblem()];
+	if (!f.jspi) {
 		if (b.name === "Edge" && b.version >= 137) stop("jspi", "Edge did not provide a feature that Linux needs. Check whether enhanced security is active for this site.", EDGE_STEPS);
 		else if (b.chromium && b.version < 137) stop("jspi", `This version of ${b.name} is too old to run Linux. You have version ${b.version}, and Linux needs version 137 or newer.`, updateSteps(b));
 		else if (b.name === "Brave") stop("jspi", "Brave has turned off a browser feature that Linux needs on this site.", ["Open brave://settings/content/v8.", `Add ${f.host} to the sites that are allowed to use the V8 optimizer.`, "Reload this page."]);

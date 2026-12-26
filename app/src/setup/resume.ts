@@ -66,7 +66,14 @@ while read -r name old arch multi direction new newarch newmulti action; do
     exit 1
   fi
 done
-# apt owns the frontend lock here. Cancel only a stale deinstall selection
+touch "$dir/checked"
+HOOK
+cat >"$d/keep-selected" <<'KEEP'
+#!/bin/sh
+set -eu
+dir=\${0%/*}
+[ -f "$dir/checked" ] || exit 0
+# apt restores selections after running dpkg. Cancel a stale deinstall selection
 # for a saved package that is still fully installed and outside this removal.
 if [ -s "$dir/keep" ]; then
   rows=$(dpkg-query -W -f '\${binary:Package} \${Architecture} \${db:Status-Abbrev}\\n')
@@ -74,8 +81,8 @@ if [ -s "$dir/keep" ]; then
     $3=="ri" {name=$1; sub(/:.*/,"",name); if (keep[name ":" $2]) print $1, "install"}' "$dir/keep" - >"$dir/selections"
   if [ -s "$dir/selections" ]; then DPKG_FRONTEND_LOCKED=true dpkg --set-selections <"$dir/selections"; fi
 fi
-HOOK
-chmod 700 "$d/check"
+KEEP
+chmod 700 "$d/check" "$d/keep-selected"
 # apt forgets automatic marks before dpkg has finished removing the packages.
 # Keep the real marks available if this transaction is cut.
 eval "$(apt-config shell marks Dir::State::extended_states/f)"
@@ -83,7 +90,7 @@ eval "$(apt-config shell marks Dir::State::extended_states/f)"
 if [ -f "$marks" ]; then cp "$marks" "$d/marks"; fi
 apt-get -o "Dir::State::extended_states=$d/marks" -y --no-download --auto-remove -o APT::Get::Purge=false -o DPkg::ConfigurePending=false \\
   -o APT::Status-Fd=3 -o DPkg::Use-Pty=0 -o DPkg::Options::=--force-confold -o DPkg::Lock::Timeout=120 \\
-  -o "DPkg::Pre-Install-Pkgs::=$d/check" -o "DPkg::Tools::Options::$d/check::Version=3" \\
+  -o "DPkg::Post-Invoke::=$d/keep-selected" -o "DPkg::Pre-Install-Pkgs::=$d/check" -o "DPkg::Tools::Options::$d/check::Version=3" \\
   remove -- "$@" 3>&1 >&2
 dpkg --triggers-only --pending >&2
 rows=$(dpkg-query -W -f '\${binary:Package} \${db:Status-Abbrev}\\n')

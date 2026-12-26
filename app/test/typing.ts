@@ -108,7 +108,9 @@ await main({
 
 	/** A paste into the focused terminal before login still uses the shell's paste mode. */
 	coldpaste: { async run(x) {
-		const t = await x.tab();
+		const t = await x.tab(`addEventListener("paste", () => {
+			globalThis.pasteModeAtEvent = bunix.screen.term.modes.bracketedPasteMode;
+		}, { capture: true, once: true })`);
 		await clipboard(x);
 		await t.waitView("setup");
 		await t.p.evaluate("navigator.clipboard.writeText('echo ONE-$TERM\\necho TWO-$TERM')");
@@ -116,7 +118,8 @@ await main({
 		x.eq((await t.waitRunning()).how, "booted", "the machine starts from disk");
 		x.eq(await t.p.evaluate("document.activeElement === bunix.screen.term.textarea"), true, "the terminal has focus");
 		await t.p.keyboard.press("Control+v");
-		await t.waitFor("bunix.typed.waits");
+		await t.waitFor("typeof globalThis.pasteModeAtEvent === 'boolean'");
+		x.eq(await t.p.evaluate("globalThis.pasteModeAtEvent"), false, "the paste arrived before the shell enabled bracketed paste");
 		const line = await t.waitText(/echo TWO-\$TERM/, 240_000);
 		x.ok(!/^ONE-xterm-256color$/m.test(line), "the pasted commands wait for Enter");
 		await t.p.keyboard.press("Enter");

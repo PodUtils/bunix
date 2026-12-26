@@ -13,7 +13,7 @@
 //                  -p MemorySwapMax=0 taskset -c 4,5 ...). A busy loop beside the test must have its nice value:
 //                  at nice 0 beside a test at nice 10 the test got a tenth of a core, and nothing ended in time.
 //   cost           measure a return to the same Linux with the desktop off and on
-//   tabs           the Linux moves to another tab in an installation
+//   tabs, tabs-remove    the Linux moves to another tab during installation or removal
 //   site           the site gets a newer build in an installation
 //
 // It needs the internet for the packages, and a build that has the desktop package.
@@ -269,10 +269,15 @@ async function cost(x: Bench): Promise<void> {
 	}
 }
 
-async function tabs(x: Bench): Promise<void> {
+async function tabs(x: Bench, removing = false): Promise<void> {
 	const a = await textOnly(x), good = await a.must(WELL);
 	await begin(x, a, ["desktop"]);
-	await seen(a, "/Unpacking icewm/");
+	if (removing) {
+		await finish(x, a);
+		await a.must("apt-mark manual lxterminal");
+		await untick(a, "desktop");
+		await seen(a, "/^Removing /m");
+	} else await seen(a, "/Unpacking icewm/");
 	const b = await x.tab();
 	await b.p.click("text=Move to this tab");
 	await b.waitRunning();
@@ -284,6 +289,11 @@ async function tabs(x: Bench): Promise<void> {
 	await goOn(b);
 	await done(b);
 	x.eq(await b.must(WELL), good, "Linux is well");
+	if (removing) {
+		x.eq(await b.must("apt-mark showmanual lxterminal icewm pcmanfm"), "lxterminal", "the user's manual selection");
+		x.eq(await b.must("dpkg-query -W -f '${db:Status-Abbrev} ${Package}\\n' bunix-desktop lxterminal icewm pcmanfm 2>/dev/null | awk '$1 == \"ii\" {print $2}'"), "lxterminal", "only the chosen program stays");
+		x.match(await text(b), /Still in Linux, because you installed them yourself: lxterminal\./);
+	}
 }
 
 async function site(x: Bench): Promise<void> {
@@ -306,4 +316,4 @@ async function site(x: Bench): Promise<void> {
 	}
 }
 
-await main({ byhand: { run: byhand }, norecord: { run: norecord }, "quota-desktop": { run: quota("desktop", 120) }, "quota-program": { run: quota("code", 40) }, "quota-setup": { run: quotaSetup }, "quota-update": { run: quotaUpdate }, restart: { run: restart }, small: { run: small }, cost: { run: cost }, tabs: { run: tabs }, site: { run: site } });
+await main({ byhand: { run: byhand }, norecord: { run: norecord }, "quota-desktop": { run: quota("desktop", 120) }, "quota-program": { run: quota("code", 40) }, "quota-setup": { run: quotaSetup }, "quota-update": { run: quotaUpdate }, restart: { run: restart }, small: { run: small }, cost: { run: cost }, tabs: { run: tabs }, "tabs-remove": { run: (x) => tabs(x, true) }, site: { run: site } });

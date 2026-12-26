@@ -56,13 +56,19 @@ await main({
 			return Number(value.split(":")[0]);
 		};
 		const before = await row();
+		const trace = "/tmp/first-wheel-xi";
+		await t.must(`${RUN} sh -c 'exec stdbuf -oL xinput test-xi2 --root >>${trace}'`);
+		await until("the X input trace", async () => (await t.sh(`test -s ${trace}`)).exitCode === 0);
 		await mouse(t).move(2, 2);
 		await sleep(500);
 		await mouse(t).move(at.x, at.y);
 		await sleep(500);
 		const turn = async () => {
+			await t.must(`: >${trace}`);
 			await mouse(t).wheel(0, 100);
 			await sleep(1000);
+			const events = await t.must(`cat ${trace}`);
+			console.log("X before the row check:", events.trim());
 			return row();
 		};
 		const first = await turn(), second = await turn();

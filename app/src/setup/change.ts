@@ -100,7 +100,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	if (ops.settled) {
 		const slow = setTimeout(() => view.busy?.(true), 3000);
 		try {
-			if (!await patient("wait for the repair of Linux", () => ops.settled!(), null)) throw new Busy("Linux is still busy with its programs");
+			if (!await ops.settled()) throw new Busy("Linux is still busy with its programs");
 		} finally {
 			clearTimeout(slow);
 			view.busy?.(false);

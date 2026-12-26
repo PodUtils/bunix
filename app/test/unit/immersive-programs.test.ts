@@ -6,53 +6,79 @@ import { Bench } from "../case.ts";
 import { linux, ready, RUN, until } from "../desktop-steps.ts";
 
 // Both programs request full screen from the Linux window manager.
-const program = `import ctypes, sys, gi
-gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, Gtk
-w = Gtk.Window(title="Input canvas")
-gl_mode = sys.argv[1] == "gl"
-a = Gtk.GLArea() if gl_mode else Gtk.DrawingArea()
+const program = `import ctypes as C
+import sys
+
+# The desktop includes GTK 3. Its Python bindings are optional.
+gtk = C.CDLL("libgtk-3.so.0")
+P, I, D = C.c_void_p, C.c_int, C.c_double
+def bind(lib, name, result, *args):
+    fn = getattr(lib, name)
+    fn.restype, fn.argtypes = result, args
+    return fn
+
+bind(gtk, "gtk_init", None, P, P)(None, None)
+window = bind(gtk, "gtk_window_new", P, I)(0)
+bind(gtk, "gtk_window_set_title", None, P, C.c_char_p)(window, b"Input canvas")
+callbacks = []
+def signal(widget, name, function):
+    handler = C.CFUNCTYPE(I, P, P, P)(function)
+    callbacks.append(handler)
+    bind(gtk, "g_signal_connect_data", C.c_ulong, P, C.c_char_p, P, P, P, I)(
+        widget, name, handler, None, None, 0)
+
 points = []
-def paint(widget, cr):
-    for x, y in points:
-        cr.rectangle(x, y, 5, 5)
-    cr.fill()
-if gl_mode:
-    gl = ctypes.CDLL("libGL.so.1")
-    gl.glGetString.restype = ctypes.c_char_p
-    gl.glClearColor.argtypes = [ctypes.c_float] * 4
-    def render(widget, context):
-        gl.glClearColor(1, 0, 0, 1)
-        gl.glClear(0x4000)
-        print("renderer", gl.glGetString(0x1F01), flush=True)
-        return True
-    a.connect("render", render)
+if sys.argv[1] == "gl":
+    area = bind(gtk, "gtk_gl_area_new", P)()
+    gl = C.CDLL("libGL.so.1")
+    def render(widget, context, data):
+        bind(gl, "glClearColor", None, *([C.c_float] * 4))(1, 0, 0, 1)
+        bind(gl, "glClear", None, C.c_uint)(0x4000)
+        print("renderer", bind(gl, "glGetString", C.c_char_p, C.c_uint)(0x1F01), flush=True)
+        return 1
+    signal(area, b"render", render)
 else:
-    a.connect("draw", paint)
-def input_event(widget, event):
-    source = event.get_source_device()
-    if not source or not event.get_coords()[0]:
-        return False
-    kind = source.get_source().value_nick
-    if kind in ("touchscreen", "pen", "mouse"):
-        pressure = event.get_axis(Gdk.AxisUse.PRESSURE)[1]
-        print(event.type.value_nick, kind, round(pressure, 2), flush=True)
-        if not gl_mode:
-            points.append(event.get_coords()[1:])
-            a.queue_draw()
-    return False
-a.add_events(Gdk.EventMask.TOUCH_MASK | Gdk.EventMask.BUTTON_PRESS_MASK |
-             Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
-a.connect("event", input_event)
-def state(widget, event):
-    with open("/tmp/canvas-state", "w") as out:
-        out.write("full" if event.new_window_state & Gdk.WindowState.FULLSCREEN else "window")
-w.connect("window-state-event", state)
-w.add(a)
-w.fullscreen()
-w.show_all()
-a.get_window().set_event_compression(False)
-Gtk.main()
+    area = bind(gtk, "gtk_drawing_area_new", P)()
+    rectangle = bind(gtk, "cairo_rectangle", None, P, D, D, D, D)
+    fill = bind(gtk, "cairo_fill", None, P)
+    def paint(widget, context, data):
+        for x, y in points:
+            rectangle(context, x, y, 5, 5)
+        fill(context)
+        return 1
+    signal(area, b"draw", paint)
+
+source_device = bind(gtk, "gdk_event_get_source_device", P, P)
+device_kind = bind(gtk, "gdk_device_get_source", I, P)
+event_type = bind(gtk, "gdk_event_get_event_type", I, P)
+axis = bind(gtk, "gdk_event_get_axis", I, P, I, C.POINTER(D))
+coords = bind(gtk, "gdk_event_get_coords", I, P, C.POINTER(D), C.POINTER(D))
+redraw = bind(gtk, "gtk_widget_queue_draw", None, P)
+# Names from GdkEventType and GdkInputSource.
+events = {3: "motion-notify", 4: "button-press", 7: "button-release",
+          37: "touch-begin", 38: "touch-update", 39: "touch-end"}
+devices = {0: "mouse", 1: "pen", 5: "touchscreen"}
+def received(widget, event, data):
+    name = events.get(event_type(event))
+    source = source_device(event)
+    if name and source:
+        x, y, pressure = D(), D(), D()
+        kind = devices.get(device_kind(source))
+        axis(event, 3, C.byref(pressure))
+        print(name, kind, round(pressure.value, 2), flush=True)
+        if sys.argv[1] == "drawing" and coords(event, C.byref(x), C.byref(y)):
+            points.append((x.value, y.value))
+            redraw(area)
+    return 0
+
+bind(gtk, "gtk_widget_add_events", None, P, I)(area, (1<<22) | (1<<2) | (1<<8) | (1<<9))
+signal(area, b"event", received)
+bind(gtk, "gtk_container_add", None, P, P)(window, area)
+bind(gtk, "gtk_window_fullscreen", None, P)(window)
+bind(gtk, "gtk_widget_show_all", None, P)(window)
+gdk_window = bind(gtk, "gtk_widget_get_window", P, P)(area)
+bind(gtk, "gdk_window_set_event_compression", None, P, I)(gdk_window, 0)
+bind(gtk, "gtk_main", None)()
 `;
 
 for (const mode of ["drawing", "gl"]) {
@@ -69,10 +95,10 @@ for (const mode of ["drawing", "gl"]) {
 			const source = Buffer.from(program).toString("base64");
 			await t.must(`echo '${source}' | base64 -d >/tmp/input-canvas.py`);
 			await t.must(`${RUN} sh -c 'exec python3 /tmp/input-canvas.py ${mode} >/tmp/input-canvas.log 2>&1'`);
-			const state = () => t.must("cat /tmp/canvas-state");
+			const state = () => t.must("DISPLAY=:0 xprop -name 'Input canvas' _NET_WM_STATE", "user");
 			const log = () => t.must("cat /tmp/input-canvas.log");
 			try {
-				await until("guest full screen", async () => (await state()) === "full");
+				await until("guest full screen", async () => (await state()).includes("_NET_WM_STATE_FULLSCREEN"));
 				if (mode === "gl") await until("GL renderer", async () => /renderer b'[^']+'/.test(await log()));
 				assert.equal(await p.evaluate("!!document.fullscreenElement"), false);
 				await p.click("#m-full");
@@ -108,7 +134,7 @@ for (const mode of ["drawing", "gl"]) {
 				});
 				await p.click("#full-exit");
 				await t.waitFor("!document.fullscreenElement");
-				assert.equal(await state(), "full");
+				assert.match(await state(), /_NET_WM_STATE_FULLSCREEN/);
 
 				await p.click('#desktop [role="application"]');
 				await p.keyboard.press("Control+Alt+End");
@@ -124,9 +150,10 @@ for (const mode of ["drawing", "gl"]) {
 				await until("captured mouse click in the program", async () => /button-release mouse/.test(await log()));
 				await p.keyboard.press("Control+Alt+Enter");
 				await t.waitFor("!document.fullscreenElement && !document.pointerLockElement");
-				assert.equal(await state(), "full");
+				assert.match(await state(), /_NET_WM_STATE_FULLSCREEN/);
 			} catch (e) {
-				throw new Error(`${String(e)}. Program output:\n${(await log()).slice(-2000)}`, { cause: e });
+				const window = await t.sh("DISPLAY=:0 xprop -name 'Input canvas' _NET_WM_STATE", "user");
+				throw new Error(`${String(e)}. Guest window: ${window.stdout}${window.stderr}. Program output:\n${(await log()).slice(-2000)}`, { cause: e });
 			}
 		} finally {
 			await x.b?.close();

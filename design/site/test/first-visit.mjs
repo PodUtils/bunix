@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { FIRST, TEXT, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
 import { delayMaintenance, maskMaintenance, maintenanceLog, units, verifyLater } from "./maintenance.mjs";
+import { checkPairs } from "./check-pairs.mjs";
 import { sceneRequests } from "./scene-requests.ts";
 import { observeProbe } from "./probe-requests.mjs";
 import { backupPages } from "./backup-pages.mjs";
@@ -13,10 +14,15 @@ import { observeBodies } from "./body-trace.mjs";
 import { bootResult, watchSetupBoot } from "./boot-route.mjs";
 import { deferBackground, prefixResult, takeLastSample, traceGuestReads, watchPrefix } from "./prefix.mjs";
 
-const [choice, oldDir, newDir, mode = "pairs", service] = process.argv.slice(2);
+const [choice, oldDir, newDir, mode = "pairs", option] = process.argv.slice(2);
 if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "later-pairs", "trace", "scene-trace", "boot-trace", "boot-pairs", "probe-trace", "prefix-trace", "fill-trace", "fill-pairs", "maintenance-trace", "backup-pages", "body-trace", "sample"].includes(mode)) {
-	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|boot-trace|boot-pairs|probe-trace|prefix-trace|fill-trace|fill-pairs|maintenance-trace|backup-pages|body-trace|sample] [dpkg-db-backup.service|systemd-tmpfiles-clean.service|later|wait-at-prompt]");
+	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|boot-trace|boot-pairs|probe-trace|prefix-trace|fill-trace|fill-pairs|maintenance-trace|backup-pages|body-trace|sample] [scene|text|firefox or maintenance trial]");
 }
+const goal = mode === "pairs" ? option : undefined;
+if (goal && !(choice === "recommended" ? goal === "firefox" : ["scene", "text"].includes(goal))) {
+	throw Error("Use text pairs with scene or text. Use recommended pairs with firefox.");
+}
+const service = mode === "pairs" ? undefined : option;
 const dirs = [oldDir, newDir].map(dir => resolve(dir));
 const sceneTrace = mode === "scene-trace", sameMaintenance = mode === "maintenance-trace" || mode === "backup-pages";
 const laterPairs = mode === "later-pairs", maintenance = sameMaintenance || laterPairs;
@@ -50,7 +56,9 @@ const sample = mode === "sample", tenPairs = mode === "pairs" || mode === "boot-
 const timed = tenPairs || sample || sceneTrace;
 const sceneVisits = [];
 const pairs = sample ? 1 : tenPairs ? 10 : 2;
-console.log(JSON.stringify({ builds, choice, mode, ...(maintenance ? { trialUnits, later, ...(waitAtPrompt ? { trialPromptWaitMs: 3000 } : {}) } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 }));
+const header = { builds, choice, mode, ...(goal ? { goal } : {}), ...(maintenance ? { trialUnits, later, ...(waitAtPrompt ? { trialPromptWaitMs: 3000 } : {}) } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 };
+console.log(JSON.stringify(header));
+const records = [header];
 
 async function startChoice(page) {
 	if (await page.locator("#start").isVisible()) return "#start";
@@ -215,7 +223,13 @@ for (let pair = 1; pair <= pairs; pair++) {
 			sceneVisits.push({ pair, dynamicScene: result.dynamicScene, ...result.marks.answer,
 				...sceneRequests(result.requests, image, release.parts[image].piece) });
 		}
-		console.log(JSON.stringify({ pair, site: index ? "B" : "A", build: builds[index], ...result }));
+		const row = { pair, site: index ? "B" : "A", build: builds[index], ...result };
+		if (goal) {
+			// Keep every first answer in the short log that Windows returns.
+			row.marks = { answer: result.marks.answer };
+			records.push(row);
+		}
+		console.log(JSON.stringify(row));
 		if (probeTrace) {
 			const expected = { beforeClick: 1, afterClick: index ? 0 : 1, finished: index ? 1 : 2 };
 			assert.deepEqual(result.probe.counts, [expected, expected], "the candidate must reuse both measured pieces through the answer");
@@ -231,5 +245,7 @@ if (tenPairs) {
 		const middle = sorted.length / 2;
 		return [field, (sorted[middle - 1] + sorted[middle]) / 2];
 	})));
-	console.log(JSON.stringify({ builds, pairs, median: medians }));
+	const summary = { builds, pairs, median: medians };
+	console.log(JSON.stringify(summary));
+	if (goal) checkPairs(goal, builds, [...records, summary]);
 }

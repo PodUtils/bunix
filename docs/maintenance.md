@@ -194,6 +194,14 @@ node design/site/test/first-visit.mjs text "$REFERENCE" "$CANDIDATE" pairs > tex
 node design/site/test/check-pairs.mjs scene "$OLD_BUILD" "$NEW_BUILD" text.jsonl
 ```
 
+For a short runner log, use one command. It reads both build IDs from
+the selected sites before the first visit. It prints all 20 first answers
+and the medians before it checks the limit.
+
+```sh
+node design/site/test/first-visit.mjs text "$REFERENCE" "$CANDIDATE" pairs scene
+```
+
 Each visit uses a fresh browser on a shared 20 Mbit/s line with 40 ms
 delay. Ten pairs alternate between AB and BA. The clock starts at the
 install click. The byte count starts at the address. Both stop when Linux

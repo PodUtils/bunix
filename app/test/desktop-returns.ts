@@ -13,13 +13,16 @@ async function returns(x: Bench, exit: "kill" | "close", guest: "running" | "asl
 	await t.p.click("#m-desktop");
 	await ready(t);
 	await readNote(t, x);
-	await t.must("touch /home/user/returns.txt", "user");
-	await t.must(`${RUN} l3afpad /home/user/returns.txt`);
-	await until("the editor", async () => (await title(t)).includes("returns.txt"));
-	const pid = await t.must("pgrep -x l3afpad");
+	const openEditor = async () => {
+		await t.must("touch /home/user/returns.txt", "user");
+		await t.must(`${RUN} l3afpad /home/user/returns.txt`);
+		await until("the editor", async () => (await title(t)).includes("returns.txt"));
+		return t.must("pgrep -x l3afpad");
+	};
+	let pid = await openEditor();
 	const file = () => t.must("cat /home/user/returns.txt", "user");
+	const counts = { desktop: 0, resumed: 0, editor: 0, file: 0 };
 
-	let passed = 0;
 	for (let round = 1; round <= 20; round++) {
 		const work = `saved edit ${round}`;
 		await t.p.keyboard.press("Control+a");
@@ -54,17 +57,26 @@ async function returns(x: Bench, exit: "kill" | "close", guest: "running" | "asl
 		await x.b.close();
 		await x.browser();
 		t = await open(x, exit === "kill" ? "kill" : "");
-		const state = await t.waitRunning();
-		x.eq(state.how, "resumed", "the saved machine resumed");
+		const state = await t.mayStartAnew("Count cold boots as failures and check the saved edit on disk.");
 		const desktop = await t.p.evaluate<boolean, void>("document.getElementById('desktop').checkVisibility()");
 		if (!desktop) await t.p.click("#m-desktop");
 		await ready(t);
-		x.eq(await t.must("pgrep -x l3afpad"), pid, "the editor process");
-		x.eq((await file()).trimEnd(), work, "the saved edit after this return");
-		if (desktop) passed++;
-		console.log(`${x.name} ${round}/20 after ${delay} ms: ${desktop ? "desktop" : "terminal"}`);
+		const process = await t.sh("pgrep -x l3afpad");
+		const current = process.stdout.trim();
+		const content = await t.sh("cat /home/user/returns.txt", "user");
+		const resumed = state.how === "resumed";
+		const sameEditor = resumed && process.exitCode === 0 && current === pid;
+		const saved = content.exitCode === 0 && content.stdout.trimEnd() === work;
+		counts.desktop += Number(desktop);
+		counts.resumed += Number(resumed);
+		counts.editor += Number(sameEditor);
+		counts.file += Number(saved);
+		console.log(`${x.name} ${round}/20 after ${delay} ms: ${desktop ? "desktop" : "terminal"}, ${state.how} ${state.why?.code ?? ""}, same editor ${sameEditor}, saved edit ${saved}`);
+		// Record a lost process before opening an editor for the next round.
+		if (round < 20 && !sameEditor) pid = current || await openEditor();
 	}
-	x.eq(passed, 20, "automatic desktop returns");
+	console.log("Return counts:", JSON.stringify(counts));
+	x.eq(counts, { desktop: 20, resumed: 20, editor: 20, file: 20 }, "twenty complete desktop returns");
 }
 
 /** A site that offers a desktop must leave it out of a text-only machine on every visit. */

@@ -64,9 +64,11 @@ apt-mark auto local-library >/dev/null`);
 	x.note(why + " dependency after Continue: " + after);
 	if (queuedRemoval) {
 		x.eq(after, "ri", "Continue preserves the user's queued removal");
-		return;
+		x.eq(await t.must("apt-mark showmanual local-library"), "local-library", "the dependency stays manual");
+		x.eq(await t.p.evaluate("!!bunix.session.record.change"), false, "the page finished its saved removal");
+	} else {
+		x.eq(after, why === "hold" ? "hi" : "ii", "the selected dependency survives");
 	}
-	x.eq(after, why === "hold" ? "hi" : "ii", "the selected dependency survives");
 	x.eq(await t.must(state("zip")), "rc", "the requested program was removed");
 	x.match(String(await t.p.evaluate("document.querySelector('#setup').innerText")), /Program changes finished/);
 }

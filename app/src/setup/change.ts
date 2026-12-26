@@ -204,7 +204,12 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	// "Finished" is what the package manager shows, and nothing less.
 	const half = await ops.unfinished();
 	const ours = new Set(pending.audit);
-	const open = half.filter((p) => ours.has(p.name) || ours.has(p.name.split(":")[0]!)).map((p) => p.name);
+	const retained = new Set(pending.retained);
+	// A fully installed dependency can have a separate, queued user removal.
+	const open = half.filter((p) => {
+		const base = p.name.split(":")[0]!;
+		return (ours.has(p.name) || ours.has(base)) && !(p.status === "ri" && (retained.has(p.name) || retained.has(base)));
+	}).map((p) => p.name);
 	await keep({ change: open.length ? pending : undefined });
 	view.part(1);
 	return { left, failed, ...(pending.retained?.length ? { retained: pending.retained } : {}), ...(kept.length ? { kept } : {}), ...(open.length ? { unfinished: open } : {}) };

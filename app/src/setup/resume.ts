@@ -66,19 +66,22 @@ while read -r name old arch multi direction new newarch newmulti action; do
     exit 1
   fi
 done
-touch "$dir/checked"
+# Remember the installed selections under the frontend lock, before dpkg runs.
+if [ -s "$dir/keep" ]; then
+  rows=$(dpkg-query -W -f '\${Package} \${Architecture} \${db:Status-Abbrev}\\n')
+  printf '%s\\n' "$rows" | awk 'FILENAME != "-" {keep[$1]=1; next}
+    $3=="ii" && keep[$1 ":" $2] {print $1 ":" $2}' "$dir/keep" - >"$dir/restore"
+fi
 HOOK
 cat >"$d/keep-selected" <<'KEEP'
 #!/bin/sh
 set -eu
 dir=\${0%/*}
-[ -f "$dir/checked" ] || exit 0
-# apt restores selections after running dpkg. Cancel a stale deinstall selection
-# for a saved package that is still fully installed and outside this removal.
-if [ -s "$dir/keep" ]; then
+# Undo only an install-to-deinstall change made during this apt run.
+if [ -s "$dir/restore" ]; then
   rows=$(dpkg-query -W -f '\${binary:Package} \${Architecture} \${db:Status-Abbrev}\\n')
   printf '%s\\n' "$rows" | awk 'FILENAME != "-" {keep[$1]=1; next}
-    $3=="ri" {name=$1; sub(/:.*/,"",name); if (keep[name ":" $2]) print $1, "install"}' "$dir/keep" - >"$dir/selections"
+    $3=="ri" {name=$1; sub(/:.*/,"",name); if (keep[name ":" $2]) print $1, "install"}' "$dir/restore" - >"$dir/selections"
   if [ -s "$dir/selections" ]; then DPKG_FRONTEND_LOCKED=true dpkg --set-selections <"$dir/selections"; fi
 fi
 KEEP

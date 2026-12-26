@@ -94,7 +94,8 @@ try {
 	await reader.waitForLoadState("networkidle");
 	transferred = 0;
 	const began = performance.now();
-	await session.send("PWA.install", { manifestId, installUrlOrBundleUrl: origin + "/help/" });
+	// Install from the open page as a reader does from the browser menu.
+	await session.send("PWA.install", { manifestId });
 	installed = true;
 	const installMs = Math.round(performance.now() - began), installBodyBytes = transferred;
 	const storedBytes = (await resourceBytes(resources)) - beforeBytes;
@@ -104,6 +105,7 @@ try {
 		h.accepts.some(a => a.fileExtensions.includes(".bunix"))));
 
 	await session.send("PWA.changeAppUserSettings", { manifestId, displayMode: "standalone" });
+	console.log("Installed from the open Help page. Chose a separate window.");
 	const started = performance.now();
 	const manifest = JSON.parse(await readFile(join(out, "manifest.webmanifest"), "utf8"));
 	const shortcut = manifest.shortcuts.find(s => s.name === "Help");

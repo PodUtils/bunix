@@ -123,7 +123,7 @@ await main({
 				assert.equal(await tab.p.evaluate("document.getElementById('relay').value"), saved);
 				await tab.p.click("#relay-restart");
 				assert.match(await tab.p.textContent("#ask-text") ?? "", /open programs will close/i);
-				await tab.p.click("#ask-no");
+				await tab.p.click("#d-ask button[value=close]");
 				assert.equal(await request(tab, "cancelled"), "/old/");
 
 				await tab.must("echo waiting >/tmp/relay-setting");

@@ -35,7 +35,7 @@ async function offer(t: Tab) {
 	return String(await t.p.evaluate("document.querySelector('#notice:not([hidden])')?.innerText ?? ''"));
 }
 
-async function keepDependency(x: Bench, why: "manual" | "hold" | "needed") {
+async function keepDependency(x: Bench, why: "manual" | "hold" | "needed", queuedRemoval = false) {
 	const t = await start(x);
 	await t.must(builder + `
 dep=local-library
@@ -54,10 +54,18 @@ apt-mark auto local-library >/dev/null`);
 		await t.must("apt-mark " + why + " local-library");
 		x.eq(await t.must("apt-mark show" + why + " local-library"), "local-library", "current package selection");
 	}
+	if (queuedRemoval) {
+		await t.must("echo 'local-library deinstall' | dpkg --set-selections");
+		x.eq(await t.must(state("local-library")), "ri", "the user queued removal after the page recorded its plan");
+	}
 	await t.p.click(controls + ":text-is('Continue')");
 	await t.waitFor("document.querySelector('#setup').dataset.page === 'ready' || !!document.querySelector('#setup .trouble:not([hidden]) button')", 180_000);
 	const after = await t.must(state("local-library") + " 2>/dev/null || echo absent");
 	x.note(why + " dependency after Continue: " + after);
+	if (queuedRemoval) {
+		x.eq(after, "ri", "Continue preserves the user's queued removal");
+		return;
+	}
 	x.eq(after, why === "hold" ? "hi" : "ii", "the selected dependency survives");
 	x.eq(await t.must(state("zip")), "rc", "the requested program was removed");
 	x.match(String(await t.p.evaluate("document.querySelector('#setup').innerText")), /Program changes finished/);
@@ -87,6 +95,7 @@ sync`);
 
 await main({
 	"manual-after-plan": { run: (x) => keepDependency(x, "manual") },
+	"manual-after-plan-selection": { run: (x) => keepDependency(x, "manual", true) },
 	"hold-after-plan": { run: (x) => keepDependency(x, "hold") },
 	"needed-after-plan": { run: (x) => keepDependency(x, "needed") },
 	"two-removals": { run: (x) => twoRemovals(x, true) },

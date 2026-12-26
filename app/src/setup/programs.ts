@@ -14,7 +14,7 @@ import { choose, entry, singles } from "./choices.ts";
 import { chooser } from "./choose.ts";
 import { SetupOps } from "./guest.ts";
 import { changes, look, type Here } from "./here.ts";
-import { finish } from "./left.ts";
+import { finish, leftovers } from "./left.ts";
 import { featureWords, list, systemWords, text } from "./words.ts";
 import { dropNotice, el, notice, show } from "../ui.ts";
 
@@ -55,11 +55,13 @@ export class Programs {
 	async start(session: Session): Promise<void> {
 		const { change, features = [] } = session.record, { features: all = {}, layered = [] } = session.system;
 		// Linux is in order again before the user does anything: a cut leaves apt refusing all.
-		if (session.machine && canChange(session.system)) {
+		const m = session.machine, failed = (e: Error) => (this.app.note(`programs: ${e.message}`), false);
+		if (m && canChange(session.system) && (change || await leftovers(m).catch(failed))) {
 			// This can take a minute or more: say it first.
-			if (change) notice("programs", text.programs.repairing);
-			await finish(session.machine, !!change).catch((e: Error) => this.app.note(`programs: ${e.message}`));
+			notice("programs", text.programs.repairing);
+			await finish(m, !!change).then(() => this.app.note("programs: repaired what a cut change left"), failed);
 			if (this.app.session !== session) return;
+			dropNotice("programs");
 		}
 		if (change) notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
 		else if (this.can && features.some((id) => all[id] && !changes(all[id]) && !all[id].onBase && !layered.includes(id))) await this.#look(session);

@@ -49,5 +49,8 @@ const sh = async (m: Machine, script: string, args: string[], timeout: number): 
 
 export const finish = async (m: Machine, cut: boolean): Promise<void> => void await sh(m, FINISH, [cut ? "1" : "0"], 300_000);
 
+/** Is there something that a cut removal has left? */
+export const leftovers = async (m: Machine): Promise<boolean> => (await sh(m, `export LC_ALL=C\n${LEFT}\nt=$(mktemp) && left "$t"; rm -f "$t"`, [], 60_000)).trim() !== "";
+
 export const unfinished = async (m: Machine): Promise<{ name: string; removal: boolean }[]> =>
 	(await sh(m, HALF, [], 60_000)).split("\n").filter(Boolean).map((l) => ({ name: l.split(" ")[1]!, removal: /^[rp]/.test(l) }));

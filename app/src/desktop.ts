@@ -7,7 +7,7 @@
 import type { App } from "./main.ts";
 import { contentPath, part } from "./release.ts";
 import type { Session } from "./session.ts";
-import { getNote, type Notes, setNote } from "./store.ts";
+import { getNote, type Notes } from "./store.ts";
 import { ask, el, notice } from "./ui.ts";
 import { words } from "./words.ts";
 
@@ -31,10 +31,18 @@ export interface DesktopHost {
 }
 
 type Seen = Notes["seen"][string];
+// The desktop owns this optional field of the machine record.
+declare module "./machines.ts" {
+	interface MachineRecord {
+		desktopView?: Seen | null;
+	}
+}
+
+/** A machine from before its first saved choice still has the note from its last visit. */
+const lastView = (s: Session) => s.record.desktopView === undefined ? getNote("seen")[s.record.id] : s.record.desktopView;
+
 /** After so many visits in a row in which the desktop did not get there, the page leaves it to the user. */
 const TRIES = 2;
-/** The page remembers so many machines. One that is deleted leaves its line until then. */
-const MACHINES = 20;
 /** An empty place for longer than this needs words. */
 const LATE_MS = 700;
 
@@ -45,6 +53,8 @@ export class DesktopSlot {
 	#from = "";
 	#running = false;
 	#visible = false;
+	#choice = 0;
+	#pending: boolean | null = null;
 	/** A start that runs: a second click does not make another one. */
 	#starting: Promise<void> | null = null;
 	/** The session that this listens to. */
@@ -61,6 +71,8 @@ export class DesktopSlot {
 	reset(): void {
 		const s = this.#app.session;
 		this.#turn++;
+		this.#choice++;
+		this.#pending = null;
 		if (this.#running) this.#part?.stop();
 		this.#running = false;
 		this.#show(false);
@@ -69,21 +81,34 @@ export class DesktopSlot {
 		if (this.#heard !== s) (this.#heard = s).addEventListener("off", (e) => this.#off(s, (e as CustomEvent<string>).detail));
 		if (el("m-desktop").hidden) return;
 		// Who types already is in the terminal, and stays there. The page gives these keys to the shell after this call.
-		if (el("typed").textContent) return this.#remember(s, null);
+		if (el("typed").textContent) {
+			if (lastView(s)) void this.#remember(s, null);
+			return;
+		}
 		queueMicrotask(() => void this.#back(s));
 	}
 
 	/** The user goes to the other one, and the next visit begins there. Also in the middle of a start: nobody has to wait in front of a desktop that does not come. */
 	async #click(): Promise<void> {
 		const s = this.#app.session, turn = this.#turn;
-		if (this.#running || this.#starting) this.#show(!this.#visible);
+		if (!s || !s.system.desktop) return;
+		if (s.memoryMiB < s.system.desktop.memoryMiB) {
+			await this.#start().catch((e: Error) => this.#failed(turn, e));
+			return;
+		}
+		const choice = ++this.#choice, visible = !(this.#pending ?? this.#visible);
+		this.#pending = visible;
+		// Once the other view appears, a browser kill must keep that choice.
+		await this.#remember(s, visible ? { misses: 0 } : null);
+		if (choice !== this.#choice || turn !== this.#turn) return;
+		this.#pending = null;
+		if (this.#running || this.#starting || !visible) this.#show(visible);
 		else await this.#start().catch((e: Error) => this.#failed(turn, e));
-		if (s && turn === this.#turn) this.#remember(s, this.#visible ? { misses: 0 } : null);
 	}
 
 	/** The last visit ended in the desktop: open it. When it does not come, the user has the terminal. */
 	async #back(s: Session): Promise<void> {
-		const turn = this.#turn, was = getNote("seen")[s.record.id], d = s.system.desktop;
+		const turn = this.#turn, was = lastView(s), d = s.system.desktop;
 		if (!was || !d || s.memoryMiB < d.memoryMiB) return;
 		if (was.misses >= TRIES) {
 			this.#app.note("desktop: it did not open in the last visits, so this one begins in the terminal");
@@ -91,7 +116,7 @@ export class DesktopSlot {
 		}
 		// The visit ended before anything was saved, and nobody had turned Linux off.
 		if (s.how === "booted" && s.why?.code === "snapshot-none" && !was.off) notice("cold", words.cold);
-		this.#remember(s, { misses: was.misses + 1 });
+		void this.#remember(s, { misses: was.misses + 1 });
 		// Now, before the browser paints: the terminal does not flash up.
 		this.#show(true);
 		try {
@@ -103,7 +128,7 @@ export class DesktopSlot {
 		} catch (e) {
 			return this.#failed(turn, e as Error);
 		}
-		if (turn === this.#turn && this.#visible) this.#remember(s, { misses: 0 });
+		if (turn === this.#turn && this.#visible && this.#pending === null) await this.#remember(s, { misses: 0 });
 	}
 
 	#failed(turn: number, e: Error): void {
@@ -112,18 +137,22 @@ export class DesktopSlot {
 		if (turn !== this.#turn) return;
 		notice("desktop", words.desktopFailed);
 		this.#show(false);
-		if (this.#app.session) this.#remember(this.#app.session, null);
+		if (this.#app.session) void this.#remember(this.#app.session, null);
 	}
 
 	/** Linux ended. After a fault the next start shows the terminal: the desktop can be what makes the fault. */
 	#off(s: Session, why: string): void {
-		if (getNote("seen")[s.record.id]) this.#remember(s, why === "guest-fault" ? null : { misses: 0, off: true });
+		if (lastView(s)) void this.#remember(s, why === "guest-fault" ? null : { misses: 0, off: true });
 	}
 
-	#remember(s: Session, seen: Seen | null): void {
-		const { [s.record.id]: _, ...all } = getNote("seen");
-		if (seen) all[s.record.id] = seen;
-		setNote("seen", Object.fromEntries(Object.entries(all).slice(-MACHINES)));
+	async #remember(s: Session, seen: Seen | null): Promise<void> {
+		try {
+			await s.set({ desktopView: seen });
+		} catch (error) {
+			if (this.#app.session !== s) return;
+			this.#app.note(`desktop: cannot save the view: ${String(error)}`);
+			notice("desktop-view", "The browser could not save this view for your next visit.");
+		}
 	}
 
 	#show(v: boolean): void {

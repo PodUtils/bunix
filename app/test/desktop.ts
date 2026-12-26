@@ -243,7 +243,7 @@ await main({
 		x.eq(await seen(b), "desktop, Terminal", "a new desktop");
 		x.ok((await notice(b)).startsWith("cold: The tab closed before it could save your session."), `the page says what is lost: ${await notice(b)}`);
 		await shot(b, "back-cold");
-		x.eq(await b.p.evaluate("[localStorage.getItem('bunix.desktop'), Object.keys(JSON.parse(localStorage.getItem('bunix.seen'))).length]"), [OWN, 1], "the settings of the desktop stay");
+		x.eq(await b.p.evaluate("[localStorage.getItem('bunix.desktop'), bunix.session.record.desktopView?.misses]"), [OWN, 0], "the settings of the desktop stay");
 	} },
 	/** A desktop that does not come keeps nobody from the terminal. */
 	"back-fails": { async run(x) {
@@ -251,9 +251,9 @@ await main({
 		const breaks = (how: string) => t.must(`[ -e ${S}.good ] || cp -p ${S} ${S}.good; printf '#!/bin/sh\\n[ $1 != status ] || exit 3\\n${how}\\n' >${S}`);
 		/** As after a visit in the desktop. */
 		const again = async () => {
-			await t.p.evaluate("localStorage.setItem('bunix.seen', JSON.stringify({ [bunix.record.id]: { misses: 0 } }))");
+			await t.p.evaluate("bunix.session.set({ desktopView: { misses: 0 } })");
 			// The page did not see what the test has written to the disk.
-			await until("Linux is saved", () => t.p.evaluate("bunix.session.sleep().then(() => true, (e) => { if (e.code !== save-cancelled) throw e; return false; })"));
+			await until("Linux is saved", () => t.p.evaluate("bunix.session.sleep().then(() => true, (e) => { if (e.code !== 'save-cancelled') throw e; return false; })"));
 			await reload(t, x);
 			await t.waitRunning();
 		};

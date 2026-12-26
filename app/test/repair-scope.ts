@@ -102,3 +102,8 @@ test("a failed dpkg query cannot confirm that all packages are whole", async (t)
 	} };
 	await assert.rejects(unfinished(machine as Machine));
 });
+
+test("an empty guest reply cannot confirm a package change", async () => {
+	const machine = { exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }) };
+	await assert.rejects(unfinished(machine as Machine), /did not confirm/);
+});

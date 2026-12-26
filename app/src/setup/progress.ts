@@ -34,6 +34,8 @@ export class Progress {
 	/** What a screen reader hears: each new step once, and not each number. */
 	#said = h("p", { className: "for-reader", role: "status" });
 	#trouble = new TroubleBox();
+	#question: Trouble | null = null;
+	#storage: Trouble | null = null;
 	#says = new Messages();
 	/** On the last page: what of the system files is still on its way. */
 	#rest = h("p", { className: "quiet", id: "setup-rest" });
@@ -125,6 +127,17 @@ export class Progress {
 
 	/** Setup waits, and this is why. Null: it goes on. */
 	trouble(x: Trouble | null): void {
+		this.#question = x;
+		this.#showTrouble();
+	}
+
+	full(retry: (() => void) | null): void {
+		this.#storage = retry && { code: "disk-full", text: text.trouble.storeFull, buttons: [{ text: text.trouble.again, run: retry }] };
+		this.#showTrouble();
+	}
+
+	#showTrouble(): void {
+		const x = this.#storage ?? this.#question;
 		if (!this.#trouble.show(x)) return;
 		scene.tell({ trouble: x?.code ?? null });
 		if (x) this.#left.textContent = text.progress.waiting;

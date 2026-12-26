@@ -72,10 +72,10 @@ export class Programs {
 		if (this.can && features.some((id) => all[id] && !changes(all[id]) && !all[id].onBase && !layered.includes(id))) await this.#look(session);
 	}
 
-	#askLeft(session: Session, names: string[], reason = ""): void {
+	#askLeft(session: Session, names: string[]): void {
 		const t = text.programs, m = session.machine;
 		if (!m || this.app.session !== session || session.record.change) return;
-		notice("programs", reason + t.leftovers(names.length, list(names)), [{ text: t.finish, run: async () => {
+		notice("programs", t.leftovers(list(names)), [{ text: t.finish, run: async () => {
 			if (this.app.session !== session || session.machine !== m || session.record.change) return;
 			notice("programs", t.repairing);
 			try {
@@ -89,7 +89,9 @@ export class Programs {
 				else dropNotice("programs");
 			} catch (e) {
 				this.app.note(String(e));
-				this.#askLeft(session, names, "Repair failed. " + (e as Error).message + " ");
+				if (this.app.session === session) notice("programs", "Repair failed. " + (e as Error).message, [
+					{ text: "Check again", run: () => this.start(session) },
+				]);
 			}
 		} }], t.notNow);
 	}

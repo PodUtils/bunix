@@ -269,7 +269,7 @@ try {
 	for (const [code, query] of [
 		...Object.entries(words.codes), ...checkIds.map(code => [code, code]),
 		["desktop-start", words.desktopFailed], ["unknown", words.unknown], ["content-offline", words.offline],
-		["space", words.siteFull], ["browser-check", words.checkIncomplete], ["speed", words.noSpeedSample],
+		["disk-full", words.stalled], ["low", words.low], ["space", words.siteFull], ["browser-check", words.checkIncomplete], ["speed", words.noSpeedSample],
 	]) {
 		await search.fill(query!);
 		await page.waitForFunction(path => document.querySelector<HTMLAnchorElement>("#matches a")?.pathname === path,

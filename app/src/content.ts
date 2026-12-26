@@ -15,6 +15,7 @@ export const CACHE = "bunix-parts";
 /** An import holds it with others, and a clean-up alone: so nothing goes between the look for a part and its use. */
 const LOCK = "bunix-content";
 export const BUCKET = "web-disk";
+export const contentRoot = async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
 const IMAGES = "images";
 /** The chunk stores of the images, in the bucket: under the hash of the list of the chunks (Part.tree). */
 export const imageDir = (tree: Digest): string => `${IMAGES}/${tree}`;
@@ -132,7 +133,7 @@ export class Content {
 		this.#fetch = o.fetch ?? ((...a) => fetch(...a));
 		this.#caches = o.caches ?? caches;
 		this.#pauses = o.pauses ?? PAUSES;
-		this.#root = o.root ?? (async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle);
+		this.#root = o.root ?? contentRoot;
 	}
 
 	/** Retry active part requests and end their pauses. */
@@ -340,6 +341,17 @@ export class Content {
 	/** Nothing is removed while `work` runs. */
 	hold<T>(work: () => Promise<T>): Promise<T> {
 		return navigator.locks.request(LOCK, { mode: "shared" }, work) as Promise<T>;
+	}
+
+	/** Keep unclaimed setup parts until the page releases them or the tab closes. */
+	async holdOpen(): Promise<() => void> {
+		const held = Promise.withResolvers<void>(), end = Promise.withResolvers<void>();
+		void this.hold(() => {
+			held.resolve();
+			return end.promise;
+		}).catch(held.reject);
+		await held.promise;
+		return end.resolve;
 	}
 
 	/**

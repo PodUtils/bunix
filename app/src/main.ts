@@ -5,13 +5,12 @@
 
 import { newId } from "../../disk/src/machine.ts";
 import { CodedError, faultOf, type Code, type Fault } from "../../mem/src/codes.ts";
-import { storageRoot } from "../../mem/src/files.ts";
 import { Machine, type MachineOptions, type MachineStats } from "../../mem/src/machine.ts";
 import { PROTOCOL } from "../../mem/src/protocol.ts";
 import { whichBrowser } from "./browser.ts";
 import { freeSpace, judge, probe, type Problem } from "./checks.ts";
 import { alone, Claim, holds, KeptError } from "./claim.ts";
-import { BUCKET, Content, silentMs } from "./content.ts";
+import { contentRoot, Content, silentMs } from "./content.ts";
 import { DesktopSlot } from "./desktop.ts";
 import { pageHost } from "./host.ts";
 import { Home } from "./home.ts";
@@ -47,7 +46,6 @@ interface TestHooks {
 	extra?: object;
 }
 
-const root = async () => await storageRoot(BUCKET) as unknown as FileSystemDirectoryHandle;
 /** After this time without a byte the page says it. */
 const SILENT_MS = 20_000;
 
@@ -56,7 +54,7 @@ export class App {
 	readonly base = new URL("./", import.meta.url).href;
 	readonly browser = whichBrowser();
 	readonly hooks = (globalThis as { bunixTest?: TestHooks }).bunixTest ?? {};
-	readonly machines = new Machines(root, Date.now, (id) => holds(lockName(id)));
+	readonly machines = new Machines(contentRoot, Date.now, (id) => holds(lockName(id)));
 	site!: Site;
 	config!: Config;
 	content!: Content;
@@ -107,7 +105,12 @@ export class App {
 	}
 
 	async load(): Promise<void> {
-		onView((v) => (this.look.view(v), this.typed.view(v)));
+		let endSetupHold: (() => void) | undefined;
+		onView((v) => {
+			// A machine record now protects its parts, or setup has stopped.
+			if (this.record || v === "problem") { endSetupHold?.(); endSetupHold = undefined; }
+			this.look.view(v); this.typed.view(v);
+		});
 		({ site: this.site, config: this.config } = await loadSite(this.page));
 		if (await updatePage(this.site.build)) return;
 		watchInstall(this.menu, () => this.installed());
@@ -152,6 +155,7 @@ export class App {
 		const r = await release;
 		const free = await this.clean().then(() => freeSpace(), () => space);
 		if (!r) return this.fail({ code: navigator.onLine ? "content-missing" : "content-offline", detail: "no release" });
+		endSetupHold = await this.content.holdOpen();
 		await this.setup.open(r, problems, free, another);
 	}
 
@@ -249,19 +253,17 @@ export class App {
 		await this.#go();
 	}
 
-	/** The address can name a machine that is not the one of this tab any more. */
-	#address(): void {
-		if (new URLSearchParams(location.search).has("m")) history.replaceState(null, "", this.page);
-	}
-
 	/** Make a new machine from the golden one and start it, with no question. The build uses it, and tests do. */
 	async first(system?: string): Promise<void> {
 		this.steps.begin(words.first, "unknown");
 		try {
-			const release = this.newest ??= await this.content.release(this.site.release), id = newId();
+			const id = newId();
 			this.claim = await Claim.take(lockName(id), this.leave, this.lost);
-			this.#address();
-			this.record = await this.content.hold(() => this.machines.create({ id, release, system: system ?? release.system }));
+			if (new URLSearchParams(location.search).has("m")) history.replaceState(null, "", this.page);
+			this.record = await this.content.hold(async () => {
+				const release = this.newest ??= await this.content.release(this.site.release);
+				return this.machines.create({ id, release, system: system ?? release.system });
+			});
 			await this.start(true);
 		} catch (e) {
 			this.fail(faultOf(e));

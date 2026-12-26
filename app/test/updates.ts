@@ -56,7 +56,7 @@ await main({
 		await runs.p.close();
 
 		// Nobody has a machine now: the new version takes over, and the other old first page still works.
-		await wait(async () => !(await start2.p.evaluate("navigator.locks.query().then((q) => q.held.length)")), "the locks");
+		await wait(async () => !(await start2.p.evaluate("navigator.locks.query().then((q) => [...q.held, ...q.pending].some((l) => l.name.startsWith('bunix-machine-')))")), "the machine locks");
 		t = await x.tab();
 		await wait(async () => await build(t) === young, "the new build");
 		// This browser has two machines, so the user chooses one.
@@ -71,6 +71,40 @@ await main({
 		await start2.waitText(PROMPT);
 		await start2.must("true");
 		x.eq(await t.p.evaluate("bunix.machines.list().then((l) => l.length)"), 3, "machines");
+		show.end();
+		rmSync(next, { recursive: true });
+	} },
+
+	/** Two open setups of two builds: the clean-up of the newer one leaves the parts of the older one, until that one is closed. */
+	wizards: { async run(x) {
+		const now = process.env.OUT!, next = otherKernel(`${x.dir}-next`), show = new Switch(x, now), kernel = readSite(now).system.kernel;
+		x.ok(kernel !== readSite(next).system.kernel, "the newer release uses a different kernel");
+		await show.to(now);
+		const a = await x.tab(), has = (t: Tab) => t.p.evaluate(`caches.open("bunix-parts").then((c) => c.keys()).then((k) => k.some((r) => r.url.includes("${kernel}")))`);
+		await a.waitView("setup");
+		await a.p.evaluate(`bunix.content.keep({ digest: "${kernel}", ...bunix.newest.parts["${kernel}"] })`);
+		x.eq(await has(a), true, "the kernel of the first setup is kept");
+		await show.to(next);
+		for (let i = 0; i < 3; i++) {
+			const b = await x.tab();
+			await b.waitView("setup");
+			await b.p.evaluate("bunix.clean()");
+			x.eq(await has(a), true, "a setup of the newer build leaves it");
+			const young = await build(b) === readSite(next).site.build;
+			if (!young) await wait(() => worker(b, "waiting"), "the new version waits");
+			await b.p.close();
+			if (young) break;
+			x.ok(i < 2, "the newer build comes");
+		}
+		const observer = await x.b.ctx.newPage();
+		await observer.goto(x.s.url + "tools/");
+		await a.p.close();
+		await wait(() => observer.evaluate("navigator.locks.query().then(q => !q.held.some(l => l.name === 'bunix-content'))"), "the setup lock to end");
+		await observer.close();
+		const c = await x.tab();
+		await c.waitView("setup");
+		x.eq(await build(c), readSite(next).site.build, "the newer build");
+		x.eq(await has(c), false, "without the first setup nobody needs it");
 		show.end();
 		rmSync(next, { recursive: true });
 	} },

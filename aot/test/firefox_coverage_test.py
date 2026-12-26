@@ -36,6 +36,13 @@ class FirefoxCoverage(unittest.TestCase):
             return_sites = [dict(path="[anon]", pid=1, count=3)]
             profiles = [first, {**first, "phase": "second"},
                         {**first, "phase": "return", "samples": 3, "sites": return_sites}]
+            independent = {**first, "sites": [dict(sites[1], count=5)], "samples": 5, "round": 2}
+            independently_scored = analyze(root, selection, profiles, independent=independent)
+            self.assertEqual(independently_scored[3], {"interpreter exit": 5, "other files or anonymous": 0})
+            with self.assertRaisesRegex(ValueError, "training observations"):
+                analyze(root, selection, profiles, independent={**first, "round": 2})
+            with self.assertRaisesRegex(ValueError, "differs in release"):
+                analyze(root, selection, profiles, independent={**independent, "release": "other"})
             omissions = StringIO()
             counts = analyze(root, selection, profiles, omissions)
             self.assertEqual(counts[0], {"general helper": 10, "interpreter exit": 3,

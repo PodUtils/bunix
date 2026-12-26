@@ -11,12 +11,12 @@ from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryFile
 
-from firefox_pack import executable_pc, functions, select, weight
+from firefox_pack import choose, executable_pc, functions, pack_functions, weight
 from a64aot.module import Module, Options
 
 
 def selected_words(image, rows):
-    funcs = [image.funcs[row["pc"]] for row in rows]
+    funcs = pack_functions(image, rows)
     unit = Module([(image, funcs)], Options()).units[0]
     unit.prepare()
     # Inner loop regions can repeat words from the main region.
@@ -32,6 +32,8 @@ def classify(image, selected, trained, words, off):
         return "no function"
     if fn.start not in selected:
         return "outside budget" if fn.start in trained else "unsampled in training"
+    if image.hot is not None and pc not in image.hot:
+        return "outside selected ranges"
     op = words.get(pc)
     if op is None:
         return "outside blocks"
@@ -42,7 +44,7 @@ def classify(image, selected, trained, words, off):
     return "other pack word"
 
 
-def analyze(root, selection, profiles, omissions=None):
+def analyze(root, selection, profiles, omissions=None, independent=None):
     first, _, _ = profiles
     if any(report["phase"] != phase or report["trial"] != "stock" or report["endpoint"] != "toolbar"
            for report, phase in zip(profiles, ("first", "second", "return"))):
@@ -52,13 +54,20 @@ def analyze(root, selection, profiles, omissions=None):
             raise ValueError(f"profile {key} changed")
     if selection["release"] != first["release"] or selection["endpoint"] != first["endpoint"]:
         raise ValueError("selection differs from the training profile")
+    if independent is not None:
+        for key in ("trial", "phase", "endpoint", "release", "build", "period"):
+            if independent[key] != first[key]:
+                raise ValueError(f"independent first profile differs in {key}")
+        if independent["sites"] == first["sites"]:
+            raise ValueError("independent profile repeats the training observations")
+        profiles = [*profiles, independent]
     weights = [weight(report) for report in profiles]
     images, hashes, ranked = functions(root.resolve(), selection["elfs"], weights[0])
     if hashes != selection["elfs"]:
         raise ValueError("an ELF differs from the selected input")
     training = {(name, pc): count for name, pc, _, count in ranked}
     chosen = selection["functions"]
-    if select(ranked, selection["sourceWords"]) != chosen:
+    if choose(images, ranked, selection["sourceWords"], selection.get("radius")) != chosen:
         raise ValueError("selected functions differ from training")
     if (sum(r["samples"] for r in chosen) != selection["selectedSamples"]
             or first["samples"] != selection["totalSamples"]
@@ -92,6 +101,8 @@ def main():
     parser.add_argument("selection", type=Path)
     parser.add_argument("profiles", type=Path, nargs=3, metavar="PROFILE")
     parser.add_argument("--omissions", type=Path, help="new JSON lines file for omitted functions")
+    parser.add_argument("--independent-first", type=Path,
+                        help="also score a first-toolbar profile from a separate fresh installation")
     args = parser.parse_args()
     selection = json.loads(args.selection.read_bytes())
     raw = [path.read_bytes() for path in args.profiles]
@@ -100,13 +111,17 @@ def main():
     profiles = [json.loads(data) for data in raw]
     output = TemporaryFile(mode="w+", encoding="utf-8", dir=args.omissions.parent) if args.omissions else nullcontext()
     with output as tmp:
-        totals = analyze(args.root, selection, profiles, tmp)
+        independent = json.loads(args.independent_first.read_bytes()) if args.independent_first else None
+        totals = analyze(args.root, selection, profiles, tmp, independent)
         if args.omissions:
             tmp.seek(0)
             with args.omissions.open("x", encoding="utf-8") as out:
                 copyfileobj(tmp, out)
-    print("| Sample at source word | First | Second | Return |")
-    print("| --- | ---: | ---: | ---: |")
+    labels = ["First", "Second", "Return"]
+    if args.independent_first:
+        labels.append("Independent first")
+    print("| Sample at source word | " + " | ".join(labels) + " |")
+    print("| --- |" + " ---: |" * len(labels))
     for key in sorted(set().union(*totals)):
         print(f"| {key} | " + " | ".join(str(counts[key]) for counts in totals) + " |")
     print("| Total | " + " | ".join(str(counts.total()) for counts in totals) + " |")

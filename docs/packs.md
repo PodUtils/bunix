@@ -447,6 +447,19 @@ pack above 40,000,000 bytes. Measure the actual download and total layer
 growth on the site. The selection count alone cannot establish coverage
 at run time or a gain in speed.
 
+For a partial-function trial, use the first-toolbar profile and add
+`--radius 16` to the same command. The builder keeps each function entry
+and up to 16 words on each side of each sampled word. It joins overlapping
+ranges. It ranks functions by samples per retained word and applies the
+same total word limit. The selection records the start and exclusive end
+of each range as guest addresses. The normal command keeps whole functions.
+Use `--independent-first PROFILE` with `firefox_coverage.py` to check
+a separate fresh installation before a timed comparison. The reader
+reuses the original selection for all four profiles.
+
+Run `python3 aot/test/firefox_ranges_test.py` with LLVM and Node to check
+the control, the exit at an omitted word and entry after a gap.
+
 ### Check that Firefox uses the candidate pack
 
 Build the diagnostic worker above. Package two sites with that worker and

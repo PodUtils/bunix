@@ -357,6 +357,7 @@ while [ "$#" -gt 0 ]; do
 		node "$tests/node-packs.mjs"
 		python3 "$tests/bitmask.py"
 		python3 "$tests/smp.py"
+		python3 "$tests/firefox_ranges_test.py"
 		cases
 		data=$run/decode
 		mkdir "$data"

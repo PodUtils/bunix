@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""Select whole functions for a Firefox pack from one click-to-paint profile."""
+"""Select code for a Firefox pack from one click-to-paint profile."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -82,6 +82,38 @@ def select(ranked, budget):
     return chosen
 
 
+def choose(images, ranked, budget, radius=None):
+    if radius is None:
+        return select(ranked, budget)
+    if radius < 0:
+        raise ValueError("the sample radius must be nonnegative")
+    # Include the function entry. Merge touching ranges before charging the budget.
+    ranges = {}
+    for name, image in images.items():
+        for pc in sorted(image.runs):
+            fn = image.owner(pc)
+            spans = ranges.setdefault((name, fn.start), [[fn.start, fn.start + 4]])
+            lo = max(fn.start, pc - 4 * radius)
+            hi = min(fn.end, pc + 4 * (radius + 1))
+            if lo <= spans[-1][1]:
+                spans[-1][1] = max(spans[-1][1], hi)
+            else:
+                spans.append([lo, hi])
+    cost = [(name, pc, sum((hi - lo) // 4 for lo, hi in ranges[name, pc]), count)
+            for name, pc, _, count in ranked]
+    chosen = select(cost, budget)
+    for row in chosen:
+        row["ranges"] = ranges[row["file"], row["pc"]]
+    return chosen
+
+
+def pack_functions(image, rows):
+    if not rows or "ranges" not in rows[0]:
+        return [image.funcs[row["pc"]] for row in rows]
+    hot = {pc for row in rows for lo, hi in row["ranges"] for pc in range(lo, hi, 4)}
+    return image.select(hot)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("profile", type=Path)
@@ -89,10 +121,13 @@ def main():
     p.add_argument("out", type=Path, help="new output directory")
     p.add_argument("files", nargs="+", help="absolute guest file names")
     p.add_argument("--words", type=int, default=50000)
+    p.add_argument("--radius", type=int, help="keep this many words on each side of a sampled word")
     p.add_argument("--select-only", action="store_true")
     a = p.parse_args()
     if a.words < 1 or len(set(a.files)) != len(a.files) or a.out.exists():
         p.error("use a positive word budget, distinct files and a new output directory")
+    if a.radius is not None and a.radius < 0:
+        p.error("use a nonnegative word radius")
     raw = a.profile.read_bytes()
     report = json.loads(raw)
     if report["phase"] != "first" or report["trial"] != "stock":
@@ -101,12 +136,14 @@ def main():
     if endpoint not in ("page", "toolbar"):
         p.error("unknown Firefox sample endpoint")
     images, digests, ranked = functions(a.root.resolve(), a.files, weight(report))
-    chosen = select(ranked, a.words)
+    chosen = choose(images, ranked, a.words, a.radius)
     words = sum(r["words"] for r in chosen)
     observed = sum(r["samples"] for r in chosen)
     result = dict(release=report["release"], endpoint=endpoint, sampleSha256=hashlib.sha256(raw).hexdigest(),
                   elfs=digests, totalSamples=report["samples"], selectedSamples=observed,
                   sourceWords=words, functions=chosen)
+    if a.radius is not None:
+        result["radius"] = a.radius
     print(f"{len(chosen)} functions, {words} source words, {observed} of {report['samples']} samples", flush=True)
     with TemporaryDirectory(dir=a.out.parent) as d:
         out = Path(d) / "result"
@@ -114,7 +151,7 @@ def main():
         if not a.select_only:
             opts = Options()
             opts.jobs, opts.workload = 1, "firefox-start"
-            units = [(im, [im.funcs[r["pc"]] for r in chosen if r["file"] == name])
+            units = [(im, pack_functions(im, [r for r in chosen if r["file"] == name]))
                      for name, im in images.items()]
             mod = Module([(im, fs) for im, fs in units if fs], opts)
             mod.build(d, os.environ["LLVM"])

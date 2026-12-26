@@ -102,3 +102,36 @@ test("a failed rescan keeps the previous RAM file through a full-drive retry", a
 	await restored.load(memory, 0);
 	assert.deepEqual(memory, bytes);
 });
+
+test("a stalled read of the other head stops rejection and keeps its RAM", async t => {
+	const dir = new MemDir(), names = Promise.withResolvers<void>();
+	dir.syncNames = () => names.promise;
+	const openFile = dir.open.bind(dir);
+	let stall = false, stopped = 0;
+	dir.open = async (...args) => {
+		const file = await openFile(...args), read = file.read.bind(file);
+		file.read = (dst, opts) => {
+			if (stall && opts.at === DATA) { stopped++; return 0; }
+			return read(dst, opts);
+		};
+		return file;
+	};
+	const writer = await SnapFile.open(dir, new Codec(wasm));
+	const bytes = new Uint8Array(PAGE).fill(29);
+	await writer.save(bytes, undefined, "pair");
+	names.resolve();
+	await writer.prove(writer.current);
+	await writer.close();
+
+	const snap = await SnapFile.open(dir, new Codec(wasm));
+	t.after(() => snap.close());
+	const id = snap.current;
+	stall = true;
+	await assert.rejects(snap.reject(id), { code: "disk-failed" });
+	assert.ok(stopped > 0);
+	stall = false;
+	assert.equal(snap.current, id);
+	const dst = new Uint8Array(PAGE);
+	await snap.load(dst, 0);
+	assert.deepEqual(dst, bytes);
+});

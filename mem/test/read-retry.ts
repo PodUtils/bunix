@@ -6,7 +6,7 @@ import { Chrome, profile, Tab, TestSite } from "../../app/test/site.ts";
 import { workerSite } from "./review/checkpoint-site.ts";
 
 const fault = process.argv[2] ?? "stall-frame";
-assert.ok(["stall-frame", "fail-size"].includes(fault));
+assert.ok(["stall-frame", "fail-size", "fail-reject"].includes(fault));
 const worker = "/tools/pair-worker.js";
 const site = await new TestSite(workerSite("pair-worker.ts", worker)).start();
 const dir = profile("read-retry-" + fault);

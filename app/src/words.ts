@@ -132,7 +132,7 @@ const EN = {
 	otherDisk: "This file contains a disk for a different copy of Linux. Your files haven't changed.",
 	openOther: "Open Linux",
 	lastUsed: "Last used:",
-	missingParts: "This site doesn't have the system version your saved copy needs. Your files haven't changed. A copy saved with the whole system needs a bunix site that supports this kind of Linux.",
+	missingParts: "This site doesn't have the system version your saved copy needs. Your files haven't changed. On the original PC, save a copy with “Include the whole system”. If you already did, open it on a bunix site that offers this kind of Linux.",
 	noRoomFile: "The drive on this PC doesn't have enough room for this copy of Linux. Your files haven't changed.",
 	memory: "This limit takes effect the next time your Linux starts. Your Linux uses only the memory its programs need. A higher limit gives large programs more room.",
 	relayDown: "The relay isn't responding. Linux programs can't make new connections through it. Your Linux can still look up internet addresses and reach a few websites. It will try the relay again on its own.",

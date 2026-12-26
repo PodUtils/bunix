@@ -44,4 +44,26 @@ export async function checkFileHelp(launched: Page, origin: string): Promise<voi
 		const app = (window as unknown as { bunix: import("../../../app/src/main.ts").App }).bunix;
 		return (await app.machines.list()).length;
 	}), 0, "cancelling the file launch leaves the library empty");
+	// The copy has a valid disk but names a system image absent from this site.
+	await launched.evaluate(async () => {
+		const root = await navigator.storage.getDirectory();
+		const handle = await root.getFileHandle("work.bunix");
+		window.dispatchEvent(new CustomEvent("test-file-launch", { detail: handle }));
+	});
+	await launched.locator("#ask-yes").click();
+	await launched.getByText(words.missingParts, { exact: true }).waitFor();
+	const after = await launched.evaluate(async () => {
+		const app = (window as unknown as { bunix: import("../../../app/src/main.ts").App }).bunix;
+		const root = await navigator.storage.getDirectory();
+		const file = await (await root.getFileHandle("work.bunix")).getFile();
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		return { machines: (await app.machines.list()).length, bytes: Array.from(bytes) };
+	});
+	assert.equal(after.machines, 0);
+	assert.deepEqual(Buffer.from(after.bytes), Buffer.from(saved, "base64"));
+	const recovery = launched.locator("#notice-guide");
+	assert.equal(await recovery.getAttribute("href"), "help/saving/");
+	const [guide] = await Promise.all([launched.waitForEvent("popup"), recovery.click()]);
+	await guide.getByRole("heading", { name: "If the other PC cannot open the copy" }).waitFor();
+	await guide.close();
 }

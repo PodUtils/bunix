@@ -193,6 +193,11 @@ is refused, the newest head stays selected and the live disks stay open.
 A storage read error stops startup. A read that returns zero before the
 end of a complete slot, metadata block or frame is a storage error.
 Keep the file intact. Retry when the storage works again.
+
+On a built test site, run `node mem/test/read-retry.ts`. The test
+worker stops a frame read during restore. The page must report a
+drive error. A new tab must resume with the file and tmpfs markers.
+
 If a valid pair requires a different
 CPU count and no compatible pair can start, startup refuses the change.
 The refusal leaves the live disk and its retained views intact.

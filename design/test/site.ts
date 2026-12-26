@@ -10,6 +10,7 @@ import { buildSync } from "esbuild";
 import { chromium, type Page } from "playwright-core";
 import { listen, siteServer } from "../../app/serve.ts";
 import { words } from "../../app/src/words.ts";
+import { checkSetupSpace } from "../site/test/setup-space.ts";
 import { savedFile } from "../site/test/saved-file.ts";
 
 // The browser suite runs the same packer without starting a guest.
@@ -38,7 +39,6 @@ function buildFixture(dir: string): string {
 	});
 	return out;
 }
-
 const temp = process.argv[2] ? null : mkdtempSync(join(tmpdir(), "bunix-reading-"));
 if (temp) process.on("exit", () => rmSync(temp, { recursive: true, force: true }));
 const out = temp ? buildFixture(temp) : resolve(process.argv[2]!);
@@ -403,7 +403,7 @@ try {
 	assert.ok(await panel.isHidden());
 	assert.equal(await topHelp.getAttribute("aria-expanded"), "false");
 	assert.ok(await topHelp.evaluate(link => link === document.activeElement));
-
+	await checkSetupSpace(launched);
 	// Exercise the machine bar in the built page without booting a guest in this fixture.
 	await launched.evaluate(() => {
 		document.body.dataset.view = "machine";

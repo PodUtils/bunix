@@ -67,6 +67,11 @@ function currentTopic(release: Release | null): Topic {
 	if (trouble) {
 		const text = trouble.querySelector("p")?.textContent || trouble.textContent || w.problemText;
 		if (ownChoice) return [w.problem, text, "own-linux"];
+		if (trouble.id === "setup-no") {
+			if (trouble.querySelector('a[href="?home"]')) return [w.problem, text, "computers"];
+			if (setup.dataset.page === "summary") return [w.problem, text, "speed"];
+			if (setup.dataset.page === "welcome") return [w.problem, text, "questions"];
+		}
 		const code = body.dataset.sceneTrouble;
 		return [w.problem, text, code ? faultGuide(code) : history.state?.file ? "setup-file" : "programs"];
 	}

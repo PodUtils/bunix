@@ -39,3 +39,9 @@ If the tab closed before it could save a session, Linux starts again from its di
 ## Can I keep my only copy here?
 
 On the test site, look above the header for the “Test version” notice. An update can make an older test computer unusable. Save your work separately, and keep .bunix downloads private.
+
+## Why am I still on the welcome page after choosing Install?
+
+Read the message above the buttons. If setup says the browser has too little room, [make room for this setup](/help/speed/#s5). If another tab started a computer, choose “Your Linux computers” to find it.
+
+If the message appeared after choosing a file, [check which file setup needs](/help/setup-file/).

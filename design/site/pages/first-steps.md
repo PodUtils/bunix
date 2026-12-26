@@ -21,6 +21,8 @@ If the recommendation leaves out the web browser, choose “Choose my own setup�
 1. Check the keyboard layout and language if setup offers them. On the summary, check the programs, download size and space on the drive. Choose “Install”.
 1. Leave setup to finish. You can use other tabs. Closing this tab pauses setup. Return in the same browser to continue.
 
+If the summary says the browser has too little space, [make room for this setup](/help/speed/#s5) and choose “Install” again.
+
 ## If the bar has no desktop button
 
 A text-only Linux opens at a prompt, where you can type commands. Type `date` and press Enter to try it, or [follow the terminal guide](/help/text-only/).

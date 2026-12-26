@@ -90,6 +90,9 @@ body[data-view=home] #home .machines li > .home-picture ~ .row { grid-column: 3;
 	body[data-view=home] #home .machines li > .home-picture ~ .row { grid-column: 2; grid-row: 2; justify-self: start; }
 }
 
+/* Keep the full setup message above its actions when installation cannot start. */
+#setup:has(#setup-no:not([hidden])) .setup-nav { position: static; }
+
 /* The setup steps use the right side of the header. Keep Help beside the name. */
 #top:has(#help-top) { justify-content: flex-start; }
 #help-top { padding-block: .3rem; }

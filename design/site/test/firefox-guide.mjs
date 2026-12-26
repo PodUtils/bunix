@@ -13,12 +13,15 @@ if (process.argv.length > (small ? 4 : 3)) throw Error("Pass SITE_DIR and option
 if (!site) throw Error("Pass a site with the recommended Firefox setup.");
 const { build } = JSON.parse(readFileSync(join(site, "site.json")));
 const server = await serve(site);
-let browser, page;
+let context, page;
 try {
-	browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
-	page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+	// A private window can have less storage than the recommended installation needs.
+	context = await chromium.launchPersistentContext("", {
+		executablePath: process.env.CHROME, args: ["--no-sandbox"], viewport: { width: 1366, height: 768 },
+	});
+	page = context.pages()[0] ?? await context.newPage();
 	if (small) await page.addInitScript(() => Object.defineProperty(navigator, "deviceMemory", { value: 4 }));
-	console.log(`Build ${build}. Chromium ${browser.version()}. Memory report: ${small ? "4 GiB override" : "browser default"}.`);
+	console.log(`Build ${build}. Chromium ${context.browser().version()}. Memory report: ${small ? "4 GiB override" : "browser default"}.`);
 	await page.goto(server.url + "help/");
 	await page.getByRole("link", { name: "Open Firefox in your Linux", exact: true }).click();
 	const instructions = await page.locator("article ol").first().innerText();
@@ -49,7 +52,7 @@ try {
 		await page.getByRole("button", { name: "Install the recommended Linux", exact: true }).click();
 	}
 	const open = page.getByRole("button", { name: "Open Linux", exact: true });
-	const problem = page.locator("#problem:visible, #setup .trouble:visible button").first();
+	const problem = page.locator("#problem:visible, #setup-no:visible, #setup .trouble:visible button").first();
 	await open.or(problem).first().waitFor({ timeout: 450000 });
 	assert.ok(await open.isVisible(), "setup stopped before offering Open Linux");
 	await page.locator("#help-top").click();
@@ -74,5 +77,5 @@ try {
 	}
 	throw error;
 } finally {
-	try { await browser?.close(); } finally { server.stop(); }
+	try { await context?.close(); } finally { server.stop(); }
 }

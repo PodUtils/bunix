@@ -11,7 +11,7 @@ from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryFile
 
-from firefox_pack import choose, executable_pc, functions, pack_functions, weight
+from firefox_pack import choose, executable_pc, functions, match_first, pack_functions, training_weights, weight
 from a64aot.module import Module, Options
 
 
@@ -44,7 +44,7 @@ def classify(image, selected, trained, words, off):
     return "other pack word"
 
 
-def analyze(root, selection, profiles, omissions=None, independent=None):
+def analyze(root, selection, profiles, omissions=None, independent=None, extra=None):
     first, _, _ = profiles
     if any(report["phase"] != phase or report["trial"] != "stock" or report["endpoint"] != "toolbar"
            for report, phase in zip(profiles, ("first", "second", "return"))):
@@ -55,22 +55,24 @@ def analyze(root, selection, profiles, omissions=None, independent=None):
     if selection["release"] != first["release"] or selection["endpoint"] != first["endpoint"]:
         raise ValueError("selection differs from the training profile")
     if independent is not None:
-        for key in ("trial", "phase", "endpoint", "release", "build", "period"):
-            if independent[key] != first[key]:
-                raise ValueError(f"independent first profile differs in {key}")
-        if independent["sites"] == first["sites"]:
-            raise ValueError("independent profile repeats the training observations")
+        match_first(first, independent)
+        if extra is not None:
+            match_first(extra, independent)
         profiles = [*profiles, independent]
     weights = [weight(report) for report in profiles]
-    images, hashes, ranked = functions(root.resolve(), selection["elfs"], weights[0])
+    if (extra is not None) != ("additionalSampleSha256" in selection):
+        raise ValueError("supply the same training profiles as the selection")
+    counts = weights[0] if extra is None else training_weights(first, extra)
+    images, hashes, ranked = functions(root.resolve(), selection["elfs"], counts)
     if hashes != selection["elfs"]:
         raise ValueError("an ELF differs from the selected input")
     training = {(name, pc): count for name, pc, _, count in ranked}
     chosen = selection["functions"]
     if choose(images, ranked, selection["sourceWords"], selection.get("radius")) != chosen:
         raise ValueError("selected functions differ from training")
+    total = first["samples"] + (extra["samples"] if extra is not None else 0)
     if (sum(r["samples"] for r in chosen) != selection["selectedSamples"]
-            or first["samples"] != selection["totalSamples"]
+            or total != selection["totalSamples"]
             or sum(r["words"] for r in chosen) != selection["sourceWords"]):
         raise ValueError("selected totals differ from training")
 
@@ -100,6 +102,7 @@ def main():
     parser.add_argument("root", type=Path, help="root with the original guest ELF files")
     parser.add_argument("selection", type=Path)
     parser.add_argument("profiles", type=Path, nargs=3, metavar="PROFILE")
+    parser.add_argument("--train-with", type=Path, help="the additional first launch used by the builder")
     parser.add_argument("--omissions", type=Path, help="new JSON lines file for omitted functions")
     parser.add_argument("--independent-first", type=Path,
                         help="also score a first-toolbar profile from a separate fresh installation")
@@ -108,11 +111,16 @@ def main():
     raw = [path.read_bytes() for path in args.profiles]
     if hashlib.sha256(raw[0]).hexdigest() != selection["sampleSha256"]:
         parser.error("the first profile differs from the selection")
+    extra_raw = args.train_with.read_bytes() if args.train_with else None
+    digest = hashlib.sha256(extra_raw).hexdigest() if extra_raw is not None else None
+    if digest != selection.get("additionalSampleSha256"):
+        parser.error("the additional training input differs from the selection")
+    extra = json.loads(extra_raw) if extra_raw is not None else None
     profiles = [json.loads(data) for data in raw]
     output = TemporaryFile(mode="w+", encoding="utf-8", dir=args.omissions.parent) if args.omissions else nullcontext()
     with output as tmp:
         independent = json.loads(args.independent_first.read_bytes()) if args.independent_first else None
-        totals = analyze(args.root, selection, profiles, tmp, independent)
+        totals = analyze(args.root, selection, profiles, tmp, independent, extra)
         if args.omissions:
             tmp.seek(0)
             with args.omissions.open("x", encoding="utf-8") as out:

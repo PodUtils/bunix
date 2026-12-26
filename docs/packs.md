@@ -615,6 +615,15 @@ reason for each discovered function outside the selection. Omit
 `--omissions` to print only the table. Use a solo retirement run to check
 execution and a clean paired run to measure time.
 
+To train on two fresh installations, give the builder `--train-with` and
+the first-toolbar profile from the second installation. Keep the word limit
+fixed for each comparison. The builder adds the instruction samples from
+both visits. They must use the same page build, release and sample period.
+Give the coverage reader the same two training files. Use
+`--independent-first` with a third installation to check the result.
+The selection records both training file digests. Omitting `--train-with`
+keeps the single-visit selection.
+
 For a separate CPU observation, use a stock installation in a fresh Chromium
 browser. Keep the site hash and the Linux CPU allocation with the output.
 

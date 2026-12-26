@@ -35,6 +35,30 @@ def weight(report):
     return weights
 
 
+def match_first(first, other):
+    if type(first.get("period")) is not int or first["period"] <= 0:
+        raise ValueError("expected a positive instruction sample period")
+    for key in ("trial", "phase", "endpoint", "build", "release", "period"):
+        if first[key] != other[key]:
+            raise ValueError(f"independent first profile differs in {key}")
+
+    # The SDK can return the same samples in another order.
+    def observations(report):
+        return Counter((s["path"], s.get("off"), s.get("pid"), s["count"]) for s in report["sites"])
+
+    if observations(first) == observations(other):
+        raise ValueError("independent profile repeats the training observations")
+
+
+def training_weights(first, other):
+    counts = weight(first)
+    if other is not None:
+        match_first(first, other)
+        for name, offsets in weight(other).items():
+            counts[name].update(offsets)
+    return counts
+
+
 def executable_pc(elf, off):
     for va, start, length, _, flags in elf.load:
         if flags & 1 and start <= off and off + 4 <= start + length:
@@ -122,6 +146,7 @@ def main():
     p.add_argument("files", nargs="+", help="absolute guest file names")
     p.add_argument("--words", type=int, default=50000)
     p.add_argument("--radius", type=int, help="keep this many words on each side of a sampled word")
+    p.add_argument("--train-with", type=Path, help="pool samples from a second fresh first launch")
     p.add_argument("--select-only", action="store_true")
     a = p.parse_args()
     if a.words < 1 or len(set(a.files)) != len(a.files) or a.out.exists():
@@ -135,16 +160,23 @@ def main():
     endpoint = report.get("endpoint", "page")
     if endpoint not in ("page", "toolbar"):
         p.error("unknown Firefox sample endpoint")
-    images, digests, ranked = functions(a.root.resolve(), a.files, weight(report))
+    extra_raw = a.train_with.read_bytes() if a.train_with else None
+    extra = json.loads(extra_raw) if extra_raw is not None else None
+    if extra_raw is not None and not isinstance(extra, dict):
+        p.error("expected a second first-launch profile")
+    images, digests, ranked = functions(a.root.resolve(), a.files, training_weights(report, extra))
+    total = report["samples"] + (extra["samples"] if extra is not None else 0)
     chosen = choose(images, ranked, a.words, a.radius)
     words = sum(r["words"] for r in chosen)
     observed = sum(r["samples"] for r in chosen)
     result = dict(release=report["release"], endpoint=endpoint, sampleSha256=hashlib.sha256(raw).hexdigest(),
-                  elfs=digests, totalSamples=report["samples"], selectedSamples=observed,
+                  elfs=digests, totalSamples=total, selectedSamples=observed,
                   sourceWords=words, functions=chosen)
+    if extra_raw is not None:
+        result["additionalSampleSha256"] = hashlib.sha256(extra_raw).hexdigest()
     if a.radius is not None:
         result["radius"] = a.radius
-    print(f"{len(chosen)} functions, {words} source words, {observed} of {report['samples']} samples", flush=True)
+    print(f"{len(chosen)} functions, {words} source words, {observed} of {total} samples", flush=True)
     with TemporaryDirectory(dir=a.out.parent) as d:
         out = Path(d) / "result"
         out.mkdir()

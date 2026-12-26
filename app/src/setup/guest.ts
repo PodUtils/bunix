@@ -10,6 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
+import { finish, unfinished } from "./left.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -112,6 +113,15 @@ export class SetupOps {
 		const r = await this.#machine().exec({ file: "/bin/sh", args: ["-c", THERE, "sh", ...names], timeout });
 		if (r.exitCode !== 0) throw new CodedError("guest-silent", `the look at the packages ended with ${r.exitCode}: ${r.stderr.slice(-300)}`);
 		return r.stdout.split("\n").filter(Boolean);
+	}
+
+	/** What a cut left is finished, before anything else (left.ts). */
+	finish(cut: boolean): Promise<void> {
+		return finish(this.#machine(), cut);
+	}
+
+	unfinished(): Promise<{ name: string; removal: boolean }[]> {
+		return unfinished(this.#machine());
 	}
 
 	/** The login shell and working directory come from the user's Linux account. */

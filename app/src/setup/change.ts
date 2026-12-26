@@ -45,12 +45,12 @@ export interface ChangeOptions {
 	};
 	stop: AbortSignal;
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present">;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present"> & Partial<Pick<SetupOps, "finish" | "unfinished">>;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
 
-export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[]; kept?: string[] }> {
+export async function runChange(o: ChangeOptions, change: Change): Promise<{ left: string[]; failed: string[]; kept?: string[]; unfinished?: string[] }> {
 	const { system, view, stop, pause } = o, all = system.features ?? {};
 	const machine = () => {
 		const m = o.machine();
@@ -63,8 +63,13 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	const left = [...change.left ?? []], failed = [...change.failed ?? []], kept = [...change.kept ?? []];
 	const patient = <T>(what: string, fn: () => Promise<T>, id: string | null, tested = false) => patiently({ view, stop, pause, what, tested }, fn, id);
 	const keep = (x: Partial<MachineRecord>) => patient("save program choices", () => o.set(x), null);
+	// This change was begun before and cut. It is finished from its own record:
+	// a program that is half removed is not "there" any more, and still has to go.
+	const resumed = !!o.record().change;
 	let pending = { ...change };
 	await keep({ change: pending });
+	// Where this does not work, the steps below say why.
+	await ops.finish?.(resumed).catch((e: Error) => view.line(e.message));
 	const of = change.add.length + change.remove.length;
 	let n = 0;
 	const show = (id: string, what: "add" | "remove" | "test") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
@@ -115,9 +120,10 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		n++;
 		const installed = has();
 		let features = installed;
-		if (installed.includes(id) && all[id] && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
+		if ((resumed || installed.includes(id)) && all[id] && !installed.some((other) => other !== id && closure(all, [other]).includes(id))) {
 			show(id, "remove");
 			if (await off(id)) features = installed.filter((x) => x !== id);
+			else if (!installed.includes(id)) features = [...installed, id];
 		}
 		if (features.includes(id)) kept.push(id);
 		pending = { ...pending, remove: pending.remove.slice(1), kept: [...kept] };
@@ -144,7 +150,12 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 		pending = { ...pending, add: pending.add.slice(1), testing: undefined, left: [...left], failed: [...failed] };
 		await keep({ change: pending });
 	}
-	await keep({ change: undefined });
+	// "Finished" is what the package manager shows, and nothing less.
+	const half = await ops.unfinished?.().catch((e: Error) => (view.line(e.message), [])) ?? [];
+	const ours = new Set([...change.add, ...change.remove].flatMap((id) => all[id]?.packages ?? []));
+	const open = half.filter((p) => ours.has(p.name) || change.remove.length > 0 && p.removal).map((p) => p.name);
+	// What the user chose to keep or to leave out is not asked again.
+	await keep({ change: open.length && !kept.length && !left.length ? pending : undefined });
 	view.part(1);
-	return { left, failed, ...(kept.length ? { kept } : {}) };
+	return { left, failed, ...(kept.length ? { kept } : {}), ...(open.length ? { unfinished: open } : {}) };
 }

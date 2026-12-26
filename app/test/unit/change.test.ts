@@ -19,7 +19,7 @@ test("a change removes first what needs another one, and adds what is needed fir
 	assert.deepEqual(packagesOnlyOf(all, "python", ["python", "code"]), ["python3"], "git stays for the other one");
 });
 
-function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean } = {}) {
+function world(o: { change?: Change; has?: string[]; bad?: string; packages?: string[]; /** The package manager says yes and does nothing. */ lies?: boolean ; half?: { name: string; removal: boolean }[] } = {}) {
 	const did: string[] = [], writes: Partial<MachineRecord>[] = [], stop = new AbortController();
 	const machine = { sync: async () => true }, there = new Set((o.has ?? []).flatMap((id) => all[id]!.packages));
 	let record = {
@@ -46,6 +46,8 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 			},
 			ops: {
 				can: () => true,
+				finish: async (cut) => void did.push(`finish ${cut}`),
+				unfinished: async () => o.half ?? [],
 				order: async (program) => void did.push(program.join(" ")),
 				present: async (names) => names.filter((n) => there.has(n)),
 				run: async (op, args) => {
@@ -66,7 +68,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 test("a change installs, tests and removes, and the record says each step", async () => {
 	const w = world({ has: ["python"] });
 	assert.deepEqual(await w.go({ add: ["code"], remove: ["python"] }), { left: [], failed: [] });
-	assert.deepEqual(w.did, ["remove python3", "install gcc git", "try true"], "git stays, because what comes next needs it");
+	assert.deepEqual(w.did.filter((x) => !x.startsWith("finish")), ["remove python3", "install gcc git", "try true"], "git stays, because what comes next needs it");
 	assert.deepEqual([w.record.features, w.record.change], [["code"], undefined]);
 });
 
@@ -79,14 +81,14 @@ test("what cannot be installed is left out, with all that needs it", async () =>
 test("a cut change goes on with what is missing", async () => {
 	const change = { add: ["python", "code"], remove: [] }, w = world({ change, has: ["python"] });
 	await w.go(change);
-	assert.deepEqual(w.did, ["install gcc git", "try true"]);
+	assert.deepEqual(w.did.filter((x) => !x.startsWith("finish")), ["install gcc git", "try true"]);
 });
 
 test("a later visit skips a removal already recorded before the tab closed", async () => {
 	const change = { remove: ["web", "python"], add: [] };
 	const w = world({ has: ["python"], change });
 	await w.go(change);
-	assert.deepEqual(w.did, ["remove python3 git"]);
+	assert.deepEqual(w.did.filter((x) => !x.startsWith("finish")), ["remove python3 git"]);
 	assert.deepEqual(w.record.features, []);
 	assert.equal(w.record.change, undefined);
 });
@@ -105,14 +107,14 @@ test("a tab that has lost the machine cannot begin a program change", async () =
 	w.stop.abort(new Error("the machine moved"));
 	await assert.rejects(w.go({ add: ["code"], remove: [] }), /the machine moved/);
 	assert.deepEqual(w.writes, []);
-	assert.deepEqual(w.did, []);
+	assert.deepEqual(w.did.filter((x) => !x.startsWith("finish")), []);
 });
 
 test("handover during the guest flush leaves the plan with the next owner", async () => {
 	const w = world(), plan = { add: ["code"], remove: [] };
 	w.machine.sync = async () => { w.stop.abort(new Error("the machine moved")); return true; };
 	await assert.rejects(w.go(plan), /the machine moved/);
-	assert.deepEqual(w.did, ["install gcc git"]);
+	assert.deepEqual(w.did.filter((x) => !x.startsWith("finish")), ["install gcc git"]);
 	assert.deepEqual(w.writes, [{ change: plan }]);
 	assert.deepEqual(w.record.features, []);
 });
@@ -130,7 +132,7 @@ test("a full drive retries the record write without repeating the guest operatio
 	};
 	await w.go({ add: ["code"], remove: [] });
 	assert.deepEqual(questions, [["disk-full", null]]);
-	assert.deepEqual(w.did, ["install gcc git", "try true"]);
+	assert.deepEqual(w.did.filter((x) => !x.startsWith("finish")), ["install gcc git", "try true"]);
 	assert.deepEqual([w.record.features, w.record.change], [["code"], undefined]);
 });
 
@@ -150,7 +152,7 @@ test("a kill during a program test resumes the test with the installed program",
 test("removing a program keeps packages chosen separately in the setup file", async () => {
 	const w = world({ has: ["python"], packages: ["git"] });
 	await w.go({ add: [], remove: ["python"] });
-	assert.deepEqual(w.did, ["remove python3"]);
+	assert.deepEqual(w.did.filter((x) => !x.startsWith("finish")), ["remove python3"]);
 	assert.deepEqual(w.record.features, []);
 });
 
@@ -184,9 +186,30 @@ test("nothing to install is not added, and nothing to remove is not removed", as
 test("a switch counts as off only when its test fails", async () => {
 	const w = world({ has: ["switch"] });
 	assert.deepEqual((await w.go({ add: [], remove: ["switch"] })).kept, ["switch"]);
-	assert.deepEqual(w.did, ["turn off", "try true"]);
+	assert.deepEqual(w.did.filter((x) => !x.startsWith("finish")), ["turn off", "try true"]);
 	const off = world({ has: ["switch"] });
 	off.refuse = "try";
 	assert.deepEqual(await off.go({ add: [], remove: ["switch"] }), { left: [], failed: [] });
 	assert.deepEqual(off.record.features, []);
+});
+
+test("a removal that was cut is finished although the program is not there any more", async () => {
+	// Half removed: the page saw that it is not there. The record of the change still has it.
+	const w = world({ has: [], change: { add: [], remove: ["python"] } });
+	await w.go({ add: [], remove: ["python"] });
+	assert.deepEqual(w.did, ["finish true", "remove python3 git"], "what a cut left first, then the removal");
+	assert.deepEqual([w.record.features, w.record.change], [[], undefined]);
+	const fresh = world({ has: [] });
+	await fresh.go({ add: [], remove: ["python"] });
+	assert.deepEqual(fresh.did, ["finish false"], "without a cut, what is not there is not removed");
+});
+
+test("\"finished\" is what the package manager shows: else the change stays and says which packages", async () => {
+	const half = [{ name: "git", removal: true }, { name: "mine", removal: false }];
+	const w = world({ has: ["python"], half });
+	assert.deepEqual(await w.go({ add: [], remove: ["python"] }), { left: [], failed: [], unfinished: ["git"] });
+	assert.deepEqual(w.record.change, { add: [], remove: [], kept: [] });
+	const add = world({ half: [{ name: "mine", removal: false }] });
+	assert.deepEqual(await add.go({ add: ["code"], remove: [] }), { left: [], failed: [] }, "a package of the user is not this change");
+	assert.equal(add.record.change, undefined);
 });

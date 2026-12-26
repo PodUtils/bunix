@@ -246,6 +246,10 @@ const EN = {
 		doneLead: "You can return to Linux.",
 		cut: "Setup was still changing your programs when this page closed.",
 		goOn: "Continue",
+		repairing: "Linux is repairing a program change that was interrupted. This can take a minute or two.",
+		unfinished: (what: string) => `Still not finished: ${what}.`,
+		notDone: "Program changes are not finished",
+		notDoneLead: "Some packages are still unfinished. You can go back to Linux, and continue later.",
 	},
 
 	home: {

@@ -14,6 +14,7 @@ import { choose, entry, singles } from "./choices.ts";
 import { chooser } from "./choose.ts";
 import { SetupOps } from "./guest.ts";
 import { changes, look, type Here } from "./here.ts";
+import { finish } from "./left.ts";
 import { featureWords, list, systemWords, text } from "./words.ts";
 import { dropNotice, el, notice, show } from "../ui.ts";
 
@@ -40,7 +41,8 @@ export class Programs {
 		// What the release of this Linux does not know stays in its record as it is.
 		const all = session.system.features ?? {}, has = [...was.filter((id) => !Object.hasOwn(all, id)), ...here.has];
 		const same = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
-		if (session.state !== "gone" && !same(singles(here.all, was), singles(here.all, has))) {
+		// While a change is not finished, the record is its plan: nothing is taken out of it.
+		if (session.state !== "gone" && !session.record.change && !same(singles(here.all, was), singles(here.all, has))) {
 			app.note(`programs: the record had ${was.join(", ") || "nothing"}, and Linux has ${has.join(", ") || "nothing"}`);
 			await session.set({ features: has });
 			if (app.session === session) app.record = session.record;
@@ -52,6 +54,13 @@ export class Programs {
 	/** After the start of Linux: go on with a change that was cut, and put a record of release three right. */
 	async start(session: Session): Promise<void> {
 		const { change, features = [] } = session.record, { features: all = {}, layered = [] } = session.system;
+		// Linux is in order again before the user does anything: a cut leaves apt refusing all.
+		if (session.machine && canChange(session.system)) {
+			// This can take a minute or more: say it first.
+			if (change) notice("programs", text.programs.repairing);
+			await finish(session.machine, !!change).catch((e: Error) => this.app.note(`programs: ${e.message}`));
+			if (this.app.session !== session) return;
+		}
 		if (change) notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
 		else if (this.can && features.some((id) => all[id] && !changes(all[id]) && !all[id].onBase && !layered.includes(id))) await this.#look(session);
 	}
@@ -137,7 +146,7 @@ export class Programs {
 		try {
 			const { all } = await this.#look(session);
 			stop.signal.throwIfAborted();
-			const { left, failed, kept } = await runChange({
+			const { left, failed, kept, unfinished } = await runChange({
 				system: { ...session.system, features: { ...session.system.features, ...all } }, record: () => session.record, machine: () => session.machine, set: (x) => session.set(x), stop: stop.signal, pause,
 				view: {
 					...asking((x) => {
@@ -157,13 +166,15 @@ export class Programs {
 				...(kept?.length ? [`Still installed: ${names(kept)}.`] : []),
 				...(left.length ? [text.ready.missing(names(left))] : []),
 				...(failed.length ? [text.ready.untested(names(failed))] : []),
+				...(unfinished?.length ? [t.unfinished(list(unfinished))] : []),
 			];
+			const title = unfinished?.length ? t.notDone : t.done;
 			drawFrame(root, PAGES, "ready", {
-				title: t.done, lead: t.doneLead, body: notes.map((s) => h("p", { className: "test" }, s)),
+				title, lead: unfinished?.length ? t.notDoneLead : t.doneLead, body: notes.map((s) => h("p", { className: "test" }, s)),
 				main: { text: t.back, run: () => this.#back() },
 			});
 			if (document.body.dataset.view === "setup") root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
-			else if (document.body.dataset.view === "machine") notice("programs", [t.done, ...notes].join(" "));
+			else if (document.body.dataset.view === "machine") notice("programs", [title, ...notes].join(" "));
 		} catch (e) {
 			if (!stop.signal.aborted) throw e;
 		} finally {

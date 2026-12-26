@@ -269,6 +269,29 @@ async function terminal(x: Bench) {
 	x.eq(await t.must("cat /etc/review-local.conf"), "edited", "apt remove keeps the user's settings");
 }
 
+async function extra(x: Bench) {
+	let t = await start(x, false);
+	await t.must(fixture.replaceAll("review-local", "zip"));
+	await t.must("apt-mark auto review-local; sync");
+	await t.p.evaluate(`bunix.session.set({
+		features: [...bunix.session.record.features ?? [], "zip"],
+		change: { add: [], remove: ["zip"], removing: ["zip"], audit: ["zip"] }
+	})`);
+	t = await restart(x, t);
+	await t.p.click(prompt("Continue"));
+	const asked = "!!document.querySelector('#setup .trouble:not([hidden]) button')";
+	await t.waitFor(asked + " || document.getElementById('setup').dataset.page === 'ready'", 180_000);
+	x.eq(await t.p.evaluate(asked), true, "the expanded apt removal needs an answer");
+	const status = "dpkg-query -W -f '\\${binary:Package} \${db:Status-Abbrev}' review-local zip";
+	x.eq((await t.must(status)).trim(), "review-local ii \nzip ii".trim(), "the hook refused the whole removal");
+	await t.must("apt-mark manual review-local; sync");
+	await t.p.click("#setup .trouble button:text-is('Try again')");
+	await t.waitFor("document.getElementById('setup').dataset.page === 'ready'", 180_000);
+	x.match(await t.p.evaluate("document.getElementById('setup').innerText") as string, /Program changes finished/);
+	x.eq((await t.must(status)).trim(), "review-local ii \nzip rc".trim(), "only the recorded name went");
+	x.eq(await t.must("cat /etc/zip.conf /etc/review-local.conf"), "edited\nedited", "both settings survived");
+}
+
 async function unrelated(x: Bench) {
 	let t = await start(x, false);
 	await t.must("printf 'review-local deinstall\\n' | dpkg --set-selections; sync");
@@ -281,4 +304,4 @@ async function unrelated(x: Bench) {
 	x.eq(result.stdout.trim(), "edited\nri", "the pending addition preserves the terminal removal and its settings");
 }
 
-await main({ fullcuts: { run: (x) => full(x, 2) }, refused: { run: refused }, clean: { run: clean }, terminal: { run: terminal }, unrelated: { run: unrelated }, cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });
+await main({ extra: { run: extra }, fullcuts: { run: (x) => full(x, 2) }, refused: { run: refused }, clean: { run: clean }, terminal: { run: terminal }, unrelated: { run: unrelated }, cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });

@@ -54,7 +54,13 @@ function guest(t: TestContext, states: Record<string, string>) {
 		const records = readFileSync(join(db, "status"), "utf8").split("\n\n");
 		return records.find((r) => r.startsWith("Package: " + name + "\n"))?.match(/^Status: (.*)$/m)?.[1];
 	};
-	return { run, status, markForRemoval, settings: (name: string) => existsSync(join(root, "etc", name + ".conf")) };
+	const hold = (name: string) => {
+		const r = spawnSync("dpkg", ["--force-not-root", "--admindir=" + db, "--set-selections"], {
+			input: name + " hold\n", encoding: "utf8", timeout: 10_000,
+		});
+		assert.equal(r.status, 0, r.stderr);
+	};
+	return { run, status, markForRemoval, hold, settings: (name: string) => existsSync(join(root, "etc", name + ".conf")) };
 }
 
 test("a cut page addition preserves configuration from an unrelated terminal removal", (t) => {
@@ -93,6 +99,28 @@ test("opening a machine leaves the user's half-configured package alone", (t) =>
 	const g = guest(t, { "user-pkg": "install ok half-configured" });
 	g.run("look");
 	assert.equal(g.status("user-pkg"), "install ok half-configured");
+});
+
+test("legacy consent includes only eligible exact names and rechecks a new hold", (t) => {
+	const g = guest(t, {
+		"marked-ri": "deinstall ok installed",
+		"marked-rh": "deinstall ok half-installed",
+		"marked-pi": "purge ok installed",
+		"pending-if": "install ok half-configured",
+		"wanted-hold": "hold ok installed",
+		"excluded-ri": "deinstall ok installed",
+	});
+	const allowed = ["marked-ri", "marked-rh", "marked-pi", "pending-if", "wanted-hold"];
+	const shown = g.run("look", ...allowed).split("\n");
+	assert.deepEqual(shown, ["marked-ri", "marked-rh"]);
+	g.hold("marked-ri");
+	assert.throws(() => g.run("remove", ...shown), /Package state changed/);
+	assert.equal(g.status("marked-ri"), "hold ok installed");
+	assert.equal(g.status("marked-rh"), "deinstall ok half-installed");
+	assert.equal(g.status("marked-pi"), "purge ok installed");
+	assert.equal(g.status("pending-if"), "install ok half-configured");
+	assert.equal(g.status("excluded-ri"), "deinstall ok installed");
+	for (const name of [...allowed, "excluded-ri"]) assert.ok(g.settings(name), name);
 });
 
 test("a failed dpkg query cannot confirm that all packages are whole", async (t) => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Codec, PAGE } from "../src/codec.ts";
+import { Codec, FRAME_HEAD, PAGE } from "../src/codec.ts";
 import { CodedError } from "../src/codes.ts";
 import { checkRestoreRead } from "../src/vm-error.ts";
 import { FILES, SnapFile } from "../src/snapfile.ts";
@@ -135,3 +135,42 @@ test("a stalled read of the other head stops rejection and keeps its RAM", async
 	await snap.load(dst, 0);
 	assert.deepEqual(dst, bytes);
 });
+
+for (const [operation, address] of [["load", DATA], ["prove", DATA + FRAME_HEAD]] as const) {
+	test("one inconsistent frame read during " + operation + " keeps the only save", async t => {
+		const dir = new MemDir(), original = dir.open.bind(dir);
+		let flip = false;
+		dir.open = async (...args) => {
+			const file = await original(...args), read = file.read.bind(file);
+			file.read = (dst, pos) => {
+				const count = read(dst, pos);
+				if (flip && count && pos.at === address) {
+					flip = false;
+					dst[0]! ^= 1;
+				}
+				return count;
+			};
+			return file;
+		};
+		const snap = await SnapFile.open(dir, new Codec(wasm));
+		const page = new Uint8Array(PAGE).fill(37);
+		await snap.save(page, undefined, "only save");
+		await snap.prove(snap.current);
+		flip = true;
+		if (operation === "prove") await snap.prove(snap.current);
+		else {
+			const loaded = new Uint8Array(PAGE);
+			await snap.load(loaded, 0);
+			assert.deepEqual(loaded, page);
+		}
+		assert.equal(flip, false);
+		await snap.close();
+		dir.crash();
+		const next = await SnapFile.open(dir, new Codec(wasm));
+		t.after(() => next.close());
+		assert.equal(next.meta(), "only save");
+		const restored = new Uint8Array(PAGE);
+		await next.load(restored, 0);
+		assert.deepEqual(restored, page);
+	});
+}

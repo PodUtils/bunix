@@ -74,7 +74,8 @@ if (phase === "pending") {
 let loading = false;
 const failSize = query.has("fail-size"), stallFrame = query.has("stall-frame");
 const failReject = query.has("fail-reject");
-if (stallFrame || failSize || failReject) {
+let badFrameOnce = query.has("once-frame");
+if (stallFrame || failSize || failReject || badFrameOnce) {
 	const load = SnapFile.prototype.load;
 	SnapFile.prototype.load = async function (...args) {
 		loading = true;
@@ -92,7 +93,11 @@ SnapFile.open = (dir, codec, wait) => open.call(SnapFile, {
 			read(buf, opts) {
 				if (loading && stallFrame && opts.at >= DATA && buf.length === FRAME_HEAD) return 0;
 				const n = f.read(buf, opts);
-				if (loading && failReject && opts.at >= DATA && n === FRAME_HEAD) buf[0]! ^= 1;
+				if (loading && (failReject || badFrameOnce) && opts.at >= DATA && n === FRAME_HEAD) {
+					if (badFrameOnce) self.postMessage({ t: "log", msg: "test changed one RAM frame read" });
+					buf[0]! ^= 1;
+					badFrameOnce = false;
+				}
 				return n;
 			},
 			close: f.close.bind(f),

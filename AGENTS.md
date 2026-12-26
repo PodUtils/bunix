@@ -3,6 +3,23 @@
 Read this file first. Its rules apply to each session, and they have
 priority over every other default. `CLAUDE.md` imports this file.
 
+## Start here after a pause
+
+Development paused on 2026-12-26 after the first beta. Read in this order:
+
+1. This file.
+2. `docs/status.md`: what is live, the open faults, what not to try again,
+   and the branches with unfinished work.
+3. `TODO/PROGRESS.md`: the next steps.
+4. `docs/design.md`: how it works and where each part is.
+5. `docs/maintenance.md`: "Build and test", "A publication of the site",
+   "Rules of proof" and "Traps".
+
+Before the first change, look that the site is well:
+`gh run list -R PodUtils/bunix -w watch.yml -L 3`, and
+`curl https://bunix.ajam.dev/site.json`. A user can have a Linux of the beta:
+do not break it (section 2).
+
 ## 1. What bunix is
 
 `bunix` is a real Linux in a browser tab: Debian 13 with systemd, on a
@@ -24,6 +41,7 @@ This repository has the product in the page:
 | bench/ | The benchmark that each speed and memory claim comes from |
 | sdk/ | The patches for the JavaScript SDK of unkernel |
 | deploy/ | The public site: the Worker and the script that publishes it |
+| features/ | The catalogue of what a person can choose for a Linux |
 
 Each part works alone with the SDK of upstream. A part that is late or
 fails does not stop the product.
@@ -74,12 +92,14 @@ everything must be statically compiled." (the owner, 2026-11-05)
 
 * Work on `main`. A release comes from `main` only. Other branches at
   GitHub, and nothing else:
-  * `wip/NAME`: unfinished work at the end of a session (recorded in
-    `docs/HANDOFF.md`).
+  * `wip/NAME`: paused work (recorded in `docs/status.md`, "Unfinished
+    work"). Never clean it away.
   * `next`: the candidate of the next release. The same commit goes to
     `main` when it is good.
   * `try/NAME`: test runs. Delete the branch when its runs are done; a
-    clean-up deletes those older than three days, after a backup.
+    clean-up deletes those older than three days, after a backup. Keep the
+    few that `docs/status.md`, "Unfinished work", names as having no `wip/`
+    copy.
   * `inputs`, `layers`, `packs` and `programs/NAME`: a push there starts
     the workflow of that name.
 * Parallel agents use local worktrees under `.claude/worktrees/` on local
@@ -165,9 +185,9 @@ everything must be statically compiled." (the owner, 2026-11-05)
 
 ## 8. The start of a session
 
-1. Read `docs/HANDOFF.md`, `TODO/PROGRESS.md`, `docs/decisions.md`,
-   `docs/hosted-sessions.md`, `docs/maintenance.md`, and
-   `docs/design.md`.
+1. Read `docs/HANDOFF.md`, `docs/status.md`, `TODO/PROGRESS.md`,
+   `docs/decisions.md`, `docs/hosted-sessions.md`, `docs/maintenance.md`,
+   and `docs/design.md`.
 2. Run `sh scripts/session-start.sh` (Claude Code calls it through
    `.claude/session-start.sh`; on Gemini / Antigravity Cloud use
    `--no-watchers` and start `--run-watcher watch` and `--run-watcher

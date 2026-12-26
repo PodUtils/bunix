@@ -163,7 +163,7 @@ Each brief carries these items:
 * Before a long step, set the entry to `partial` and record completed
   progress so compaction or restart loses nothing.
 * At the end of a session, commit unfinished worker branches and push them
-  as `wip/NAME`, naming them in `docs/HANDOFF.md`. Push every completed
+  as `wip/NAME`, naming them in `docs/status.md`. Push every completed
   step to `origin main`.
 
 ## A run of a workflow

@@ -1,7 +1,9 @@
 # Before the first beta
 
-No user has data in the product now, so each path, name and format can still
-change. After the first beta they cannot, without a migration. Reviews of the
+The owner had the first beta published on 2026-12-26 with some of these entries
+open. From now on a user can have data in a machine, so a path, name or format
+changes only with a way for such a machine, or with a clear refusal that changes
+nothing. Reviews of the
 design and of the code from outside found these points on 2026-12-23. Each one
 is an entry of the record. Defects are in it too.
 
@@ -48,6 +50,6 @@ is an entry of the record. Defects are in it too.
 ## The address
 
 The site is at <https://bunix.ajam.dev> (the owner, 2026-12-23). The data of a
-user belongs to the address of a site, so this address stays. Until the first
-beta it has test versions: a later version can refuse a machine of an earlier
-one, and the page says so.
+user belongs to the address of a site, so this address stays. The beta is still
+marked as a test version, and the page says that a later version might not open
+a machine of this one.

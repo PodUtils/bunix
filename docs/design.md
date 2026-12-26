@@ -33,18 +33,80 @@ processor with a compiler to wasm. The reasons for this base:
 The defaults: the kernel with 32-bit memory, one processor on a weak PC, 384
 to 512 MiB of memory for the guest.
 
-## Parts
+## How it works
 
-| Part | Decision |
-| --- | --- |
-| Translator (aot/) | Whole functions of the guest go through LLVM before they run. The result is kept in packs of a few MB. A pack is found by the hash of each 4 KiB page of code, so no path and no ELF file is trusted. The code runs under the real memory management unit, and can return to `kwemu` at each instruction. |
-| Disk (disk/) | A compressed log in a fixed pool of files, with two checkpoints. No file is made or removed after the format, because the browser does not make file names durable. |
-| Image and memory (mem/) | The root image is read by range and kept on disk, not in memory. Memory goes back by a snapshot without the free pages: the worker of the kernel ends, and a new one goes on from the snapshot. |
-| Network (net/) | The card of the guest and a transport interface with credit for each connection. Ways out: host sockets, a Wisp server, Tailscale, plain `fetch()` for hosts that allow it. The relays belong to `PodUtils/podcrates`. |
-| System | Debian 13 with stock systemd, the kernel options and a golden snapshot with a new identity for each user. `PodUtils/podos` owns it. |
-| Desktop (desktop/) | The screen, the input, the clipboard and the sound of the guest on the page. |
-| Page (app/) | A site of static files that can be installed as an app of the browser. |
-| Benchmark (bench/) | One harness. The same commands and inputs run native, in the page of upstream and in our page. |
+```
+tab: page (app/src/main.ts)  --- service worker (sw.js): the files of one build
+ |    setup, terminal, menu, desktop view; no Linux code runs here
+ |
+ +- kernel worker (vm-worker)    Linux 7.3 as wasm; kwemu runs the programs
+ |     +- cpu worker             one processor in the public site
+ |     +- disk (disk/)           compressed log in OPFS; a flush worker
+ |     +- saved memory (mem/)    snapshot in OPFS
+ +- net worker                   the host side of the network
+ +- load and files workers       downloads of setup; save to a file
+
+host of the site: static files, /relay.json, /r/c/ (deploy/worker.ts)
+relay (PodUtils/podcrates): raw connections of the guest
+```
+
+A start:
+
+1. The page checks the browser. It reads `site.json` and the release.
+2. First visit: setup (`app/src/setup/`) loads the image and the layers that
+   the choice needs, starts Linux from a started machine of the build, makes
+   the settings, installs and tests programs, saves and opens again.
+3. Later visit: Linux goes on from its saved memory when no disk was written
+   after the save (`mem/src/guard.ts`). Else it boots from its disk. A boot
+   keeps the files and loses the open programs.
+4. A quiet Linux is saved after some seconds and stands still (`mem/src/plan.ts`).
+   This gives memory back.
+
+The release and its parts:
+
+* A **release** is `c/HASH/release.json`. It names each part (kernel, image,
+  layers, started machine, pack, runtime, desktop) by its SHA-256. The page
+  uses no byte before it compared the hash.
+* The **image** is Debian as a read-only EROFS file system. A **layer** is a
+  further read-only disk for a set of programs (desktop, Firefox, office). The
+  **data disk** holds all changes. A machine keeps its image and layers for its
+  whole life.
+* The **kernel** is one wasm file. The programs of the guest are arm64 code.
+  `kwemu` in the kernel interprets and compiles them. A **pack** has common
+  code translated before (aot/).
+* A **saved file** (`.bunix`, `app/src/envelope.ts`) has the data disk, and the
+  image if the user chose the whole system. A **setup file**
+  (`NAME.bunix.json`) has the choices only.
+* The **relay**: `relay.json` of the site has hosts and a token that the
+  Worker renews. The page's client is `net/src/forward.ts`.
+
+## Where each part is
+
+| Path | What | Decision |
+| --- | --- | --- |
+| app/src/ | The page: checks, start, session, saves, machines, menu, service worker, words | A site of static files, installable |
+| app/src/setup/ | Setup, later changes of programs, setup file | |
+| app/systems/ | One directory for each system; the site has `debian` | The page knows no path or user of a guest |
+| app/build.sh, app/pack.ts, app/make-golden.ts, app/make-features.ts | The build of the site, the started machine, the trials of programs | |
+| features/ | What a person can choose | A choice is offered only after a trial |
+| disk/ | The disk | A compressed log in a fixed pool of files, two checkpoints. No file is made or removed after the format, because the browser does not make file names durable |
+| mem/ | Snapshots, the return of memory, the image cache | The root image is read by range and kept on disk. Memory goes back by a snapshot without the free pages |
+| net/ | The network of the guest | A transport interface with credit for each connection. Ways out: forward relay, host sockets, Wisp, Tailscale, plain `fetch()` |
+| desktop/ | Screen, input, clipboard, sound, and the features of the desktop | X in the guest, Mesa in software |
+| aot/ | The translator | Whole functions go through LLVM. A pack is found by the hash of each 4 KiB page of code |
+| sdk/patches/ | Changes to the JavaScript SDK of unkernel | |
+| design/ | Look, fonts, pictures of setup | |
+| bench/ | Benchmark and scoreboard | The same commands run native, in upstream and here |
+| deploy/ | Worker, deployment, way back | |
+| scripts/, tools/ | Inputs, checks, publication, gate on a machine of our own | |
+| crates/bunix-todo/ | The checker of `TODO/` | |
+
+The guest is not in this repository: kernel, kernel patches, `kwemu`, images
+and the program `guest` in Linux are in `PodUtils/podos`
+(`inputs.lock.json` names the commit).
+
+The defaults: a kernel with 32-bit memory, one processor, 384 MiB of memory
+for Linux with text only and more with a desktop.
 
 ## Rules between the parts
 
@@ -99,3 +161,4 @@ Two other engines were tested and not taken:
   (Firefox, Safari) a page cannot stop a sender that is too fast.
 * A laptop with 4 GB is not measured. The numbers come from servers with
   limits.
+* One processor. No GPU of the PC. No programs for x86-64.

@@ -26,7 +26,7 @@
 # layer of the web browser, a slow login, a dark and a light PC, the look of the desktop point by point, and that a
 # way which is switched off is offered to nobody.
 # `added`, `single` and `olduser`: each program is added after setup and removed again, and Linux itself is asked each time, also on a Linux with
-# text only and on two that the public version made. For those OLD_SITE is the directory of the public version's site.
+# text only and on two that r9 made. For `olduser` OLD_R9 is the directory of the site of r9.
 # OWN_SLOT is a command in front of each step ("slot 1").
 # CHROME names the browser. The gate begins with OWN_GATE_FREE GB of free disk
 # (12) and ends itself below OWN_GATE_FLOOR GB (6), with OUT/STOPPED.
@@ -46,6 +46,7 @@ rm -f "$out/STOPPED"
 commit=$(git rev-parse HEAD) hash=$(node tools/site-hash.mjs "$site") began=$(date -u +%Y-%m-%dT%H:%MZ)
 read -ra slot <<<"${OWN_SLOT:-}"
 [ -z "${OLD_SITE:-}" ] || { OLD_SITE=$(cd "$OLD_SITE" && pwd); export OLD_SITE; }
+[ -z "${OLD_R9:-}" ] || { OLD_R9=$(cd "$OLD_R9" && pwd); export OLD_R9; }
 
 layers=$(node -p 'Object.keys(JSON.parse(require("fs").readFileSync("inputs.lock.json", "utf8")).release.site.layers ?? {}).length ? "yes" : "no"')
 mkdir -p "$out/look"
@@ -79,8 +80,9 @@ work() {
 	added) take && node app/relay-file.ts "$OUT/relay.json" && node app/test/later-add.ts usual text ;;
 	single) take && node app/relay-file.ts "$OUT/relay.json" && node app/test/later-add.ts singles ;;
 	olduser)
-		[ -s "${OLD_SITE:-}/site.json" ] || { echo "olduser: OLD_SITE must be the directory of the public version's site"; return 1; }
-		take && node app/relay-file.ts "$OUT/relay.json" && node app/test/later-add.ts before ;;
+		# Always against r9 (bec78e4bff28): the fault that this tests existed until r9.
+		[ -s "${OLD_R9:-}/site.json" ] || { echo "olduser: OLD_R9 must be the directory of the site of r9"; return 1; }
+		take && node app/relay-file.ts "$OUT/relay.json" && OLD_SITE=$OLD_R9 node app/test/later-add.ts before ;;
 	typing) take && node app/relay-file.ts "$OUT/relay.json" && node app/test/typing.ts ;;
 	close) take && node app/relay-file.ts "$OUT/relay.json" && node app/test/cold-close.ts start setup ;;
 	score) node scripts/score-site.mjs "$site" ;;

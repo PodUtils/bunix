@@ -4,6 +4,19 @@ import { readFull, type SyncFile } from "./files.ts";
 import type { SnapMeta } from "./guard.ts";
 import { emptySlot, readSlot, type Head } from "./snaphead.ts";
 
+export interface Save {
+	f: SyncFile;
+	slot: number;
+	head: Head;
+}
+
+/** Recovery can select a compatible head before the last publication. */
+export function newest(saves: readonly Save[]): Save | undefined {
+	let latest = saves[0];
+	for (const s of saves) if (!latest || s.head.seq > latest.head.seq) latest = s;
+	return latest;
+}
+
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 export function metaHash(codec: Codec, h: Pick<Head, "parts">, bytes: Uint8Array): string {

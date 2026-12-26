@@ -11,7 +11,7 @@ import type { LoadStats, SaveOptions, SaveStats } from "./snaptypes.ts";
 import { FrameWriter, readFrames, type FrameTimes, type Run } from "./snapframes.ts";
 import { breathe } from "./breathe.ts";
 import { canAppend, DATA, readSlot, wipeSlot, writeSlot, type Head, type Part } from "./snaphead.ts";
-import { metaHash, metaOf, retainedPoints } from "./snaproots.ts";
+import { metaHash, metaOf, retainedPoints, newest, type Save } from "./snaproots.ts";
 export type * from "./snaptypes.ts";
 
 /** The names of the two files. */
@@ -19,20 +19,13 @@ export const FILES = ["snapshot", "snapshot-2"] as const;
 /** The event loop gets a turn after this time (ms), or after this many pages without a look at the clock. */
 const TURN = 8, LOOK = 256;
 const enc = new TextEncoder();
-
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
-
-interface Save {
-	f: SyncFile;
-	slot: number;
-	head: Head;
-}
 
 export class SnapFile {
 	readonly codec: Codec;
 	#storedBytes = 0;
 	#files: SyncFile[];
-	/** Good heads, the newest first. The first one counts. */
+	/** The selected head first. Recovery can select an earlier head. */
 	#saves: Save[] = [];
 	/** Files with a save of another form (snaphead.ts). */
 	#foreign = new Set<SyncFile>();
@@ -222,10 +215,15 @@ export class SnapFile {
 		let base = cur && this.#known?.length === total && !this.#unsure && canAppend(cur.head, closing) ? this.#known : null;
 		// A frame can change on disk after the last proof. Check it before a delta depends on it.
 		if (base && !await this.#checkBase(cur!, signal)) base = null;
+		// A delta on an earlier head could overwrite the last publication in this file.
+		if (base && this.#saves.some(s => s.f === cur!.f && s.head.seq > cur!.head.seq)) base = null;
 		if (!closing && base) this.#trim();
 		const f = base ? cur!.f : await this.#otherFile();
 		cur = this.#cur;
-		const start = base ? cur!.head.meta + cur!.head.metaBytes : DATA;
+		// Keep the newer body when rotation needs its file. Write a full image after it.
+		const latest = newest(this.#saves);
+		const keep = base ? cur : latest?.f === f ? latest : undefined;
+		const start = keep ? keep.head.meta + keep.head.metaBytes : DATA;
 		const part: Part = { id: randomId(), at: start, frames: 0, end: start }, seq = ++this.#seq;
 		const st: SaveStats = { pages: 0, freePages: 0, zeroPages: 0, samePages: 0, live: 0, bytes: 0, size: 0, ms: 0, flushMs: 0, verifyMs: 0, named: false };
 		const now = new BigUint64Array(total), out = new FrameWriter(f, codec, part), gone = new FrameWriter(f, codec, part, true), zero: number[] = [];
@@ -271,7 +269,7 @@ export class SnapFile {
 			signal?.throwIfAborted();
 		}
 		// From here on the new save can be the one that counts, also if this throws.
-		const slot = cur?.f === f ? 1 - cur.slot : 0;
+		const slot = keep ? 1 - keep.slot : 0;
 		this.#unsure = true;
 		const t3 = performance.now();
 		this.#flushed.delete(f);
@@ -280,8 +278,8 @@ export class SnapFile {
 		this.#unsure = false;
 		this.#own = true;
 		this.#flushed.add(f);
-		// The older saves of this file are gone, if this was a save of all pages.
-		this.#saves = [{ f, slot, head }, ...this.#saves.filter((s) => s.f !== f || base && s.slot !== slot)];
+		// Only an append preserves the other slot and its body.
+		this.#saves = [{ f, slot, head }, ...this.#saves.filter((s) => s.f !== f || keep && s.slot !== slot)];
 		this.#known = now;
 		this.#proved = quick ? null : head;
 		if (!head.named) void this.#safeNames().then((ok) => (ok ? this.#serial(() => this.#sign()) : undefined)).catch(() => {});
@@ -301,6 +299,7 @@ export class SnapFile {
 	async #sign(): Promise<void> {
 		const cur = this.#cur;
 		if (!cur || cur.head.named || !this.#named) return;
+		if (newest(this.#saves) !== cur) return this.#settle();
 		// The new head takes the place of an older save, so the current one must be good. If it is not, a load finds that out.
 		if (this.#saves.some((s) => s !== cur && s.f === cur.f)) await this.#replay(undefined, () => {});
 		this.#settle();
@@ -470,7 +469,7 @@ export class SnapFile {
 	/** Only when this object has read all of the current save, or made it: then nobody needs the one before it. */
 	#trim(): void {
 		const cur = this.#cur;
-		if (!cur || this.#proved !== cur.head || this.#unsure || !cur.head.named) return;
+		if (!cur || newest(this.#saves) !== cur || this.#proved !== cur.head || this.#unsure || !cur.head.named) return;
 		for (const f of this.#files) {
 			if (f === cur.f || this.#foreign.has(f)) continue;
 			try {

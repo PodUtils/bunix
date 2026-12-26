@@ -501,8 +501,11 @@ start B and two CPUs start A. Both heads can share a file.
 
 Keep B when reclaiming space. If A and B share a file, place the next
 full save in the other file. If they use different files, a delta on A
-can leave B alone. When A needs a full save, stage it after A in its
-file. Check the new body and publish the other slot in that file.
+can leave B alone. When A needs a full save, stage it after B in its
+file. Bit zero of the head features marks a full image that starts
+after the usual data offset. A reader that lacks this feature treats
+the slot as foreign. Check the new body and publish the other slot
+in that file.
 A failed allocation must leave both previous bodies intact. Normal
 rotation can reclaim the extra space after publication. No disk map
 changes when a different CPU profile starts.

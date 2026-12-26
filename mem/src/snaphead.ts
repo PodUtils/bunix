@@ -18,6 +18,9 @@ export const SLOT = 4096;
 export const DATA = 2 * SLOT;
 const MAGIC = "BXSNAP\r\n", VERSION = 3, JSON_AT = 32;
 
+/** A full image follows the previous body in this file. */
+const OFFSET = 1;
+
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 /** The frames of one save, in one piece of the file. */
@@ -60,14 +63,14 @@ export function canAppend(head: Head, quick: boolean): boolean {
 const whole = (...n: unknown[]) => n.every((x) => Number.isSafeInteger(x) && x as number >= 0);
 
 /** Whether the numbers of a head can be true in a file of `size` bytes. */
-function sane(h: Head, size: number): boolean {
+function sane(h: Head, size: number, features: number): boolean {
 	if (!whole(h.seq, h.meta, h.metaBytes, h.total, h.live) || !Array.isArray(h.parts) || !h.parts.length || h.live > h.total) return false;
 	let end = DATA;
 	for (const p of h.parts) {
 		if (typeof p.id !== "string" || !whole(p.at, p.frames, p.end) || p.at < end || p.end < p.at) return false;
 		end = p.end;
 	}
-	return h.parts[0]!.at === DATA && h.meta === end && h.meta + h.metaBytes <= size;
+	return (h.parts[0]!.at === DATA ? 0 : OFFSET) === features && h.meta === end && h.meta + h.metaBytes <= size;
 }
 
 /** The head in slot `n`. Null: there is none, or it is damaged. */
@@ -78,10 +81,11 @@ export function readSlot(f: SyncFile, codec: Codec, n: number): Head | "foreign"
 	const sum = dv.getBigUint64(24, true), len = dv.getUint32(16, true);
 	dv.setBigUint64(24, 0n, true);
 	if (codec.hash(buf) !== sum) return null;
-	if (dv.getUint32(8, true) !== VERSION || dv.getUint32(12, true)) return "foreign";
+	const features = dv.getUint32(12, true);
+	if (dv.getUint32(8, true) !== VERSION || features & ~OFFSET) return "foreign";
 	if (len > SLOT - JSON_AT) return null;
 	const h = JSON.parse(dec.decode(buf.subarray(JSON_AT, JSON_AT + len))) as Head;
-	return sane(h, f.getSize()) ? h : null;
+	return sane(h, f.getSize(), features) ? h : null;
 }
 
 /** Durable when it returns. If it throws, nobody knows if the slot has the head. */
@@ -90,6 +94,7 @@ export function writeSlot(f: SyncFile, codec: Codec, n: number, h: Head): void {
 	if (json.length > SLOT - JSON_AT) throw new Error("snapshot: the head is too long");
 	buf.set(enc.encode(MAGIC));
 	dv.setUint32(8, VERSION, true);
+	if (h.parts[0]!.at > DATA) dv.setUint32(12, OFFSET, true);
 	dv.setUint32(16, json.length, true);
 	buf.set(json, JSON_AT);
 	dv.setBigUint64(24, codec.hash(buf), true);

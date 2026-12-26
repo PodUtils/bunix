@@ -102,7 +102,6 @@ export class Programs {
 		app.desktop.reset();
 	}
 
-	}
 
 	/** A removal that was cut and then forgotten. The user says whether it goes on. */
 	#askLeft(m: Machine, names: string[]): void {

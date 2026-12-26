@@ -224,9 +224,9 @@ test("a removal that was cut is finished although the program is not there any m
 test("\"finished\" is what the package manager shows: else the change stays and says which packages", async () => {
 	const half = [{ name: "git", removal: true }, { name: "mine", removal: false }];
 	const w = world({ has: ["python"], half });
-	assert.deepEqual(await w.go({ add: [], remove: ["python"] }), { left: [], failed: [], unfinished: ["git"] });
+	assert.deepEqual(await w.go({ add: [], remove: ["python"] }), { left: [], failed: [], unfinished: ["git"], broken: ["mine"] });
 	assert.deepEqual(w.record.change, { add: [], remove: [], kept: [] });
 	const add = world({ half: [{ name: "mine", removal: false }] });
-	assert.deepEqual(await add.go({ add: ["code"], remove: [] }), { left: [], failed: [] }, "a package of the user is not this change");
+	assert.deepEqual(await add.go({ add: ["code"], remove: [] }), { left: [], failed: [], broken: ["mine"] }, "a package of the user is not this change");
 	assert.equal(add.record.change, undefined);
 });

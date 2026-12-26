@@ -16,6 +16,7 @@ body[data-view=machine] #top, body:not([data-view=machine]) #bar { display: none
 #cover p { background: var(--raised); box-shadow: var(--shade); border-radius: var(--round); padding: 1rem 1.4rem; margin: 1rem; max-width: 30rem; }
 
 /* What the user typed before Linux goes on. */
+#relay-refused { overflow-wrap: anywhere; }
 #typed { position: fixed; z-index: 3; left: 50%; bottom: 3.4rem; transform: translateX(-50%); max-width: min(46rem, calc(100vw - 2rem)); margin: 0; padding: .5rem 1rem; background: var(--raised); border-left: 4px solid var(--weft); overflow-wrap: anywhere; }
 #notice, #without { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.4rem; padding: .55rem 1rem .55rem 1.2rem; background: var(--raised); border-left: 4px solid var(--weft); }
 #notice p, #without p { flex: 1 1 20rem; margin: 0; }

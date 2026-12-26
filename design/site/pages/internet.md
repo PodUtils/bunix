@@ -13,7 +13,7 @@ If the relay is not responding, new connections through it cannot start. Linux t
 ## Use a relay you trust
 
 1. Choose the internet status in the bar, or “More” and “Change internet settings”.
-1. Check the status of the site’s relays and any relay you chose.
+1. Check the status of the site’s relays and any relay you chose. If Linux tried to connect without a relay, the settings show how many attempts it made and the last destination. A background program can also make a connection attempt.
 1. If you have a Wisp relay, enter its address starting with `wss://`. A local relay on this PC can use `ws://localhost`. Leave the field blank to leave out your own relay.
 1. Choose “Apply settings”. Try the website again inside Linux.
 

@@ -205,7 +205,11 @@ export class Menu {
 		const d = dialog("d-relay"), input = el<HTMLInputElement>("relay");
 		input.value = this.app.relay.join(" ");
 		el("relay-bad").hidden = true;
-		const ways = this.app.session?.net?.ways ?? [];
+		const net = this.app.session?.net;
+		const ways = net?.ways ?? [];
+		const detail = el("relay-refused");
+		detail.hidden = !net?.refused;
+		detail.textContent = net?.refused ? words.lastRefusal(net.refused) : "";
 		el("relay-none").textContent = ways.length ? ways.map((w) => `${words.ways[w.name]}: ${words.wayState[w.state]}`).join(" ") : this.app.hasRelay ? "" : noRelayText(this.app.hasMirror);
 		el("relay-ok").onclick = () => {
 			const list = relayAddresses(input.value);

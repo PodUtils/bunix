@@ -11,6 +11,7 @@ import { chromium, type Page } from "playwright-core";
 import { listen, siteServer } from "../../app/serve.ts";
 import { checkIds, words } from "../../app/src/words.ts";
 import type { GuideArchive } from "../site/archive.ts";
+import { checkRelayDetail } from "../site/test/relay-detail.ts";
 import { checkSetupSpace } from "../site/test/setup-space.ts";
 import { checkFileHelp } from "../site/test/file-help.ts";
 
@@ -402,6 +403,7 @@ try {
 		document.getElementById("desktop")!.hidden = true;
 		document.getElementById("s-net")!.dataset.state = "on";
 	});
+	await checkRelayDetail(launched);
 	const barHelp = launched.locator("#help-machine");
 	await launched.bringToFront();
 	await launched.evaluate(async () => {

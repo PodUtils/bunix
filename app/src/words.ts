@@ -164,6 +164,8 @@ const EN = {
 		"task-stopped": "A program in your Linux is paused, so your Linux can't be saved right now.",
 	} satisfies Partial<Record<Code, string>> as Partial<Record<Code, string>>,
 	unknown: "This page couldn't tell why your Linux didn't start. The details below can help you find out what happened.",
+	lastRefusal: ({ host, port, count }: NonNullable<NetReport["refused"]>) =>
+		`Connection attempts without a relay: ${count}. The last attempt was to ${host} on port ${port}.`,
 	offline: "You're offline. This browser doesn't have the files it needs to start Linux yet. Connect to the internet once, then try again.",
 };
 export type Words = typeof EN;

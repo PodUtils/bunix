@@ -40,21 +40,10 @@ echo edited >/etc/review-local.conf
 echo mine >/home/user/keep
 sync`;
 
-const marked = "printf 'zip deinstall\\n' | dpkg --set-selections; sync";
-
-async function ask(t: Tab): Promise<void> {
-	await until(t, "the removal question", "!document.getElementById('notice').hidden && document.getElementById('notice-text').innerText.includes('zip')", 120_000);
-	await t.p.click(prompt("Finish removing"));
-}
-
-async function start(x: Bench, catalogued = true): Promise<Tab> {
+async function start(x: Bench): Promise<Tab> {
 	const t = await x.first();
 	await t.waitRunning();
-	await t.must(catalogued ? fixture.replaceAll("review-local", "zip") : fixture);
-	if (catalogued) {
-		// Model the old record after a cut. The first setup chose Zip.
-		await t.p.evaluate("bunix.session.set({ recipe: { ...bunix.session.record.recipe, features: ['zip'] } })");
-	}
+	await t.must(fixture);
 	return t;
 }
 
@@ -64,78 +53,6 @@ async function restart(x: Bench, t: Tab): Promise<Tab> {
 	const next = await open(x);
 	await next.waitRunning();
 	return next;
-}
-
-async function checked(x: Bench, t: Tab): Promise<void> {
-	x.eq(await t.must(check), "mine\napt-ok", "the user file and apt");
-	x.eq(await t.must("cat /etc/zip.conf; dpkg-query -W -f '\${db:Status-Abbrev}' zip"), "edited\nrc", "remove preserves edited settings");
-	x.eq(await t.p.evaluate("bunix.record.change ?? null"), null, "the page record");
-}
-
-async function cuts(x: Bench) {
-	let t = await start(x);
-	await t.must("touch /home/user/pause-hook; " + marked);
-	t = await restart(x, t);
-	for (let i = 1; i <= 2; i++) {
-		await ask(t);
-		const ran = await t.must(`for n in $(seq 1 50); do [ "$(cat /home/user/hook-count 2>/dev/null)" = ${i} ] && { pgrep -fx 'sleep 45'; exit; }; sleep 1; done; exit 1`);
-		x.ok(!!ran, "the package script is still waiting");
-		x.eq(await t.p.evaluate("bunix.session.machine.sync()"), true, "the guest wrote its counter");
-		x.note("killed during package script " + i);
-		x.b.kill("browser");
-		await x.b.gone();
-		await x.browser();
-		t = await open(x, "kill");
-		await t.mayStartAnew("cut during the package script");
-	}
-	await ask(t);
-	await until(t, "the answer", "bunix.log.some(l => l.includes('repaired what a cut'))", 120_000);
-	await checked(x, t);
-}
-
-async function full(x: Bench, cuts = 0) {
-	let t = await start(x);
-	await t.must("touch /home/user/" + (cuts ? "fill-each-hook" : "fill-hook") + "; " + marked);
-	t = await restart(x, t);
-	await t.waitFor("bunix.session.machine.stats.offline", 240_000);
-	const origin = new URL(x.s.url).origin;
-	for (let i = 0; i <= cuts; i++) {
-		const used = Number(await t.p.evaluate("navigator.storage.estimate().then(x => x.usage)"));
-		const cdp = await x.b.ctx.newCDPSession(t.p);
-		await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: used + 8 * 1024 ** 2 });
-		await ask(t);
-		await t.waitFor("document.getElementById('notice').dataset.id === 'space' && document.getElementById('notice-buttons').innerText.includes('Try again')", 240_000);
-		x.note("the disk reported no space during the removal");
-		if (i === cuts) {
-			await t.p.click(prompt("Try again"));
-			await sleep(1000);
-			x.eq(await t.p.evaluate("!!document.querySelector('#notice:not([hidden])[data-id=space]')"), true, "the stalled disk still has a retry button");
-			await cdp.send("Storage.overrideQuotaForOrigin", { origin });
-			await t.p.click(prompt("Try again"));
-		} else {
-			x.b.kill("browser");
-			await x.b.gone();
-			await x.browser();
-			t = await open(x, "kill");
-			await t.mayStartAnew("killed while the origin was full");
-			x.note("reopened after full-drive cut " + (i + 1));
-		}
-	}
-	await t.waitFor("bunix.log.some(l => l.includes('repaired what a cut'))", 240_000);
-	await checked(x, t);
-}
-
-async function refused(x: Bench) {
-	let t = await start(x);
-	await t.must("touch /home/user/refuse-hook; " + marked);
-	t = await restart(x, t);
-	await ask(t);
-	await t.waitFor("bunix.log.some(l => l.includes('the repair of the packages ended with'))");
-	x.note("dpkg refused removal");
-	x.eq(await t.must("test -e /etc/zip.conf && echo present"), "present", "the edited file survived");
-	const words = await t.p.evaluate("document.querySelector('#notice:not([hidden])')?.innerText ?? ''");
-	x.note("notice after refusal: " + JSON.stringify(words));
-	x.match(String(words), /couldn.t|failed|unfinished|try again/i, "the refusal is visible to the user");
 }
 
 // Serve both releases' content at the same origin. Leave service workers enabled.
@@ -181,14 +98,8 @@ async function roundtrip(x: Bench) {
 		await t.p.evaluate("bunix.programs.start(bunix.session)");
 		x.eq(await t.p.evaluate("document.querySelector('#notice:not([hidden])[data-id=programs]')?.innerText ?? ''"), "", "a clean machine");
 		x.eq(await t.must(check), "mine\napt-ok", "before the change");
-		await t.must(marked);
-		t = await restart(x, t);
-		await ask(t);
-		await t.waitFor("bunix.log.some(l => l.includes('repaired what a cut'))", 120_000);
-		await checked(x, t);
 		t = await visit(x, t, show, before);
-		await checked(x, t);
-		x.note("clean old Linux opened, the approved removal kept the edited file, and the old page reopened it");
+		x.eq(await t.must(check), "mine\napt-ok", "the user file and apt after rollback");
 	} finally {
 		show.end();
 	}
@@ -254,7 +165,7 @@ async function mixed(x: Bench) {
 }
 
 async function terminal(x: Bench) {
-	let t = await start(x, false);
+	let t = await start(x);
 	await t.must("touch /home/user/pause-hook; sync");
 	const removing = t.sh("apt-get -y --no-download remove review-local").catch(() => null);
 	x.eq(await t.must("for n in $(seq 1 60); do if [ -s /home/user/hook-count ]; then cat /home/user/hook-count; exit; fi; sleep 1; done; exit 1"), "1", "apt reached the package script");
@@ -273,7 +184,7 @@ async function terminal(x: Bench) {
 }
 
 async function extra(x: Bench) {
-	let t = await start(x, false);
+	let t = await start(x);
 	await t.must(fixture.replaceAll("review-local", "zip"));
 	await t.must("apt-mark auto review-local; sync");
 	await t.p.evaluate(`bunix.session.set({
@@ -296,7 +207,7 @@ async function extra(x: Bench) {
 }
 
 async function unrelated(x: Bench) {
-	let t = await start(x, false);
+	let t = await start(x);
 	await t.must("printf 'review-local deinstall\\n' | dpkg --set-selections; sync");
 	// The saved add is the only request the page owns.
 	await t.p.evaluate("bunix.session.set({ change: { add: ['zip'], remove: [] } })");
@@ -307,4 +218,4 @@ async function unrelated(x: Bench) {
 	x.eq(result.stdout.trim(), "edited\nri", "the pending addition preserves the terminal removal and its settings");
 }
 
-await main({ extra: { run: extra }, fullcuts: { run: (x) => full(x, 2) }, refused: { run: refused }, clean: { run: clean }, terminal: { run: terminal }, unrelated: { run: unrelated }, cuts: { run: cuts }, full: { run: full }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });
+await main({ extra: { run: extra }, clean: { run: clean }, terminal: { run: terminal }, unrelated: { run: unrelated }, roundtrip: { run: roundtrip }, mixed: { run: mixed } });

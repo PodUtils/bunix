@@ -3,11 +3,10 @@
 // shows. Office is removed from a new Linux and the browser dies at a moment
 // of dpkg, or another tab takes the Linux over.
 //
-//   node test/cut-change.ts [kill2] [kill12] [kill20] [tab] [heal] [pending]
+//   node test/cut-change.ts [kill2] [kill12] [kill20] [tab] [pending]
 //   kill2     cut at the 2nd "Removing" of dpkg, and again during the repair
 //   kill12, kill20   cut later
 //   tab       another tab takes over during the removal
-//   heal      a Linux that the version OLD_SITE has left broken and called finished
 //   pending   the same cut with OLD_SITE, and the new page comes before "Continue"
 //   store     the browser takes no more in a first setup: the page says it, and goes on after room
 //             (needs the internet for the packages)
@@ -29,7 +28,6 @@ const state = async (x: Bench, t: Tab, when: string) => {
 	x.note(`${when}: ${s}; record ${await t.p.evaluate("JSON.stringify([bunix.record.features, !!bunix.record.change])")}`);
 	return s;
 };
-const notice = (t: Tab) => t.p.evaluate("document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText") as Promise<string>;
 
 /** A first setup with Office. */
 async function install(x: Bench, t: Tab): Promise<void> {
@@ -129,8 +127,8 @@ function site(out: string, files: string, ...content: string[]): string {
 	return out;
 }
 
-/** The version before cuts, and with `finished` says it is finished. Then this version opens that Linux. */
-const left = (finished: boolean) => async (x: Bench) => {
+/** Resume a saved removal from the old page. */
+const pending = async (x: Bench) => {
 	const now = process.env.OUT!, old = process.env.OLD_SITE;
 	if (!old) throw new Error("OLD_SITE: the files of the version before");
 	const from = site(`${x.dir}-old`, old, old), to = site(`${x.dir}-new`, now, now, old), show = new Switch(x, from);
@@ -143,12 +141,6 @@ const left = (finished: boolean) => async (x: Bench) => {
 		await removing(t, 2);
 		t = await killed(x);
 		x.note(`cut with build ${await t.p.evaluate("bunix.site.build")}`);
-		if (finished) {
-			await until(t, "the notice", "!document.getElementById('notice').hidden", 60_000);
-			await t.p.click("#notice-buttons button:text-is('Continue')");
-			await until(t, "the end", "document.getElementById('setup').dataset.page === 'ready'", 15 * 60_000);
-			x.match(await text(t), /Program changes finished/);
-		}
 		const broken = await state(x, t, "with the version before");
 		x.ok(broken !== "half=0 office=0 apt=ok", "the version before has left it broken");
 		await t.p.evaluate("bunix.session.machine.sync()");
@@ -164,24 +156,7 @@ const left = (finished: boolean) => async (x: Bench) => {
 			for (const end = Date.now() + 60_000; Date.now() < end && !await t.p.evaluate("navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting)"); await sleep(100));
 			await leave(x, t);
 		}
-		if (!finished) await goOn(x, t);
-		else {
-			// A look without a change record must leave the guest as r10 left it.
-			await until(t, "the question", "/Finish removing/.test(document.getElementById('notice').innerText) && !document.getElementById('notice').hidden", 10 * 60_000);
-			x.note(`the page asks: ${await notice(t)}`);
-			// The guest boot service can configure apt before the page asks.
-			const before = await state(x, t, "before the answer");
-			const marked = await t.must("dpkg-query -W -f '\${db:Status-Abbrev} \${binary:Package}\\n' | awk '$1 ~ /^r[iHU]$/ {print $2}'");
-			x.ok(!!marked, "the marked packages still exist before approval");
-			const question = await notice(t);
-			for (const name of marked.split("\n")) x.ok(question.includes(name), "the question names " + name);
-			await t.p.click("#notice-buttons button:text-is('Not now')");
-			x.eq(await state(x, t, "after Not now"), before, "declining leaves the guest alone");
-			await t.p.evaluate("bunix.programs.start(bunix.session)");
-			await t.p.click("#notice-buttons button:text-is('Finish removing')");
-			await until(t, "the end of the repair", "bunix.log.some(l => /repaired/.test(l))", 10 * 60_000);
-			await gone(x, t, "after Finish removing");
-		}
+		await goOn(x, t);
 		x.eq(await t.must("apt-get -s install ripgrep >/dev/null 2>&1; apt-get check >/dev/null && echo good"), "good", "apt answers");
 	} finally {
 		show.end();
@@ -209,5 +184,5 @@ async function store(x: Bench): Promise<void> {
 	x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && gcc --version >/dev/null && echo good"), "good", "the packages");
 }
 
-await main({ kill2: { run: cut(2, true) }, kill12: { run: cut(12) }, kill20: { run: cut(20) }, tab: { run: tab }, heal: { run: left(true) }, pending: { run: left(false) }, store: { run: store } });
+await main({ kill2: { run: cut(2, true) }, kill12: { run: cut(12) }, kill20: { run: cut(20) }, tab: { run: tab }, pending: { run: pending }, store: { run: store } });
 process.exit(0);

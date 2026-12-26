@@ -48,7 +48,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 				removePlan: o.removePlan,
 				resumeRemoval: o.resumeRemoval,
 				can: () => true,
-				finish: async (how) => (did.push(`finish ${how}`), ""),
+				finish: async () => (did.push("finish cut"), ""),
 				unfinished: async () => { w.beforeGuest("audit"); return (o.half ?? []).map((p) => ({ status: "rH", ...p })); },
 				order: async (program) => void did.push(program.join(" ")),
 				present: async (names) => names.filter((n) => there.has(n)),

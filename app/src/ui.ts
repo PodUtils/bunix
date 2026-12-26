@@ -131,38 +131,25 @@ export interface Action {
 	run: () => unknown;
 }
 
-interface Notice { id: string; text: string; actions: Action[]; closeText: string }
-let regular: Notice | null = null;
-let storage: Notice | null = null;
+let current = "";
 
-function drawNotice(): void {
-	const n = storage ?? regular, box = el("notice");
-	box.hidden = !n;
-	if (!n) return;
-	box.dataset.id = n.id;
-	el("notice-text").textContent = n.text;
+/** Show one notice. A new one takes the place of the old one. */
+export function notice(id: string, text: string, actions: Action[] = [], closeText = "Close"): void {
+	current = id;
+	el("notice").hidden = false;
+	el("notice").dataset.id = id;
+	el("notice-text").textContent = text;
 	const button = (a: Action) => make("button", a.text, { onclick: () => {
-		if (!a.keepOpen) dropNotice(n.id);
+		if (!a.keepOpen) dropNotice(id);
 		void a.run();
 	} });
-	el("notice-buttons").replaceChildren(...n.actions.map(button), ...(n.closeText ? [button({ text: n.closeText, run: () => {} })] : []));
-}
-
-export function notice(id: string, text: string, actions: Action[] = [], closeText = "Close"): void {
-	const n = { id, text, actions, closeText };
-	if (id === "space") storage = n;
-	else {
-		regular = n;
-		if (storage) return;
-	}
-	drawNotice();
+	el("notice-buttons").replaceChildren(...actions.map(button), ...(closeText ? [button({ text: closeText, run: () => {} })] : []));
 }
 
 export function dropNotice(id?: string): void {
-	const before = storage ?? regular;
-	if (!id || id === storage?.id) storage = null;
-	if (!id || id === regular?.id) regular = null;
-	if (before !== (storage ?? regular)) drawNotice();
+	if (id !== undefined && id !== current) return;
+	current = "";
+	el("notice").hidden = true;
 }
 
 /** A sentence over the terminal while the machine cannot take keys; "" removes it. */

@@ -57,24 +57,4 @@ async function addCut(x: Bench) {
 	x.eq(await tab.p.evaluate("[bunix.record.features.includes('tools'), bunix.record.change ?? null]"), [true, null], "the page record");
 }
 
-async function foreignPending(x: Bench) {
-	const t = await x.first();
-	await t.waitRunning();
-	await t.must(localPackage + `
-touch /home/user/started-install
-d=$(mktemp -d)
-mkdir -p "$d/DEBIAN"
-printf '%s\\n' 'Package: other-install' 'Version: 1' 'Architecture: all' 'Maintainer: Test <test@example.invalid>' 'Description: foreign install' >"$d/DEBIAN/control"
-printf '%s\\n' '#!/bin/sh' 'echo configured >/etc/other-install.conf' >"$d/DEBIAN/postinst"
-chmod 755 "$d/DEBIAN/postinst"
-dpkg-deb --build "$d" /tmp/other.deb >/dev/null
-dpkg --unpack /tmp/other.deb >/dev/null
-echo edited >/etc/other-install.conf`);
-	await t.p.evaluate("bunix.session.set({change:{add:['tools'],remove:[]}})");
-	await t.p.evaluate("bunix.programs.start(bunix.session)");
-	await t.p.click("#notice-buttons button:text-is('Continue')");
-	await t.waitFor("document.querySelector('#setup').dataset.page === 'ready' || !!document.querySelector('#setup .trouble:not([hidden]) button')", 180_000);
-	x.eq(await t.must("cat /etc/other-install.conf; dpkg-query -W -f '${db:Status-Abbrev}' other-install"), "edited\niU", "a saved addition leaves the unrelated installer alone");
-}
-
-await main({ "add-cut": { run: addCut }, "foreign-pending": { run: foreignPending } });
+await main({ "add-cut": { run: addCut } });

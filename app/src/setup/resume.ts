@@ -13,26 +13,33 @@ native=$(dpkg --print-architecture)
 qualified() {
   case "$1" in *:*) echo "$1";; *) printf '%s\\n' "$1:$native" "$1:all";; esac
 }
-while [ "$1" != -- ]; do qualified "$1"; shift; done >"$d/roots"
-shift
-[ "$#" -gt 0 ] || { echo done; exit 0; }
 base=/usr/lib/podos/image-packages
 [ -s "$base" ] || { echo "The image package list is missing." >&2; exit 1; }
-apt-mark showmanual >"$d/manual"
-: >"$d/allowed"
-for p do
+: >"$d/request"
+while [ "$1" != -- ]; do
+  if ! grep -Fxq -- "\${1%%:*}" "$base"; then echo "$1" >>"$d/request"; fi
   shift
-  grep -Fxq -- "\${p%%:*}" "$base" && continue
-  keys=$(qualified "$p")
-  if ! printf '%s\\n' "$keys" | grep -Fxq -f "$d/roots" &&
-     { grep -Fxq -- "$p" "$d/manual" || grep -Fxq -- "\${p%%:*}" "$d/manual"; }; then
-    printf 'keep %s\\n' "$p"
-    continue
-  fi
-  printf '%s\\n' "$keys" >>"$d/allowed"
-  set -- "$@" "$p"
 done
-[ "$#" -gt 0 ] || { echo done; exit 0; }
+shift
+printf '%s\\n' "$@" >"$d/saved"
+[ -s "$d/request" ] || { echo done; exit 0; }
+set --
+while read -r p; do set -- "$@" "$p"; done <"$d/request"
+for p do qualified "$p"; done >"$d/roots"
+# Ask with the program roots. Passing dependencies here would ask apt to remove them explicitly.
+plan=$(apt-get -s --auto-remove -o APT::Get::Purge=false remove -- "$@")
+printf '%s\\n' "$plan" | awk '$1 == "Remv" {print $2}' >"$d/now"
+while read -r p; do qualified "$p"; done <"$d/now" >"$d/simulated"
+: >"$d/allowed"
+while read -r p; do
+  [ -n "$p" ] || continue
+  if grep -Fxq -- "\${p%%:*}" "$base"; then continue; fi
+  keys=$(qualified "$p")
+  if ! printf '%s\\n' "$keys" | grep -Fxf "$d/simulated" >>"$d/allowed"; then
+    state=$(dpkg-query -W -f '\${db:Status-Abbrev}' "$p" 2>/dev/null) || continue
+    case "$state" in ?i*) printf 'keep %s\\n' "$p";; esac
+  fi
+done <"$d/saved"
 cat >"$d/check" <<'HOOK'
 #!/bin/sh
 set -eu
@@ -41,9 +48,14 @@ read -r protocol
 [ "$protocol" = "VERSION 3" ]
 while IFS= read -r line && [ -n "$line" ]; do :; done
 apt-mark showmanual >"$dir/manual-now"
+apt-mark showhold >"$dir/hold-now"
 while read -r name old arch multi direction new newarch newmulti action; do
   if [ "$action" != '**REMOVE**' ] || ! grep -Fxq -- "$name:$arch" "$dir/allowed"; then
     echo "The saved removal does not include $action for $name:$arch." >&2
+    exit 1
+  fi
+  if grep -Fxq -- "$name" "$dir/hold-now" || grep -Fxq -- "$name:$arch" "$dir/hold-now"; then
+    echo "$name:$arch is on hold." >&2
     exit 1
   fi
   if ! grep -Fxq -- "$name:$arch" "$dir/roots" &&
@@ -60,7 +72,7 @@ apt-get -y --no-download --auto-remove -o APT::Get::Purge=false -o DPkg::Configu
   remove -- "$@" 3>&1 >&2
 rows=$(dpkg-query -W -f '\${binary:Package} \${db:Status-Abbrev}\\n')
 [ -n "$rows" ]
-printf '%s\\n' "$rows" | awk -v native="$native" 'NR==FNR {asked[$1]=1; next}
+printf '%s\\n' "$rows" | awk -v native="$native" 'FILENAME != "-" {asked[$1]=1; next}
   {p=$1; if (p !~ /:/) p=p ":" native}
   (asked[p] || asked[$1 ":all"]) && $2 !~ /^.[nc]$/ {print "Still installed: " $1 > "/dev/stderr"; bad=1}
   END {exit bad}' "$d/allowed" -

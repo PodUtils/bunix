@@ -10,8 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { finish, unfinished, type Finish } from "./left.ts";
-import { ADD_PACKAGES } from "./add-packages.ts";
+import { finish, unfinished } from "./left.ts";
 import { RESUME } from "./resume.ts";
 import { packageName } from "./recipe.ts";
 
@@ -127,15 +126,15 @@ printf '%s\\n' "$removing" | awk -v manual="$manual" -v asked="$asked" '
 	}
 
 	/** Stream dpkg output so a tab can show progress before the command ends. */
-	async #packages(op: "install" | "remove", names: string[], script: string, args: string[], part: (n: number) => void): Promise<string[]> {
-		if (!names.every(packageName)) throw new CodedError("guest-refused", "Invalid package name.");
+	async resumeRemoval(names: string[], allowed: string[], part: (n: number) => void): Promise<string[]> {
+		if (![...names, ...allowed].every(packageName)) throw new CodedError("guest-refused", "Invalid package name.");
 		let reply = "", detail = "", fault: Code = "guest-refused";
 		const retained: string[] = [];
-		const end = await stream(this.#machine(), { file: "/bin/sh", args: ["-c", script, "sh", ...args], silence: 300_000 }, (fd, line) => {
+		const end = await stream(this.#machine(), { file: "/bin/sh", args: ["-c", RESUME, "sh", ...names, "--", ...allowed], silence: 300_000 }, (fd, line) => {
 			const progress = fd === 1 && /^(dlstatus|pmstatus):.*?:([0-9.]+):/.exec(line);
 			if (progress) {
 				const value = Math.min(1, Number(progress[2]) / 100);
-				if (Number.isFinite(value)) part(op === "remove" ? value : progress[1] === "dlstatus" ? value * 0.4 : 0.4 + value * 0.6);
+				if (Number.isFinite(value)) part(value);
 			} else if (fd === 1 && line.startsWith("keep ")) retained.push(line.slice(5));
 			else if (fd === 1) reply = line;
 			else {
@@ -145,19 +144,10 @@ printf '%s\\n' "$removing" | awk -v manual="$manual" -v asked="$asked" '
 				this.onLine(line);
 			}
 		});
-		if (end.code !== 0 || end.silent) throw new CodedError(fault, detail.trim() || `Linux could not finish the ${op} request.`);
-		if (reply === "other") await this.run(op, names, part);
-		else if (reply !== "done") throw new CodedError("guest-silent", `Linux did not confirm the ${op} request.`);
+		if (end.code !== 0 || end.silent) throw new CodedError(fault, detail.trim() || "Linux could not finish the removal.");
+		if (reply === "other") await this.run("remove", names, part);
+		else if (reply !== "done") throw new CodedError("guest-silent", "Linux did not confirm the removal.");
 		return retained;
-	}
-
-	async resumeRemoval(names: string[], allowed: string[], part: (n: number) => void): Promise<string[]> {
-		if (!allowed.every(packageName)) throw new CodedError("guest-refused", "Invalid name in the saved removal.");
-		return this.#packages("remove", names, RESUME, [...names, "--", ...allowed], part);
-	}
-
-	async installPackages(names: string[], part: (n: number) => void): Promise<void> {
-		await this.#packages("install", names, ADD_PACKAGES, names, part);
 	}
 
 	/** A manual package list can be much longer than a progress line. Read the complete result. */
@@ -180,8 +170,8 @@ printf '%s\\n' "$removing" | awk -v manual="$manual" -v asked="$asked" '
 	}
 
 	/** What a cut left is finished, before anything else (left.ts). */
-	finish(how: Finish): Promise<string> {
-		return finish(this.#machine(), how);
+	finish(): Promise<string> {
+		return finish(this.#machine());
 	}
 
 	unfinished(): ReturnType<typeof unfinished> {

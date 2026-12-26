@@ -51,7 +51,7 @@ export interface ChangeOptions {
 	};
 	stop: AbortSignal;
 	pause: (ms: number, stop: AbortSignal) => Promise<void>;
-	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "unfinished" | "finish"> & Partial<Pick<SetupOps, "removePlan" | "resumeRemoval" | "installPackages">>;
+	ops?: Pick<SetupOps, "can" | "run" | "order" | "present" | "unfinished" | "finish"> & Partial<Pick<SetupOps, "removePlan" | "resumeRemoval">>;
 }
 
 export const canChange = (p: System): boolean => ["install", "remove"].every((op) => Object.hasOwn(p.agent.limits, op)) && Object.keys(p.features ?? {}).length > 0;
@@ -93,7 +93,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	};
 	if (!resumed) pending = await prepare(pending, has());
 	await keep({ change: pending });
-	if (resumed && (change.add.length || change.remove.length)) await ops.finish("cut");
+	if (resumed && (change.add.length || change.remove.length)) await ops.finish();
 	const of = change.add.length + change.remove.length;
 	let n = 0;
 	const show = (id: string, what: "add" | "remove" | "test") => view.step(id, what, n, of), part = (p: number) => view.part((n - 1 + p) / of);
@@ -113,8 +113,7 @@ export async function runChange(o: ChangeOptions, change: Change): Promise<{ lef
 	};
 	/** "Done" is what Linux shows afterwards, and never only that nothing went wrong. */
 	const install = (names: string[], id: string): Promise<boolean> | true => !names.length || changeGuest("install", id, async () => {
-		if (ops.installPackages) await ops.installPackages(names, part);
-		else await ops.run("install", names, part);
+		await ops.run("install", names, part);
 		const there = await ops.present(names), no = names.filter((p) => !there.includes(p));
 		if (no.length) throw new CodedError("guest-refused", `not in Linux after the installation: ${no.join(", ")}`);
 	});

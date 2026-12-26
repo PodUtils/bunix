@@ -157,9 +157,13 @@ const left = (finished: boolean) => async (x: Bench) => {
 		}
 		if (!finished) await goOn(x, t);
 		else {
-			// No change is in the record. The next start puts Linux right by itself.
-			await until(t, "the repair", "bunix.log.some(l => /repaired/.test(l))", 10 * 60_000);
-			await gone(x, t, "after the start of the new version");
+			// No change is in the record. The next start makes apt answer, and asks about the rest.
+			await until(t, "the question", "/Finish removing/.test(document.getElementById('notice').innerText) && !document.getElementById('notice').hidden", 10 * 60_000);
+			x.note(`the page asks: ${await notice(t)}`);
+			x.eq((await state(x, t, "before the answer")).endsWith("apt=ok"), true, "apt answers before the answer");
+			await t.p.click("#notice-buttons button:text-is('Finish removing')");
+			await until(t, "the end of the repair", "bunix.log.some(l => /repaired/.test(l))", 10 * 60_000);
+			await gone(x, t, "after Finish removing");
 		}
 		x.eq(await t.must("apt-get -s install ripgrep >/dev/null 2>&1; apt-get check >/dev/null && echo good"), "good", "apt answers");
 	} finally {

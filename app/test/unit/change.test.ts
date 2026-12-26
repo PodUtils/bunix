@@ -46,7 +46,7 @@ function world(o: { change?: Change; has?: string[]; bad?: string; packages?: st
 			},
 			ops: {
 				can: () => true,
-				finish: async (cut) => (did.push(`finish ${cut}`), ""),
+				finish: async (how) => (did.push(`finish ${how}`), ""),
 				unfinished: async () => o.half ?? [],
 				order: async (program) => void did.push(program.join(" ")),
 				present: async (names) => names.filter((n) => there.has(n)),
@@ -180,7 +180,7 @@ test("a program that Linux does not show afterwards is neither added nor removed
 test("nothing to install is not added, and nothing to remove is not removed", async () => {
 	const w = world({ has: ["layer"] });
 	assert.deepEqual(await w.go({ add: ["empty"], remove: ["layer"] }), { left: ["empty"], failed: [], kept: ["layer"] });
-	assert.deepEqual([w.did, w.record.features], [["finish false"], ["layer"]]);
+	assert.deepEqual([w.did, w.record.features], [["finish look"], ["layer"]]);
 });
 
 test("a switch counts as off only when its test fails", async () => {
@@ -197,11 +197,11 @@ test("a removal that was cut is finished although the program is not there any m
 	// Half removed: the page saw that it is not there. The record of the change still has it.
 	const w = world({ has: ["python"], record: [], change: { add: [], remove: ["python"] } });
 	await w.go({ add: [], remove: ["python"] });
-	assert.deepEqual(w.did, ["finish true", "remove python3 git"], "what a cut left first, then the removal");
+	assert.deepEqual(w.did, ["finish cut", "remove python3 git"], "what a cut left first, then the removal");
 	assert.deepEqual([w.record.features, w.record.change], [[], undefined]);
 	const fresh = world({ has: [] });
 	await fresh.go({ add: [], remove: ["python"] });
-	assert.deepEqual(fresh.did, ["finish false"], "without a cut, what is not there is not removed");
+	assert.deepEqual(fresh.did, ["finish look"], "without a cut, what is not there is not removed");
 });
 
 test("\"finished\" is what the package manager shows: else the change stays and says which packages", async () => {

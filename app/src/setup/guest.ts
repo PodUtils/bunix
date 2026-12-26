@@ -10,7 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { finish, unfinished } from "./left.ts";
+import { finish, unfinished, type Finish } from "./left.ts";
 import { packageName } from "./recipe.ts";
 
 export type SetupOp = "settings" | "install" | "remove" | "check" | "try";
@@ -116,8 +116,8 @@ export class SetupOps {
 	}
 
 	/** What a cut left is finished, before anything else (left.ts). */
-	finish(cut: boolean): Promise<string> {
-		return finish(this.#machine(), cut);
+	finish(how: Finish): Promise<string> {
+		return finish(this.#machine(), how);
 	}
 
 	unfinished(): Promise<{ name: string; removal: boolean }[]> {

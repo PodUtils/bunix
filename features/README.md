@@ -95,6 +95,8 @@ names it. `node app/test/desktop-findings.ts byhand` checks it.
 If another apt process holds the lock, setup names the process and waits.
 If a package is half configured, setup shows its name. If installing the
 desktop needs removal of another package, apt refuses the change.
+After an interrupted program change, select **Continue** to let setup repair
+the packages. Until then, apt can report an interrupted dpkg journal.
 If the downloaded desktop package is damaged, setup gets a fresh copy.
 If that copy is also damaged, choose "Try again" or leave out the desktop.
 Run `node app/test/desktop-apt.ts lock half conflict damaged had` to check

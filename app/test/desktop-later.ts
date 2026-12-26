@@ -130,8 +130,28 @@ async function remove(x: Bench, readd = false): Promise<void> {
 const MOMENTS: [string, string][] = [
 	["the download", "/^Get:3/m"], ["the unpacking", "/Unpacking icewm/"], ["our package, unpacked", "/Unpacking bunix-desktop|Preparing to unpack .*package\\.deb/"], ["the settings", "/Setting up libgtk/"], ["our package, set up", "/Setting up bunix-desktop/"],
 ];
-/** apt unpacks all before it sets up one, and a new visit finishes what is unpacked. So a moment after that has its own Linux. */
+/** apt unpacks all before it sets up one, and Continue finishes what is unpacked. So a moment after that has its own Linux. */
 const EARLY = MOMENTS.slice(0, 3), SETTINGS = [MOMENTS[3]!], END = [MOMENTS[4]!];
+
+const MANUAL_APT = "apt-get install -y -q --no-install-recommends sl && apt-get remove -y -q sl";
+
+/** An interrupted dpkg journal belongs to the user until Continue. */
+async function beforeContinue(x: Bench, t: Tab): Promise<void> {
+	const journal = "set -- /var/lib/dpkg/updates/[0-9]*; if test -f \"$1\"; then sha256sum /var/lib/dpkg/status \"$@\"; fi";
+	const before = await t.must(journal);
+	if (before) {
+		// apt must still see the interruption. Setup must not repair it in the background.
+		const apt = await t.sh("LC_ALL=C apt-get install -y -q --no-install-recommends sl 2>&1", "root", 300_000);
+		x.eq(apt.exitCode, 100, "apt reports the interrupted journal");
+		x.match(apt.stdout, /dpkg was interrupted/);
+		x.eq(await t.must(journal), before, "unchanged dpkg state before Continue");
+		x.note("apt needs the interrupted journal repaired");
+	} else {
+		await t.must(MANUAL_APT, "root", 300_000);
+		x.note("apt works before Continue");
+	}
+	await t.p.click("#notice-buttons button:text-is('Continue')");
+}
 
 const cuts = (moments: [string, string][]) => async (x: Bench): Promise<void> => {
 	let t = await textOnly(x);
@@ -151,16 +171,13 @@ const cuts = (moments: [string, string][]) => async (x: Bench): Promise<void> =>
 		await t.waitRunning();
 		// The terminal is there, and the files, whatever state the packages are in.
 		x.eq(await t.must("cat /home/user/file; sha256sum </home/user/big"), good.split("\n").slice(0, 2).join("\n"), `the files after a kill in: ${name}`);
-		// The page puts the packages in order first, and other notices can come before.
+		// Wait for the question before checking the package state.
 		await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden && /still changing your programs/.test(document.getElementById('notice').innerText)", 180_000);
 		x.note(`killed in ${name}: ${(await t.must("dpkg --audit | grep -c '^ ' || true")).trim()} packages not finished then`);
-		// What the user can do without going on: the package manager works.
-		const apt = await t.sh("apt-get install -y -q --no-install-recommends sl >/dev/null 2>/tmp/said && apt-get remove -y -q sl >/dev/null 2>&1; e=$?; cat /tmp/said; exit $e", "root", 300_000);
-		x.note(`apt by hand after that: ${apt.exitCode === 0 ? "works" : `exit ${apt.exitCode}: ${apt.stdout.replace(/\s+/g, " ").slice(0, 200)}`}`);
-		x.eq(apt.exitCode, 0, `apt works before Continue after a cut during ${name}: ${apt.stdout.slice(-200)}`);
-		await t.p.click("#notice-buttons button:text-is('Continue')");
+		await beforeContinue(x, t);
 	}
 	await finish(x, t);
+	await t.must(MANUAL_APT, "root", 300_000);
 	x.eq(await t.must(WELL), good, "Linux is well");
 };
 
@@ -191,10 +208,8 @@ async function broken(x: Bench, how: How): Promise<void> {
 			await t.waitRunning();
 			x.eq(await files(), whole, `the files after a closed tab in: ${name}`);
 			await until(t, "the notice about the cut change", "!document.getElementById('notice').hidden && /still changing your programs/.test(document.getElementById('notice').innerText)", 180_000);
-			const apt = await t.sh("apt-get install -y -q --no-install-recommends sl >/dev/null 2>/tmp/said && apt-get remove -y -q sl >/dev/null 2>&1; e=$?; cat /tmp/said; exit $e", "root", 300_000);
-			x.eq(apt.exitCode, 0, `apt works before Continue after a closed tab during ${name}: ${apt.stdout.slice(-200)}`);
-			await t.p.click("#notice-buttons button:text-is('Continue')");
-			x.note(`closed the tab in ${name}: files whole, apt works, goes on`);
+			await beforeContinue(x, t);
+			x.note(`closed the tab in ${name}: files whole`);
 			continue;
 		}
 		// The line or the room goes while Linux runs, and comes back when the page has said so.
@@ -210,6 +225,7 @@ async function broken(x: Bench, how: How): Promise<void> {
 		if (how === "full") await t.p.click("#setup .trouble:not([hidden]) button:text-is('Try again')");
 	}
 	await finish(x, t);
+	if (how === "tab") await t.must(MANUAL_APT, "root", 300_000);
 	x.eq(await t.must(WELL), good, "Linux is well");
 }
 

@@ -69,7 +69,7 @@ async function killed(x: Bench): Promise<Tab> {
 	return t;
 }
 
-/** "Continue" comes after the repair. Then the page must say what is true. */
+/** Continue starts the repair. Check the guest before accepting the result. */
 async function goOn(x: Bench, t: Tab): Promise<void> {
 	await until(t, "the notice", "!document.getElementById('notice').hidden && /still changing/.test(document.getElementById('notice').innerText)", 10 * 60_000);
 	await t.p.click("#notice-buttons button:text-is('Continue')");

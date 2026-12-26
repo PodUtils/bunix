@@ -7,7 +7,9 @@ To move Linux to another PC, save it as a `.bunix` file. Your original computer 
 1. Save any open documents in their programs. The copy contains the files on the Linux disk. When you open it, you’ll start your programs again.
 1. Choose “Save to a file” in the bar below Linux.
 1. For another PC, choose “Include the whole system”. If that choice is unavailable, choose “Cancel” and leave Linux open while the system files arrive. Then choose “Save to a file” again. The bunix site on the other PC must offer this kind of Linux.
-1. Keep the suggested file name or enter your own. Choose “Save to a file”. If the browser asks for a folder, choose where to keep the copy. If it starts a download, check that the download finished.
+1. Keep the suggested file name or enter your own. Choose “Save to a file”.
+1. If the browser asks for a folder, choose one. Wait for bunix to show the saved file name. If you save as `work.bunix` twice in that folder, look for `work-2.bunix` or the next free number beside the first copy.
+1. If the browser starts a download, open its downloads list. Wait for the file to finish before moving it. If asked where to save the download, choose a new name to keep any earlier copy.
 
 “Include only my files and programs” makes a smaller copy. The other PC can open it if bunix has the same version of Linux there or can still download it.
 

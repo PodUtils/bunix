@@ -181,9 +181,9 @@ export class Vm {
 				checkRestoreRead(e);
 				const f = faultOf(e);
 				if (!restore || how === "resumed" && (f.code === "no-memory" || f.code === "snapshot-other-cpus")) throw e;
-				// The next worker takes the save before this one, if there is one. Another fault can be one of this moment:
-				// the save goes when the boot after this has shown that it runs.
-				if (how === "resumed" && f.code === "snapshot-damaged") await snap.reject(loaded).catch((x) => log(`reject: ${(x as Error).message}`));
+				if (how === "resumed" && f.code === "snapshot-damaged") await snap.reject(loaded).catch(cause => {
+					throw new CodedError("disk-failed", "cannot finish recovery after a damaged memory read", { cause });
+				});
 				throw new ResumeError(f, { cause: e });
 			}
 		});

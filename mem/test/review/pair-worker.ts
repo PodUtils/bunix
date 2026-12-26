@@ -72,8 +72,9 @@ if (phase === "pending") {
 }
 
 let loading = false;
-const failSize = query.has("fail-size");
-if (query.has("stall-frame") || failSize) {
+const failSize = query.has("fail-size"), stallFrame = query.has("stall-frame");
+const failReject = query.has("fail-reject");
+if (stallFrame || failSize || failReject) {
 	const load = SnapFile.prototype.load;
 	SnapFile.prototype.load = async function (...args) {
 		loading = true;
@@ -89,8 +90,10 @@ SnapFile.open = (dir, codec, wait) => open.call(SnapFile, {
 		let last: "head" | "body" | undefined;
 		return {
 			read(buf, opts) {
-				if (loading && !failSize && opts.at >= DATA && buf.length === FRAME_HEAD) return 0;
-				return f.read(buf, opts);
+				if (loading && stallFrame && opts.at >= DATA && buf.length === FRAME_HEAD) return 0;
+				const n = f.read(buf, opts);
+				if (loading && failReject && opts.at >= DATA && n === FRAME_HEAD) buf[0]! ^= 1;
+				return n;
 			},
 			close: f.close.bind(f),
 			getSize() {
@@ -99,6 +102,7 @@ SnapFile.open = (dir, codec, wait) => open.call(SnapFile, {
 			},
 			truncate: f.truncate.bind(f),
 			write(bytes, opts) {
+				if (failReject && opts.at < DATA && bytes[0] === 0) throw new DOMException("cannot clear the head", "NotReadableError");
 				// A cleared slot has zero magic. It does not publish a pair.
 				last = opts.at >= DATA ? "body" : bytes[0] === 0x42 ? "head" : undefined;
 				if (last) stop(last + "-write");

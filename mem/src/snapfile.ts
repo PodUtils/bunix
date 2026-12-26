@@ -419,7 +419,8 @@ export class SnapFile {
 		// A save can have two heads (#sign). The other one is as good as the pages are.
 		if (this.current !== id) return;
 		const twin = this.#cur!, again = await this.#replay(undefined, () => {}).then(() => null, (e) => e as Error);
-		if (!again || codeOf(again) !== "snapshot-damaged") return;
+		if (!again) return;
+		if (codeOf(again) !== "snapshot-damaged") throw again;
 		try {
 			wipeSlot(twin.f, twin.slot);
 		} finally {

@@ -96,6 +96,15 @@ export function farOf(line: string): { what: string; percent: number | null } | 
 	return m && { what: m[1]!, percent: m[2] ? Number(m[2]) : null };
 }
 
+/** A result claims success or failure even when its other fields are incomplete. */
+function claimsResult(line: string): boolean {
+	try {
+		return Object.hasOwn(JSON.parse(line), "ok");
+	} catch {
+		return false;
+	}
+}
+
 /** The last line of the maker. Null: it is no result. */
 export function resultOf(line: string): ({ ok: true; layers: Volume[] } & ImportInfo) | { ok: false; code: string; detail: string } | null {
 	try {
@@ -146,7 +155,7 @@ export function runImport(vm: Vm, o: ImportOrder, open: (n: number, bytes: numbe
 					heard();
 					end = l;
 					if (l.trimStart().startsWith("{")) {
-						if (resultOf(l)) results++;
+						if (claimsResult(l)) results++;
 					} else tell(l);
 				}),
 			]);

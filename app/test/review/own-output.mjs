@@ -23,7 +23,7 @@ function maker(lines, exitCode = 0) {
 }
 
 test("accept a single result after ordinary progress", async () => {
-	assert.deepEqual(await maker(["Read layer 1 of 1.", JSON.stringify(result)]),
+	assert.deepEqual(await maker(["Read layer 1 of 1.", JSON.stringify({ step: "read" }), JSON.stringify(result)]),
 		{ ok: true, id: "alpine", version: "3", title: "Alpine", volumes: 1 });
 });
 
@@ -40,4 +40,9 @@ test("two final results cannot commit an import", async () => {
 test("whitespace before a terminal refusal still counts as a result", async () => {
 	const refusal = JSON.stringify({ ok: false, code: "archive", detail: "read failed" });
 	await assert.rejects(maker(["  " + refusal, JSON.stringify(result)]), { code: "content-damaged" });
+});
+
+test("an incomplete terminal refusal cannot be replaced by success", async () => {
+	const refusal = JSON.stringify({ ok: false, code: "archive" });
+	await assert.rejects(maker([refusal, JSON.stringify(result)]), { code: "content-damaged" });
 });

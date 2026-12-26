@@ -10,7 +10,7 @@ import type { Machine } from "../../../mem/src/machine.ts";
 import type { Note } from "../disks.ts";
 import type { Feature, GuestAgent } from "../release.ts";
 import type { RunEnd, RunOrder } from "../run-lines.ts";
-import { AUTOREMOVE, before, bring, desktopVersion, free, heal, INSTALL, keep, LinuxSpaceError, newer } from "./bring.ts";
+import { AUTOREMOVE, before, bring, desktopVersion, free, heal, INSTALL, LinuxSpaceError, newer, removal } from "./bring.ts";
 import { finish, unfinished, type Finish } from "./left.ts";
 import { packageName } from "./recipe.ts";
 
@@ -196,18 +196,13 @@ export class SetupOps {
 		if (op !== "remove" || !args.includes("bunix-desktop")) return this.#run(op, args, on);
 		const gone = !(await this.#machine().exec({ file: "/usr/bin/dpkg-query", args: ["-W", "bunix-desktop"], timeout: 60_000 })).stdout.trim();
 		if (!gone) await this.#asked(args);
-		await keep(this.#machine());
-		let answer: SetupAnswer, stayed: string[] = [];
-		try {
-			answer = gone ? await this.#autoremove(op) : await this.#run(op, args, on);
-		} finally {
-			stayed = await free(this.#machine()).catch(() => []);
-		}
+		const answer = gone ? await this.#autoremove(op) : await this.#run(op, args, on);
+		const stayed = await free(this.#machine());
 		return { ...answer, stayed };
 	}
 
 	async #autoremove(op: SetupOp): Promise<SetupAnswer> {
-		const end = await stream(this.#machine(), { file: "/bin/sh", args: ["-c", AUTOREMOVE], silence: (this.#agent.limits.remove ?? 600) * 1000 }, (_, s) => this.onLine(s));
+		const end = await stream(this.#machine(), { ...removal("/bin/sh", ["-c", AUTOREMOVE]), silence: (this.#agent.limits.remove ?? 600) * 1000 }, (_, s) => this.onLine(s));
 		if (end.code !== 0 || end.silent) throw new CodedError("guest-refused", `the removal of what is left ended with ${end.code ?? "a signal"}`);
 		return { op, ok: true, ms: 0, faults: [] };
 	}
@@ -229,7 +224,9 @@ export class SetupOps {
 		if (limit === undefined) throw new CodedError("guest-refused", `the system has no operation ${op}`);
 		if (op === "remove" && !args.includes("bunix-desktop")) await this.#asked(args);
 		let answer: SetupAnswer | null = null;
-		const end = await stream(this.#machine(), { file: this.#agent.path, args: ["--limit", String(limit), op, ...args], silence: limit * 1000 }, (fd, line) => {
+		const argv = ["--limit", String(limit), op, ...args];
+		const program = op === "remove" && args.includes("bunix-desktop") ? removal(this.#agent.path, argv) : { file: this.#agent.path, args: argv };
+		const end = await stream(this.#machine(), { ...program, silence: limit * 1000 }, (fd, line) => {
 			const x = fd === 1 ? json(line) : null;
 			if (x && typeof x.at === "number" && typeof x.of === "number") on(x.of ? x.at / x.of : 0);
 			else if (x && x.op === op && typeof x.ok === "boolean") answer = x as unknown as SetupAnswer;

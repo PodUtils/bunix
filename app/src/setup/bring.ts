@@ -84,31 +84,36 @@ rm -f package.deb had needs now new room $said
 rmdir --ignore-fail-on-non-empty ${DIR}
 sync`;
 
-/** Before our package goes: apt takes along only what it brought. The rest that would go with it is held, and freed again afterwards. */
-export const KEEP = `set -e
+/** apt drops automatic marks before dpkg finishes. Keep the user's marks across a cut. */
+const REMOVE = `set -eu
 export LC_ALL=C
 mkdir -p /var/lib/bunix && cd /var/lib/bunix
-# An earlier try.
-[ ! -s desktop-keep ] || xargs apt-mark auto <desktop-keep >/dev/null
-# A cut can have taken it away wholly, and apt has no other source for its name.
-p=bunix-desktop; dpkg-query -W $p >/dev/null 2>&1 || p=
-apt-get -s --auto-remove remove $p >desktop-plan
-awk '$1 == "Remv" { print $2 }' desktop-plan | sed 's/:.*//' | grep -vx bunix-desktop | sort -u >desktop-plan.names || :
-touch desktop-brought.sorted; [ ! -e desktop-brought ] || sort -u desktop-brought >desktop-brought.sorted
-[ -e desktop-brought ] || : >desktop-brought.sorted
-comm -23 desktop-plan.names desktop-brought.sorted >desktop-keep
-[ ! -s desktop-keep ] || xargs apt-mark manual <desktop-keep >/dev/null
-rm -f desktop-plan desktop-plan.names desktop-brought.sorted`;
-/**
- * After the removal, also a failed one. What the user asked apt for and the
- * desktop had brought is named. "?": there is no record of what it brought,
- * so all of it stayed.
- */
-export const FREE = `set -e
-export LC_ALL=C
-cd /var/lib/bunix
+# Restore marks held by an earlier version.
 [ ! -s desktop-keep ] || xargs apt-mark auto <desktop-keep >/dev/null
 rm -f desktop-keep
+d=$(mktemp -d /run/bunix-remove.XXXXXX)
+trap 'rm -r "$d"' EXIT
+eval "$(apt-config shell marks Dir::State::extended_states/f)"
+if [ -f "$marks" ]; then cp "$marks" "$d/marks"; else : >"$d/marks"; fi
+printf 'Dir::State::extended_states "%s/marks";\\n' "$d" >"$d/apt.conf"
+export APT_CONFIG="$d/apt.conf"
+eval "$(apt-config shell working Dir::State::extended_states/f)"
+[ "$working" = "$d/marks" ] || { echo "apt could not use the temporary package marks" >&2; exit 1; }
+# Protect automatic packages that the desktop installation did not bring.
+p=bunix-desktop; dpkg-query -W $p >/dev/null 2>&1 || p=
+apt-get -s --auto-remove remove $p >"$d/plan"
+awk '$1 == "Remv" && $2 != "bunix-desktop" { print $2 }' "$d/plan" | sed 's/:.*//' | sort -u >"$d/names"
+: >"$d/brought"; [ ! -e desktop-brought ] || sort -u desktop-brought >"$d/brought"
+comm -23 "$d/names" "$d/brought" >"$d/keep"
+[ ! -s "$d/keep" ] || xargs apt-mark manual <"$d/keep" >/dev/null
+"$@"`;
+
+export const removal = (file: string, args: string[]) => ({ file: "/bin/sh", args: ["-c", REMOVE, "sh", file, ...args] });
+
+/** After a successful removal, report the desktop packages the user chose to keep. */
+const FREE = `set -e
+export LC_ALL=C
+cd /var/lib/bunix
 case $(dpkg-query -W -f '\${db:Status-Abbrev}' bunix-desktop 2>/dev/null) in [ih]?*) exit 0 ;; esac
 [ -e desktop-brought ] || { echo "?"; exit 0; }
 apt-mark showmanual | sed 's/:.*//' | sort -u >desktop-manual
@@ -139,8 +144,6 @@ export const newer = (offered: string, has: string): boolean => {
 };
 
 export const before = async (m: Machine): Promise<void> => void await sh(m, BEFORE, [], 60_000);
-/** Around the removal of our package. `free` names what the user had asked for. */
-export const keep = async (m: Machine): Promise<void> => void await sh(m, KEEP, [], 180_000);
 export const free = async (m: Machine): Promise<string[]> => (await sh(m, FREE, [], 180_000)).split("\n").filter(Boolean);
 /** Nothing is torn: nothing happens. */
 export const heal = async (m: Machine): Promise<void> => void await sh(m, HEAL, [], 300_000);

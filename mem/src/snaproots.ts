@@ -42,7 +42,12 @@ export function metaHash(codec: Codec, h: Pick<Head, "parts">, bytes: Uint8Array
 
 export function metaOf(codec: Codec, f: SyncFile, h: Head): string | null {
 	const bytes = new Uint8Array(h.metaBytes);
-	return readSnapshot(f, bytes, h.meta) && metaHash(codec, h, bytes) === h.metaHash ? dec.decode(bytes) : null;
+	// A single bad read can hide the only save and let a writer reuse its file.
+	for (let attempt = 0; attempt < 2; attempt++) {
+		if (!readSnapshot(f, bytes, h.meta)) return null;
+		if (metaHash(codec, h, bytes) === h.metaHash) return dec.decode(bytes);
+	}
+	return null;
 }
 
 /** Every disk point named by a RAM head. An unknown slot prevents collection. */

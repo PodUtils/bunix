@@ -248,7 +248,7 @@ const EN = {
 		cut: "Setup was still changing your programs when this page closed.",
 		goOn: "Continue",
 		repairing: "Linux is repairing a program change that was interrupted. This can take a minute or two.",
-		leftovers: (what: string) => `Linux has packages marked for removal from an earlier program choice. Finish configuring Linux and remove these packages? ${what}. Your settings stay on disk.`,
+		leftovers: (what: string) => `Linux has packages marked for removal from an earlier program choice. Remove these packages? ${what}. Your settings stay on disk.`,
 		finish: "Finish removing",
 		notNow: "Not now",
 		unfinished: (what: string) => `Still not finished: ${what}.`,

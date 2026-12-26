@@ -20,14 +20,10 @@ for p do
   shift
   grep -Fxq -- "\${p%%:*}" "$base" && continue
   keys=$(qualified "$p")
-  if ! grep -Fxq -f "$d/roots" <<KEYS
-$keys
-KEYS
-  then
-    if grep -Fxq -- "$p" "$d/manual" || grep -Fxq -- "\${p%%:*}" "$d/manual"; then
-      printf 'keep %s\\n' "$p"
-      continue
-    fi
+  if ! printf '%s\\n' "$keys" | grep -Fxq -f "$d/roots" &&
+     { grep -Fxq -- "$p" "$d/manual" || grep -Fxq -- "\${p%%:*}" "$d/manual"; }; then
+    printf 'keep %s\\n' "$p"
+    continue
   fi
   printf '%s\\n' "$keys" >>"$d/allowed"
   set -- "$@" "$p"

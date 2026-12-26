@@ -22,6 +22,7 @@ commit_journal() {
 }
 if [ "$mode" = cut ]; then commit_journal; exit; fi
 [ "$#" -gt 0 ] || exit 0
+[ "$mode" != remove ] || commit_journal
 base=/usr/lib/podos/image-packages
 if [ ! -s "$base" ]; then
   [ "$mode" = look ] && exit 0
@@ -37,8 +38,12 @@ if [ "$mode" = look ]; then
 fi
 if [ "$mode" = remove ]; then
   [ "$selected" = "$(printf '%s\\n' "$@")" ] || { echo "Package state changed. Check the list again." >&2; exit 1; }
-  commit_journal
-  dpkg --remove -- "$@"
+  # Leave existing trigger work with its owner.
+  if printf '%s\\n' "$rows" | grep -Eq '^.[Wt]'; then
+    dpkg --no-triggers --remove -- "$@"
+  else
+    dpkg --remove -- "$@"
+  fi
   apt-get check >&2
 fi`;
 

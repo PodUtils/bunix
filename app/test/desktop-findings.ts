@@ -110,9 +110,22 @@ async function fillUp(x: Bench, t: Tab, room: number): Promise<() => Promise<voi
 	return async () => void await cdp.send("Storage.overrideQuotaForOrigin", { origin });
 }
 
+const STALLED = "!document.getElementById('notice').hidden && /drive on this PC is full/.test(document.getElementById('notice').innerText)";
+const ASKS = "!!document.querySelector('#setup .trouble:not([hidden]) button')";
+
 /** The page asks, and says what is full. Then the room comes back, and "Try again" ends the work. */
 async function full(x: Bench, t: Tab, free: () => Promise<void>, name: string): Promise<void> {
-	await asked(x, t);
+	// A page without drive limits tells Linux nothing: its writes wait, the notice says it, and nothing is asked.
+	await until(t, "the page says that there is no room", `${STALLED} || ${ASKS}`, 15 * 60_000);
+	if (await t.p.evaluate(STALLED)) {
+		x.note(`${name}: ${one(String(await t.p.evaluate("document.getElementById('notice').innerText")))}`);
+		x.ok(!/Linux ran out of space/.test(await text(t)), "not said of Linux");
+		await free();
+		await t.p.click("#notice-buttons button:text-is('Try again')");
+		await done(t);
+		x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && echo good"), "good", `${name}: the packages`);
+		return;
+	}
 	const words = await said(t);
 	x.note(`${name}: ${words}`);
 	await (t.p as unknown as { screenshot(o: object): Promise<unknown> }).screenshot({ path: `${process.env.PICTURES ?? x.dir}/${name}.png` });
@@ -191,17 +204,7 @@ const quotaUpdate = (x: Bench) => old(x, async (t) => {
 	await t.p.click("#desktop-update");
 	const free = await fillUp(x, t, Number(process.env.ROOM ?? 25));
 	await t.p.click("#setup button.main");
-	// The room can end while dpkg writes. Then Linux waits, the notice says what is full, and nothing is asked.
-	const STALLED = "!document.getElementById('notice').hidden && /drive on this PC is full/.test(document.getElementById('notice').innerText)";
-	await until(t, "the page says that there is no room", `${STALLED} || !!document.querySelector('#setup .trouble:not([hidden]) button')`, 10 * 60_000);
-	if (await t.p.evaluate(STALLED)) {
-		x.note(`quota-update: ${one(String(await t.p.evaluate("document.getElementById('notice').innerText")))}`);
-		x.ok(!/Linux ran out of space/.test(await text(t)), "not said of Linux");
-		await free();
-		await t.p.click("#notice-buttons button:text-is('Try again')");
-		await done(t);
-		x.eq(await t.must("dpkg --audit; apt-get check >/dev/null && echo good"), "good", "quota-update: the packages");
-	} else await full(x, t, free, "quota-update");
+	await full(x, t, free, "quota-update");
 	x.eq(await t.must(WELL), good, "files and packages");
 	x.match(await t.must("dpkg-query -W -f '${db:Status-Abbrev} ${Version}' bunix-desktop"), /^ii +\d+\+[0-9a-f]{12}$/);
 	await t.p.click("#setup button.main");

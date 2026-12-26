@@ -729,3 +729,21 @@ in each order. Pass `--pairs 1 --first-pair N` to
 with the extra setting. Keep the two identity rows and the individual
 toolbar rows. Check the identities and CPU limits across all three orders
 before taking medians.
+
+For each numbered order, put the CPU share in its first command line.
+Print `cat /sys/fs/cgroup/cpu.max` before the first effective CPU check
+and after the last one. Keep the pair identities, cost table, numbered
+toolbar table and final runner status. Use the expected pack and stock
+release manifest digests from the test inputs.
+
+```sh
+python3 aot/test/firefox_pair_gate.py "$PACK_SHA256" "$STOCK_RELEASE" \
+  "$HALF_1" "$HALF_2" "$HALF_3" "$FULL_1" "$FULL_2" "$FULL_3"
+```
+
+The reader requires three numbered pairs at each share on the same
+commit, browser and releases. The control must have zero candidate
+requests and bytes. At each share, the first toolbar median must fall
+by at least one third. The second and resumed toolbar medians must stay
+at or below the control. The command exits 0 when all six time checks
+pass, 1 for a missed time target and 2 for invalid evidence.

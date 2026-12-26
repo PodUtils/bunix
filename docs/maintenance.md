@@ -209,6 +209,25 @@ in a separate comparison. Ten pairs alternate between AB and BA. The
 clock starts at the install click. The byte count starts at the address. Both stop when Linux
 answers a typed command. The check uses the median for each build.
 
+For a runner with a short time limit, choose the build IDs, one physical
+PC, a run name and all pair ranges before starting. Append
+`RUN/FIRST-LAST` after the goal. For example, run the following command
+in the first order. Run the next orders with ranges 3-4, 5-6, 7-8 and
+9-10 and their own output files. Each order needs the same two sites.
+Save the JSON lines from every successful order. An interrupted order
+gives no result. Repeat that range in full.
+
+```sh
+node design/site/test/first-visit.mjs recommended "$REFERENCE" "$CANDIDATE" pairs firefox desktop-a/1-2 > p1.jsonl
+```
+
+After all ten pairs, check the logs in order. A batch alone gives no
+performance verdict. Use separate runs for the slow PC and the quick PC.
+
+```sh
+node design/site/test/check-pairs.mjs firefox "$OLD_BUILD" "$NEW_BUILD" p1.jsonl p2.jsonl p3.jsonl p4.jsonl p5.jsonl
+```
+
 To check the dynamic scene alone, pass the same published site twice to
 `first-visit.mjs text SITE SITE scene-trace`. Four fresh visits use the
 order on, off, off, on. The last line gives each time, body byte count,

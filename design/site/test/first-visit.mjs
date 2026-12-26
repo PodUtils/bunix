@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { FIRST, TEXT, prompt, serve, sleep, type, until } from "../../../scripts/site-user.mjs";
 import { delayMaintenance, maskMaintenance, maintenanceLog, units, verifyLater } from "./maintenance.mjs";
-import { checkPairs } from "./check-pairs.mjs";
+import { answerMedians, checkPairs, pairBatch } from "./check-pairs.mjs";
 import { sceneRequests } from "./scene-requests.ts";
 import { observeProbe } from "./probe-requests.mjs";
 import { backupPages } from "./backup-pages.mjs";
@@ -14,7 +14,7 @@ import { observeBodies } from "./body-trace.mjs";
 import { bootResult, watchSetupBoot } from "./boot-route.mjs";
 import { deferBackground, prefixResult, takeLastSample, traceGuestReads, watchPrefix } from "./prefix.mjs";
 
-const [choice, oldDir, newDir, mode = "pairs", option] = process.argv.slice(2);
+const [choice, oldDir, newDir, mode = "pairs", option, batchSpec, ...extra] = process.argv.slice(2);
 if (!["text", "recommended"].includes(choice) || !oldDir || !newDir || !["pairs", "later-pairs", "trace", "scene-trace", "boot-trace", "boot-pairs", "probe-trace", "prefix-trace", "fill-trace", "fill-pairs", "maintenance-trace", "backup-pages", "body-trace", "sample"].includes(mode)) {
 	throw Error("Usage: node design/site/test/first-visit.mjs text|recommended OLD_DIR NEW_DIR [pairs|later-pairs|trace|scene-trace|boot-trace|boot-pairs|probe-trace|prefix-trace|fill-trace|fill-pairs|maintenance-trace|backup-pages|body-trace|sample] [scene|text|firefox or maintenance trial]");
 }
@@ -22,6 +22,8 @@ const goal = mode === "pairs" ? option : undefined;
 if (goal && !(choice === "recommended" ? goal === "firefox" : ["scene", "text"].includes(goal))) {
 	throw Error("Use text pairs with scene or text. Use recommended pairs with firefox.");
 }
+if (extra.length || (batchSpec && !goal)) throw Error("Use RUN/FIRST-LAST after the goal of a paired check.");
+const batch = batchSpec ? pairBatch(batchSpec) : null;
 const service = mode === "pairs" ? undefined : option;
 const dirs = [oldDir, newDir].map(dir => resolve(dir));
 const sceneTrace = mode === "scene-trace", sameMaintenance = mode === "maintenance-trace" || mode === "backup-pages";
@@ -56,7 +58,7 @@ const sample = mode === "sample", tenPairs = mode === "pairs" || mode === "boot-
 const timed = tenPairs || sample || sceneTrace;
 const sceneVisits = [];
 const pairs = sample ? 1 : tenPairs ? 10 : 2;
-const header = { builds, choice, mode, profile: "fresh-normal", ...(goal ? { goal } : {}), ...(maintenance ? { trialUnits, later, ...(waitAtPrompt ? { trialPromptWaitMs: 3000 } : {}) } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 };
+const header = { ...(batch ? { batch } : {}), builds, choice, mode, profile: "fresh-normal", ...(goal ? { goal } : {}), ...(maintenance ? { trialUnits, later, ...(waitAtPrompt ? { trialPromptWaitMs: 3000 } : {}) } : {}), pairs, order: sample ? "AB" : "AB then BA, repeated", mbit: 20, rttMs: 40 };
 console.log(JSON.stringify(header));
 const records = [header];
 
@@ -221,7 +223,7 @@ async function visit(dir, index) {
 	}
 }
 
-for (let pair = 1; pair <= pairs; pair++) {
+for (let pair = batch?.first ?? 1; pair <= (batch?.last ?? pairs); pair++) {
 	for (const index of pair % 2 ? [0, 1] : [1, 0]) {
 		const result = await visit(dirs[index], index);
 		if (tenPairs) results[index].push(result.marks.answer);
@@ -251,12 +253,8 @@ for (let pair = 1; pair <= pairs; pair++) {
 
 if (sceneTrace) console.log(JSON.stringify({ build: builds[0], sceneVisits }));
 
-if (tenPairs) {
-	const medians = results.map(rows => Object.fromEntries(Object.keys(rows[0]).map(field => {
-		const sorted = rows.map(row => row[field]).sort((a, b) => a - b);
-		const middle = sorted.length / 2;
-		return [field, (sorted[middle - 1] + sorted[middle]) / 2];
-	})));
+if (tenPairs && !batch) {
+	const medians = answerMedians(results);
 	const summary = { builds, pairs, median: medians };
 	console.log(JSON.stringify(summary));
 	if (goal) checkPairs(goal, builds, [...records, summary]);

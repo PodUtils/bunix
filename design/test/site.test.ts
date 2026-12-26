@@ -430,7 +430,7 @@ test("the packer rejects an invalid piece size before reading an image", () => {
 
 test("the first-visit gate checks both builds, each pair and the full download", async () => {
 	// @ts-expect-error: the benchmark module has no type declarations.
-	const { checkPairs } = await import("../site/test/check-pairs.mjs");
+	const { checkPairs, joinBatches, pairBatch } = await import("../site/test/check-pairs.mjs");
 	const builds = ["old", "new"];
 	function run(goal: string, candidateMs: number, candidateBytes: number, features: string[]) {
 		const choice = goal === "firefox" ? "recommended" : "text";
@@ -454,6 +454,14 @@ test("the first-visit gate checks both builds, each pair and the full download",
 	const reordered = run("text", 100000, 100000000, []);
 	[reordered[3], reordered[4]] = [reordered[4]!, reordered[3]!];
 	assert.throws(() => checkPairs("text", builds, reordered));
+	const full = run("text", 100000, 100000000, []);
+	const batches = Array.from({ length: 5 }, (_, i) => [
+		{ ...full[0], batch: pairBatch(`trial/${2 * i + 1}-${2 * i + 2}`) }, ...full.slice(1 + 4 * i, 5 + 4 * i),
+	]);
+	assert.deepEqual(joinBatches(batches), full);
+	assert.throws(() => joinBatches(batches.slice(0, 4)), /all ten pairs/);
+	assert.throws(() => joinBatches([batches[0], ...batches]), /repeated/);
+	assert.throws(() => pairBatch("trial/2-1"));
 });
 
 test("guest reads count a shared download piece once and clip the last chunk", async () => {

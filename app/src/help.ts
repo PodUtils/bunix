@@ -75,6 +75,9 @@ function currentTopic(release: Release | null): Topic {
 		const code = body.dataset.sceneTrouble;
 		return [w.problem, text, code ? faultGuide(code) : history.state?.file ? "setup-file" : "programs"];
 	}
+	if (view === "steps" && !document.getElementById("step-silent")!.hidden) {
+		return [w.notice, words.silent, noticeGuide("silent")];
+	}
 	const notice = document.getElementById("notice")!;
 	if (!notice.hidden && notice.dataset.topic) {
 		return [w.notice, document.getElementById("notice-text")!.textContent || w.problemText, notice.dataset.topic];
@@ -155,7 +158,7 @@ export function attachPageHelp(release: () => Release | null): void {
 		observer.observe(document.body, { attributes: true, attributeFilter: ["data-view", "data-scene-trouble"] });
 		observer.observe(document.getElementById("setup")!, { attributes: true, subtree: true, attributeFilter: ["data-page", "hidden"] });
 		observer.observe(document.getElementById("s-net")!, { attributes: true, attributeFilter: ["data-state"] });
-		for (const id of ["desktop", "m-desktop", "notice"]) observer.observe(document.getElementById(id)!, { attributes: true, attributeFilter: ["hidden", "data-topic"] });
+		for (const id of ["desktop", "m-desktop", "notice", "step-silent"]) observer.observe(document.getElementById(id)!, { attributes: true, attributeFilter: ["hidden", "data-topic"] });
 		window.addEventListener("online", update);
 		window.addEventListener("offline", update);
 	}

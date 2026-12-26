@@ -13,6 +13,7 @@ import { checkIds, words } from "../../app/src/words.ts";
 import type { GuideArchive } from "../site/archive.ts";
 import { checkSaveChoice } from "../site/test/save-choice.ts";
 import { checkRelayDetail } from "../site/test/relay-detail.ts";
+import { checkStartHelp } from "../site/test/start-help.ts";
 import { checkSetupSpace } from "../site/test/setup-space.ts";
 import { checkFileHelp } from "../site/test/file-help.ts";
 
@@ -268,7 +269,7 @@ try {
 	await page.goto(origin + "/help/");
 	for (const [code, query] of [
 		...Object.entries(words.codes), ...checkIds.map(code => [code, code]),
-		["desktop-start", words.desktopFailed], ["unknown", words.unknown], ["content-offline", words.offline],
+		["desktop-start", words.desktopFailed], ["unknown", words.unknown], ["content-offline", words.offline], ["content-offline", words.silent],
 		["disk-full", words.stalled], ["low", words.low], ["space", words.siteFull], ["browser-check", words.checkIncomplete], ["speed", words.noSpeedSample],
 	]) {
 		await search.fill(query!);
@@ -297,11 +298,14 @@ try {
 	const fixture = buildSync({
 		stdin: {
 			resolveDir: resolve(import.meta.dirname, "../.."),
-			contents: `import { showProblems, notice, dropNotice, show } from "./app/src/ui.ts";
+			contents: `import { Steps, showProblems, notice, dropNotice, show } from "./app/src/ui.ts";
 				import { attachPageHelp } from "./app/src/help.ts";
 				import { drawFrame } from "./app/src/setup/frame.ts";
 				import { text } from "./app/src/setup/words.ts";
 				import { drawChoice, OwnProgress } from "./app/src/setup/own-page.ts";
+				const steps = new Steps();
+				addEventListener("test-start", () => { dropNotice(); steps.begin("Starting Linux", "cold"); });
+				addEventListener("test-stall", e => steps.silent(e.detail, () => steps.silent(false, () => {})));
 				const setup = document.getElementById("setup");
 				addEventListener("test-import", () => drawChoice(setup, {name:"", no:""}, () => {}, () => {}));
 				addEventListener("test-import-progress", () => new OwnProgress(setup, () => {}));
@@ -352,6 +356,7 @@ try {
 	await finished.getByText(words.panel.ownProgress[1]).waitFor();
 	await product.keyboard.press("Escape");
 	assert.ok(await finished.isHidden());
+	await checkStartHelp(product);
 	await product.close();
 	const mounted = await browser.newPage();
 	await mounted.goto(origin + mount + "/help/");

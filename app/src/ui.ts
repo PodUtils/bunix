@@ -112,9 +112,14 @@ export class Steps {
 
 	/** The site sends nothing: say it, with a way to begin again. */
 	silent(yes: boolean, retry: () => void): void {
-		if (el("step-silent").hidden === !yes) return;
-		el("step-silent").hidden = !yes;
+		const warning = el("step-silent");
+		if (warning.hidden === !yes) return;
+		if (!yes && warning.contains(document.activeElement)) el("steps-title").focus({ preventScroll: true });
+		warning.hidden = !yes;
 		el("step-silent-text").textContent = words.silent;
+		const guide = el<HTMLAnchorElement>("step-guide");
+		guide.href = guideUrl(noticeGuide("silent"));
+		guide.textContent = words.noticeHelp;
 		el("step-again").textContent = words.tryAgain;
 		el("step-again").onclick = retry;
 	}

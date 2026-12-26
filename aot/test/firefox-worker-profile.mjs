@@ -48,7 +48,7 @@ export async function startWorkerProfile(browser, url) {
   }
 }
 
-export function workerSamples(profile, kernelUrl) {
+export function workerSamples(profile, kernelUrl, packUrls = new Map()) {
   const urls = new Set();
   let streamed = false;
   for (const {callFrame: frame} of profile.nodes) {
@@ -66,6 +66,12 @@ export function workerSamples(profile, kernelUrl) {
       if (parent.has(child) || !byId.has(child)) throw Error('invalid worker profile tree');
       parent.set(child, node.id);
     }
+  }
+  // A module compiled from cached bytes can lack its release URL.
+  const packLeafSamples = Object.fromEntries([...packUrls.values()].map(id => [id, null]));
+  for (const {callFrame} of profile.nodes) {
+    const id = packUrls.get(callFrame.url);
+    if (id !== undefined) packLeafSamples[id] = 0;
   }
   const counts = new Map();
   let unpack = 0, kernelLeaves = 0;
@@ -92,13 +98,15 @@ export function workerSamples(profile, kernelUrl) {
   for (const id of profile.samples) {
     if (inUnpack(id)) unpack++;
     const frame = byId.get(id).callFrame;
+    const pack = packUrls.get(frame.url);
+    if (pack !== undefined) packLeafSamples[pack]++;
     const kernel = frame.url === source;
     if (kernel) kernelLeaves++;
     const prefix = kernel ? 'kernel ' : frame.url.startsWith('wasm://') ? 'wasm ' : '';
     const name = prefix + (frame.functionName || '(unnamed)');
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  return {samples: profile.samples.length, kernelLeafSamples: source ? kernelLeaves : null,
+  return {samples: profile.samples.length, packLeafSamples, kernelLeafSamples: source ? kernelLeaves : null,
     erofsZstdSamples: source ? unpack : null,
     top: [...counts].sort((a, b) => b[1] - a[1]).slice(0, 12)};
 }

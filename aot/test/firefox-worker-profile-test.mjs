@@ -27,3 +27,15 @@ assert.equal(workerSamples(streamed, asset).erofsZstdSamples, 3);
 const withoutUnpack = workerSamples({...streamed, samples: [6], timeDeltas: [2000]}, asset);
 assert.equal(withoutUnpack.erofsZstdSamples, 0);
 console.log('The streamed kernel URL counts its EROFS stacks. An unidentified kernel gives no count.');
+
+const releases = new Map([['https://release.invalid/c/base/base.wasm', 'base'],
+  ['https://release.invalid/c/extra/extra.wasm', 'extra']]);
+const packed = structuredClone(streamed);
+packed.nodes[3].callFrame.url = [...releases.keys()][0];
+assert.deepEqual(workerSamples(packed, asset, releases).packLeafSamples, {base: 1, extra: null});
+packed.nodes[4].callFrame.url = [...releases.keys()][1];
+assert.deepEqual(workerSamples(packed, asset, releases).packLeafSamples, {base: 1, extra: 1});
+assert.deepEqual(workerSamples({...packed, samples: [4, 4], timeDeltas: [2, 2]},
+  asset, releases).packLeafSamples, {base: 2, extra: 0});
+assert.deepEqual(workerSamples(packed, asset).packLeafSamples, {});
+console.log('Pack samples require the matching release URL. Each pack has a separate count.');

@@ -682,6 +682,12 @@ The last two columns give the maximum time between the counter reads and
 the click or paint. Keep the raw CPU quota with the table. Use the runner
 receipt to verify the machine and the completed visits.
 
+The worker profile also reports `packLeafSamples` by pack digest. Each
+count includes only samples whose innermost frame has that pack's asset
+URL. A null count means Chromium did not identify the module by this URL.
+A zero means that Chromium identified the module and no sample ended in it.
+Calls from a pack into the kernel can have a kernel leaf.
+
 For a separate diagnostic on the pinned public site, set
 `FIREFOX_WORKER_PROFILE=1` and run `node aot/test/firefox-start.mjs 1 stock`.
 Chromium samples the VM worker at a requested interval of 2 ms from before

@@ -217,8 +217,13 @@ async function showFirefox(x, t, phase, round, {saved, beforeClick, atToolbar} =
       const file = x.s.release.parts[kernel].files.find(f => f.endsWith('.wasm'));
       assert.ok(file, 'the release has no kernel module');
       const kernelUrl = new URL(`c/${kernel}/${file}`, x.s.url).href;
+      const packUrls = new Map(x.s.main.packs.map(id => {
+        const [file] = x.s.release.parts[id].files;
+        return [new URL(`c/${id}/${file}`, x.s.url).href, id];
+      }));
+      if (trial === 'click-pack') packUrls.set(new URL(`c/${digest}/firefox.wasm`, x.s.url).href, digest);
       console.log(JSON.stringify({trial, round, workerProfile: phase,
-        startBoundMs: profileStart - start, stopBoundMs: stop - windowAt, ...workerSamples(profile, kernelUrl)}));
+        startBoundMs: profileStart - start, stopBoundMs: stop - windowAt, ...workerSamples(profile, kernelUrl, packUrls)}));
       finishProfile = null;
     }
     if (sample.chrome !== null && cpuSession) cpuToolbar = await rendererSample(cpuSession, t.p, sampleBox, scheduler);

@@ -226,7 +226,9 @@ async function cold(x, mode, choose = false) {
 	x.eq(await back.p.evaluate("[bunix.session.system.image, ...(bunix.session.system.layers ?? [])]"), volumes.map(v => v.digest), "original volume order");
 	x.note(`Restored ${privateVolume.digest}. The user's 8192 bytes matched.`);
 	x.ok(outcome.state !== "running", "a guest needs every private system volume before automatic start");
-	x.ok(outcome.view === "problem" || outcome.dialog, "the page gave a refusal or an explicit choice within 120 seconds");
+	x.ok(outcome.view === "problem" || outcome.dialog !== null, "the page gave a refusal or an explicit choice within 120 seconds");
+	x.match(outcome.words, mode === "missing" ? /missing/i : /damaged/i, "the page named the volume fault");
+	x.match(outcome.words, /whole copy/i, "the page explained how to repair the system");
 	if (offered) x.ok(readHome, "the offered fallback opens the ordinary user's saved home");
 }
 
@@ -285,7 +287,7 @@ async function unfinishedDisk(x, publicPage = false) {
 	if (publicPage) await back.p.goto(x.s.url + "?m=" + id);
 	else await openRecoveryDialog(back, id);
 	const panel = back.p.getByRole("dialog", { name: /repair/i });
-	await panel.waitFor();
+	await panel.waitFor({ timeout: 20_000 });
 	x.eq(await panel.getByRole("button", { name: "Save my data disk" }).count(), 1, "offer the existing disk during setup");
 	await checkExport(x, back, id, sum);
 }

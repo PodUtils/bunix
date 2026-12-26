@@ -332,7 +332,8 @@ async function updated(x: Bench, cut: boolean): Promise<void> {
 async function old(x: Bench, rollback = false): Promise<void> {
 	const was = process.env.OLD_SITE, now = process.env.OUT!;
 	if (!was) throw new Error("OLD_SITE: the files of the version before");
-	const from = deployed(`${x.dir}-old`, was, was, now), to = deployed(`${x.dir}-new`, now, now, was), show = new Switch(x, from);
+	const back = `${x.dir}-back`;
+	const from = deployed(`${x.dir}-old`, was, was), to = deployed(`${x.dir}-new`, now, now, was), show = new Switch(x, from);
 	try {
 		await show.to(from);
 		let t = await textOnly(x);
@@ -346,8 +347,8 @@ async function old(x: Bench, rollback = false): Promise<void> {
 			const good = await t.must(WELL);
 			await t.parked();
 			await leave(x, t);
-			await show.to(from);
-			t = await newPage(x, from);
+			await show.to(deployed(back, was, was, now));
+			t = await newPage(x, back);
 			await programs(t);
 			await t.p.click("#setup button.main");
 			x.eq(await t.p.evaluate("bunix.session.record.features.includes('desktop')"), false, "r10 removed the desktop from the record");
@@ -361,7 +362,7 @@ async function old(x: Bench, rollback = false): Promise<void> {
 		}
 	} finally {
 		show.end();
-		for (const d of [from, to]) rmSync(d, { recursive: true, force: true });
+		for (const d of [from, to, back]) rmSync(d, { recursive: true, force: true });
 	}
 }
 

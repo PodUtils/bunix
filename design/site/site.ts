@@ -212,7 +212,7 @@ function directory(i:number){
 }
 const search=`<form id="search-help" role="search" hidden><label for="find">${w.search}</label><div><input id="find" type="search" placeholder="${w.find}"><button type="reset" hidden>${w.clear}</button></div></form>
 	<p id="match-status" role="status"></p><ul id="matches"></ul>`
-const searchIndex=[...pages].map(([slug,p])=>({title:p.title,url:pathOf(slug),body:p.body}))
+const searchIndex=[...pages].map(([slug,p])=>({title:p.title,url:pathOf(slug),body:[p.body,en.searchPhrases[slug]].filter(Boolean).join(" ")}))
 put(publish?"help-search.json":"search.json",JSON.stringify(searchIndex))
 const starts=topics[0]!.map(slug=>`<li${slug==="text-only"?` class="${terminalClass}"`:""}><a href="${pathOf(slug)}">${slug==="first-steps"?photo("firefox"):terminalPicture()}<span>${esc(pages.get(slug)!.title)}</span></a></li>`).join("")
 documentPage(helpHome,w.help,`<h1>${w.help}</h1>${search}<section class="guide-start"><h2>${w.first}</h2><ul>${starts}</ul></section>

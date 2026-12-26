@@ -3,6 +3,11 @@ import { searchWords } from "./find.ts"
 
 export const en = {
 	lang: "en",
+	searchPhrases: {
+		"first-steps": "Get Firefox running. Start the web browser.",
+		"faults/disk-full": "My drive is full. Out of disk space. No space left on device.",
+		"saving": "Take my Linux to another PC. Move my files to a new computer.",
+	} as Record<string,string>,
 	ui: {
 		home: "Your computers", help: "Help", developers: "For developers", faults: "When something goes wrong",
 		skip: "Skip to content", contents: "Contents", onPage: "On this page", next: "Read next",

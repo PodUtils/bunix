@@ -268,6 +268,14 @@ try {
 		await page.waitForFunction(path => document.querySelector<HTMLAnchorElement>("#matches a")?.pathname === path,
 			`/help/faults/${code}/`, { timeout: 3000 });
 	}
+	for (const [query, route] of [
+		["Get Firefox running", "first-steps"], ["My drive is full!", "faults/disk-full"],
+		["No space left on device", "faults/disk-full"], ["Take my Linux to another PC?", "saving"],
+	] as const) {
+		await search.fill(query);
+		await page.waitForFunction(path => document.querySelector<HTMLAnchorElement>("#matches a")?.pathname === path,
+			`/help/${route}/`, { timeout: 3000 });
+	}
 	await search.fill("disk-full");
 	await result.waitFor();
 	await page.emulateMedia({ colorScheme: "dark" });

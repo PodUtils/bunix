@@ -17,7 +17,7 @@ export function searchHelp(form:HTMLFormElement, index:string|URL="/search.json"
 	async function search(){
 		const n=++serial
 		clear.hidden=field.value.length===0
-		const query=field.value.toLowerCase().trim()
+		const query=field.value.toLowerCase().trim().replace(/[?!.]+$/, "").trimEnd()
 		const tokens=query.split(/\s+/).filter(Boolean)
 		results.replaceChildren();status.textContent=""
 		if(!tokens.length)return

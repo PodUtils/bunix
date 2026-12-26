@@ -55,7 +55,7 @@ async function removing(t: Tab, k: number): Promise<void> {
 	const seen = new Set<string>();
 	for (const end = Date.now() + 10 * 60_000; seen.size < k; await sleep(10)) {
 		for (const l of await t.p.evaluate("(document.querySelector('#setup-say pre')?.textContent ?? '').split('\\n').filter(l => /^Removing /.test(l))") as string[]) seen.add(l);
-		if (await page(t) === "ready" || Date.now() > end || await t.p.locator("#setup .trouble:not([hidden]) button").count()) throw new Error(`no cut: ${seen.size} lines. ${await text(t)}`);
+		if (await page(t) === "ready" || Date.now() > end || await t.p.evaluate("!!document.querySelector('#setup .trouble:not([hidden]) button')")) throw new Error(`no cut: ${seen.size} lines. ${await text(t)}`);
 	}
 }
 

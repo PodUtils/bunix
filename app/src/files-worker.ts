@@ -161,6 +161,19 @@ async function volumeDirectory(p: Named) {
 	}
 }
 
+/** The least additional space for volume data. An interrupted store can contain only a prefix. */
+async function volumeGrowth(p: Named): Promise<number> {
+	const dir = await volumeDirectory(p);
+	if (!dir) return p.bytes;
+	try {
+		const chunks = await (await dir.getFileHandle("chunks")).getFile();
+		return Math.max(0, p.bytes - chunks.size);
+	} catch (e) {
+		if ((e as Error).name === "NotFoundError") return p.bytes;
+		throw e;
+	}
+}
+
 /** Compare stored bytes with the release. Before repair, discard every wrong entry in this open store. */
 async function checkedVolume(store: ChunkStore, part: Named, repair = false): Promise<boolean> {
 	if (!part.chunks || store.id?.sha256 !== part.digest || store.id.size !== part.bytes) return false;
@@ -239,8 +252,7 @@ async function keepVolumes({ place, count, codec }: FilesOrder & { t: "volumes" 
 	if (!validLayers(out.slice(1).map(p => p.digest), out[0]!.digest)) throw new CodedError("content-damaged", "the system volume list is invalid");
 	const parts: Named[] = out.map((v, i) => ({ ...v, own: true, role: i ? "layer" : "image", need: "offline", files: [] }));
 	let need = 0;
-	for (const p of parts) if (!await volumeDirectory(p)) need += p.bytes;
-	// Existing stores can be shared. A new one needs at least its data bytes.
+	for (const p of parts) need += await volumeGrowth(p);
 	if (need) {
 		const room = await freeSpace(need);
 		if (room !== null && room < need) throw new CodedError("disk-full", "there is not enough room to keep the system volumes");

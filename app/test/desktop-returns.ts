@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: 0BSD
 // Run on a finished site. Each case starts with a new Linux and browser profile.
-//   node app/test/desktop-returns.ts kill close text-only
+//   node app/test/desktop-returns.ts kill close running-kill running-close text-only
 
 import { main, type Bench } from "./case.ts";
 import { linux, readNote, ready, RUN, title, until } from "./desktop-steps.ts";
 import { leave, open, ready as installed } from "./setup-steps.ts";
 import { sleep } from "./site.ts";
 
-async function returns(x: Bench, kill: boolean): Promise<void> {
+async function returns(x: Bench, exit: "kill" | "close", guest: "running" | "asleep"): Promise<void> {
 	let t = await linux(x);
 	await t.waitRunning();
 	await t.p.click("#m-desktop");
@@ -17,39 +17,50 @@ async function returns(x: Bench, kill: boolean): Promise<void> {
 	await t.must(`${RUN} l3afpad /home/user/returns.txt`);
 	await until("the editor", async () => (await title(t)).includes("returns.txt"));
 	const pid = await t.must("pgrep -x l3afpad");
-	await t.p.keyboard.type("work before leaving");
-	await t.p.keyboard.press("Control+s");
 	const file = () => t.must("cat /home/user/returns.txt", "user");
-	await until("the saved work", async () => (await file()).trimEnd() === "work before leaving");
 
 	let passed = 0;
 	for (let round = 1; round <= 20; round++) {
+		const work = `saved edit ${round}`;
+		await t.p.keyboard.press("Control+a");
+		await t.p.keyboard.type(work);
+		await t.p.keyboard.press("Control+s");
+		await until("the edit for this return", async () => (await file()).trimEnd() === work);
 		await t.p.click("#m-desktop");
 		await t.waitFor("document.getElementById('term').checkVisibility()");
 		// Let Chromium store the terminal choice. An old desktop choice would hide a lost write.
 		await sleep(7000);
-		await t.p.evaluate("bunix.session.sleep()");
+		if (guest === "running") {
+			// Reading the file wakes a guest that parked while the terminal was visible.
+			await file();
+			await t.p.evaluate("bunix.session.keep('keep')");
+			x.eq(await t.p.evaluate("bunix.session.machine.state"), "running", "Linux runs after the save");
+		} else {
+			await t.p.evaluate("bunix.session.sleep()");
+		}
+		if (exit === "kill") x.ok(x.b.processes().some(p => !p.type), "the browser process is present");
 		await t.p.click("#m-desktop");
 		await t.waitFor("document.getElementById('desktop').checkVisibility()");
 		const delay = [0, 250, 1000, 2500][(round - 1) % 4]!;
 		if (delay) await sleep(delay);
-		if (kill) {
+		if (exit === "kill") {
 			x.b.kill("browser");
 			await x.b.gone();
+			x.eq(x.b.processes().length, 0, "the browser ended before cleanup");
 		} else {
 			await t.p.close({ runBeforeUnload: true });
 			await until("the window closes", () => Promise.resolve(!x.b.ctx.pages().includes(t.p)));
 		}
 		await x.b.close();
 		await x.browser();
-		t = await open(x, kill ? "kill" : "");
+		t = await open(x, exit === "kill" ? "kill" : "");
 		const state = await t.waitRunning();
 		x.eq(state.how, "resumed", "the saved machine resumed");
 		const desktop = await t.p.evaluate<boolean, void>("document.getElementById('desktop').checkVisibility()");
 		if (!desktop) await t.p.click("#m-desktop");
 		await ready(t);
 		x.eq(await t.must("pgrep -x l3afpad"), pid, "the editor process");
-		x.eq((await file()).trimEnd(), "work before leaving", "the editor file");
+		x.eq((await file()).trimEnd(), work, "the saved edit after this return");
 		if (desktop) passed++;
 		console.log(`${x.name} ${round}/20 after ${delay} ms: ${desktop ? "desktop" : "terminal"}`);
 	}
@@ -92,6 +103,8 @@ async function textOnly(x: Bench): Promise<void> {
 
 await main({
 	"text-only": { run: textOnly },
-	kill: { run: (x) => returns(x, true) },
-	close: { run: (x) => returns(x, false) },
+	"running-kill": { run: (x) => returns(x, "kill", "running") },
+	"running-close": { run: (x) => returns(x, "close", "running") },
+	kill: { run: (x) => returns(x, "kill", "asleep") },
+	close: { run: (x) => returns(x, "close", "asleep") },
 });

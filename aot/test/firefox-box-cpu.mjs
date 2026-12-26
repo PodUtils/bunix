@@ -14,18 +14,31 @@ export function boxCpuSample(group = '/sys/fs/cgroup') {
     throw Error('the benchmark must run in the measured cgroup');
   }
   const stat = read('cpu.stat');
-  const psi = read('cpu.pressure');
+  let pressureUs = null;
+  try {
+    pressureUs = counter(read('cpu.pressure'), 'some total', /^some [^\n]*\btotal=(\d+)$/m);
+  } catch (error) {
+    // Some kernels provide quota statistics without pressure accounting.
+    if (!['ENOENT', 'EOPNOTSUPP'].includes(error.code)) throw error;
+  }
   return {
     usageUs: counter(stat, 'usage_usec', /^usage_usec (\d+)$/m),
     throttledUs: counter(stat, 'throttled_usec', /^throttled_usec (\d+)$/m),
     throttledPeriods: counter(stat, 'nr_throttled', /^nr_throttled (\d+)$/m),
-    pressureUs: counter(psi, 'some total', /^some [^\n]*\btotal=(\d+)$/m),
+    pressureUs,
   };
 }
 
 export function boxCpuChange(before, after) {
   const delta = {};
   for (const key of Object.keys(before)) {
+    if (key === 'pressureUs' && before[key] === null && after[key] === null) {
+      delta[key] = null;
+      continue;
+    }
+    if (!Number.isSafeInteger(before[key]) || !Number.isSafeInteger(after[key])) {
+      throw Error('missing cgroup counter: ' + key);
+    }
     const n = after[key] - before[key];
     if (!Number.isSafeInteger(n) || n < 0) throw Error('cgroup counter decreased: ' + key);
     delta[key] = n;

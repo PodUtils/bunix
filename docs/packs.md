@@ -625,7 +625,9 @@ includes the whole box's CPU use, throttle time, throttled period count
 and CPU pressure (some). Time counters use microseconds. Pressure counts
 time when at least one runnable task waits for a CPU. Throttle time can
 include several CPUs. These counters overlap. They cannot give the
-exclusive wait of the Firefox process. The scored runs disable this probe.
+exclusive wait of the Firefox process. A kernel without cpu.pressure reports
+a null pressure value. The quota counters remain available. The scored runs
+disable this probe.
 
 The diagnostic worker measures successful decompressions of compressed
 writable-disk blocks. Run `python3 aot/test/firefox-costs.py LOG --view unpack`

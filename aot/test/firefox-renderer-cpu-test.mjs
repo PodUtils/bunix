@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: 0BSD
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { boxCpuSample, boxCpuChange } from './firefox-box-cpu.mjs';
 import { rendererSample, rendererInterval } from './firefox-renderer-cpu.mjs';
 
 async function sample(times, ...processInfo) {
@@ -33,3 +37,22 @@ assert.deepEqual(rendererInterval(before, after, 25, 300).boxCpu,
 assert.throws(() => rendererInterval(before, b, 25, 300), /missing cgroup/);
 assert.throws(() => rendererInterval(before, {...after, box: {...after.box, usageUs: 4}}, 25, 300), /decreased/);
 console.log('Box CPU use, pressure and throttling deltas passed.');
+
+const group = mkdtempSync(join(tmpdir(), 'firefox-cgroup-'));
+try {
+  writeFileSync(join(group, 'cgroup.procs'), String(process.pid));
+  writeFileSync(join(group, 'cpu.stat'), 'usage_usec 12\nnr_throttled 1\nthrottled_usec 3\n');
+  const missing = boxCpuSample(group);
+  assert.equal(missing.pressureUs, null);
+  assert.deepEqual(boxCpuChange(missing, missing),
+    {usageUs: 0, throttledUs: 0, throttledPeriods: 0, pressureUs: null});
+  writeFileSync(join(group, 'cpu.pressure'), 'some avg10=0.00 total=19\n');
+  const present = boxCpuSample(group);
+  assert.equal(present.pressureUs, 19);
+  assert.throws(() => boxCpuChange(missing, present), /missing cgroup counter/);
+  writeFileSync(join(group, 'cpu.pressure'), 'some total=invalid\n');
+  assert.throws(() => boxCpuSample(group), /invalid cgroup counter/);
+} finally {
+  rmSync(group, {recursive: true});
+}
+console.log('A missing CPU pressure interface preserved the quota counters.');

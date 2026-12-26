@@ -34,9 +34,9 @@ function guest(t: TestContext, states: Record<string, string>) {
 		"dpkg-query": 'exec /usr/bin/dpkg-query --admindir="$ROOT/var/lib/dpkg" "$@"',
 		pgrep: "exit 1",
 	})) writeFileSync(join(bin, name), "#!/bin/sh\n" + command + "\n", { mode: 0o755 });
-	const run = (mode: Finish) => {
+	const run = (mode: Finish, ...names: string[]) => {
 		const script = FINISH.replaceAll("/var/lib/dpkg/", '"$ROOT"/var/lib/dpkg/');
-		const r = spawnSync("/bin/sh", ["-c", script, "sh", mode], { env: { PATH: bin + ":/usr/sbin:/usr/bin:/sbin:/bin", ROOT: root }, encoding: "utf8", timeout: 10_000 });
+		const r = spawnSync("/bin/sh", ["-c", script, "sh", mode, ...names], { env: { PATH: bin + ":/usr/sbin:/usr/bin:/sbin:/bin", ROOT: root }, encoding: "utf8", timeout: 10_000 });
 		assert.equal(r.status, 0, r.stderr + r.stdout);
 		return r.stdout.trim();
 	};
@@ -62,11 +62,14 @@ test("a cut page addition preserves configuration from an unrelated terminal rem
 });
 
 test("the answer covers only the packages shown in the question", (t) => {
-	const g = guest(t, { "first-pkg": "purge ok installed", "second-pkg": "hold ok installed" });
-	assert.equal(g.run("look"), "first-pkg");
+	const g = guest(t, { "first-pkg": "deinstall ok installed", "second-pkg": "hold ok installed" });
+	assert.equal(g.run("look", "first-pkg", "second-pkg"), "first-pkg");
 	// Start another terminal removal after the page asks.
 	g.markForRemoval("second-pkg");
-	t.diagnostic(g.run("remove"));
+	t.diagnostic(g.run("remove", "first-pkg"));
+	assert.equal(g.status("first-pkg"), "deinstall ok config-files");
+	assert.equal(g.status("second-pkg"), "deinstall ok installed");
+	assert.equal(g.settings("first-pkg"), true);
 	assert.equal(g.settings("second-pkg"), true, "the question did not name this package");
 });
 

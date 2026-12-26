@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 // Program changes continue when the user switches back to Linux.
 
-import type { Machine } from "../../../mem/src/machine.ts";
 import type { App } from "../main.ts";
 import type { Session } from "../session.ts";
 import { size } from "../words.ts";
@@ -15,7 +14,8 @@ import { choose, entry, singles } from "./choices.ts";
 import { chooser } from "./choose.ts";
 import { SetupOps } from "./guest.ts";
 import { changes, look, type Here } from "./here.ts";
-import { finish } from "./left.ts";
+import { repairPackages } from "./repair-list.ts";
+import { finish, unfinished } from "./left.ts";
 import { featureWords, list, systemWords, text } from "./words.ts";
 import { dropNotice, el, notice, show } from "../ui.ts";
 
@@ -55,28 +55,42 @@ export class Programs {
 	/** After the start of Linux: go on with a change that was cut, and put a record of release three right. */
 	async start(session: Session): Promise<void> {
 		const { change, features = [] } = session.record, { features: all = {}, layered = [] } = session.system;
-		// Linux is in order again before the user does anything: a cut leaves apt refusing all.
-		const m = session.machine;
-		if (m && canChange(session.system)) {
-			// This can take a minute or more: say it first.
-			if (change) notice("programs", text.programs.repairing);
-			const said = await finish(m, change ? "cut" : "look").catch((e: Error) => (this.app.note(`programs: ${e.message}`), ""));
-			if (this.app.session !== session) return;
-			if (change) {
-				dropNotice("programs");
-				if (said) this.app.note(`programs: repaired what a cut change left: ${said.slice(-1500)}`);
-			} else if (said) return this.#askLeft(m, said.split("\n").filter(Boolean));
+		if (change) {
+			notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
+			return;
 		}
-		if (change) notice("programs", text.programs.cut, [{ text: text.programs.goOn, run: () => void this.run(change) }]);
-		else if (this.can && features.some((id) => all[id] && !changes(all[id]) && !all[id].onBase && !layered.includes(id))) await this.#look(session);
+		const m = session.machine;
+		const prior = [...new Set([...layered, ...session.record.recipe?.features ?? []])];
+		const missing = prior.filter((id) => !features.includes(id));
+		const stay = new Set([...repairPackages(session.system, features), ...session.record.recipe?.packages ?? []]);
+		const allowed = repairPackages(session.system, missing).filter((p) => !stay.has(p) && !stay.has(p.split(":")[0]!));
+		if (m && allowed.length && canChange(session.system)) {
+			const names = await finish(m, "look", allowed).catch((e: Error) => (this.app.note(e.message), ""));
+			if (this.app.session !== session || session.record.change) return;
+			if (names.trim()) return this.#askLeft(session, names.trim().split("\n"));
+		}
+		if (this.can && features.some((id) => all[id] && !changes(all[id]) && !all[id].onBase && !layered.includes(id))) await this.#look(session);
 	}
 
-	/** A removal that was cut and then forgotten. The user says whether it goes on. */
-	#askLeft(m: Machine, names: string[]): void {
-		const t = text.programs, failed = (e: Error) => this.app.note(`programs: ${e.message}`);
-		notice("programs", t.leftovers(names.length, list(names.length > 7 ? [...names.slice(0, 6), t.more(names.length - 6)] : names)), [{ text: t.finish, run: () => {
+	#askLeft(session: Session, names: string[], reason = ""): void {
+		const t = text.programs, m = session.machine;
+		if (!m || this.app.session !== session || session.record.change) return;
+		notice("programs", reason + t.leftovers(names.length, list(names)), [{ text: t.finish, run: async () => {
+			if (this.app.session !== session || session.machine !== m || session.record.change) return;
 			notice("programs", t.repairing);
-			void finish(m, "remove").then((said) => this.app.note(`programs: repaired what a cut change left: ${said.slice(-1500)}`), failed).finally(() => dropNotice("programs"));
+			try {
+				await finish(m, "remove", names);
+				const half = await unfinished(m);
+				if (half.some((p) => names.includes(p.name))) throw new Error("Linux still reports an unfinished package.");
+				if (!await m.sync()) throw new Error("Linux could not save the repair.");
+				if (this.app.session !== session) return;
+				this.app.note("programs: repaired what a cut change left");
+				if (half.length) notice("programs", t.unfinished(list(half.map((p) => p.name))));
+				else dropNotice("programs");
+			} catch (e) {
+				this.app.note(String(e));
+				this.#askLeft(session, names, "Repair failed. " + (e as Error).message + " ");
+			}
 		} }], t.notNow);
 	}
 
@@ -191,7 +205,16 @@ export class Programs {
 			if (document.body.dataset.view === "setup") root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
 			else if (document.body.dataset.view === "machine") notice("programs", [title, ...notes].join(" "));
 		} catch (e) {
-			if (!stop.signal.aborted) throw e;
+			if (!stop.signal.aborted) {
+				const why = (e as Error).message;
+				app.note(`programs: ${why}`);
+				drawFrame(root, PAGES, "ready", {
+					title: t.notDone, lead: why,
+					main: { text: t.goOn, run: () => this.open() }, side: [plain(t.back, () => this.#back(), "setup-back")],
+					body: [],
+				});
+				if (document.body.dataset.view === "machine") notice("programs", t.notDone + ". " + why, [{ text: t.goOn, run: () => this.open() }]);
+			}
 		} finally {
 			stop.abort();
 			dropNotice("programs-wait");

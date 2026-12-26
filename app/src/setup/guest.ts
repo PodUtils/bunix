@@ -96,6 +96,37 @@ export class SetupOps {
 		return Object.hasOwn(this.#agent.limits, op);
 	}
 
+	/** Ask apt for the names before the first write by dpkg. */
+	async removePlan(names: string[]): Promise<string[]> {
+		const m = this.#machine();
+		const script = `set -eu
+export LC_ALL=C
+command -v apt-get >/dev/null || exit 0
+for p do
+  shift
+  grep -Fxq -- "\${p%%:*}" /usr/lib/podos/image-packages || set -- "$@" "$p"
+done
+[ "$#" -gt 0 ] || exit 0
+plan=$(apt-get -s --auto-remove remove -- "$@")
+printf '%s\\n' "$plan" | awk '$1 == "Remv" {print $2}'`;
+		const r = await m.exec({ file: "/bin/sh", args: ["-c", script, "sh", ...names], timeout: 120_000 });
+		if (r.exitCode !== 0) throw new CodedError("guest-refused", r.stderr.slice(-600));
+		const removing = r.stdout.trim().split("\n").filter(Boolean);
+		if (!removing.every(packageName)) throw new CodedError("guest-refused", "Linux returned an invalid package name");
+		return removing;
+	}
+
+	async resumeRemoval(names: string[], allowed: string[], part: (n: number) => void): Promise<void> {
+		const half = await this.unfinished();
+		const scope = new Set(allowed);
+		const marked = half.filter((p) => p.removal && (scope.has(p.name) || scope.has(p.name.split(":")[0]!)));
+		const args = [...new Set([...names, ...marked.map((p) => p.name)])];
+		const plan = await this.removePlan(args);
+		const extra = plan.filter((p) => !scope.has(p) && !scope.has(p.split(":")[0]!) && !scope.has(marked.find((x) => x.name.split(":")[0] === p)?.name ?? ""));
+		if (extra.length) throw new CodedError("guest-refused", `Linux also wants to remove: ${extra.join(", ")}`);
+		await this.run("remove", args, part);
+	}
+
 	/** A manual package list can be much longer than a progress line. Read the complete result. */
 	async manual(): Promise<string[] | null> {
 		if (!this.can("manual")) return null;

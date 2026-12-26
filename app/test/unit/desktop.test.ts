@@ -48,3 +48,39 @@ test("a later click or a guest fault cancels a pending desktop switch", async ()
 		else Reflect.deleteProperty(globalThis, "document");
 	}
 });
+
+test("two reloads during an automatic start leave the third visit in the terminal", async (t) => {
+	const nodes = new Map<string, { hidden: boolean; textContent: string }>();
+	const element = (id: string) => {
+		let node = nodes.get(id);
+		if (!node) nodes.set(id, node = { hidden: false, textContent: "" });
+		return node;
+	};
+	const stored = new Map<string, string>();
+	const globals = { document: { getElementById: element }, localStorage: {
+		getItem: (key: string) => stored.get(key) ?? null,
+		setItem: (key: string, value: string) => stored.set(key, value),
+	} };
+	for (const [key, value] of Object.entries(globals)) {
+		const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+		Object.defineProperty(globalThis, key, { configurable: true, value });
+		t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key));
+	}
+
+	const choices: boolean[] = [];
+	const session = Object.assign(new EventTarget(), {
+		record: { id: "test", desktopView: true }, without: [], system: { desktop: { memoryMiB: 512 } }, memoryMiB: 1024,
+		set: (change: { desktopView: boolean }) => {
+			choices.push(change.desktopView);
+			return new Promise<void>(() => {});
+		},
+	});
+	const slot = new DesktopSlot({ session, note() {} } as unknown as App);
+	for (const hidden of [false, false, true]) {
+		slot.reset();
+		await Promise.resolve();
+		assert.equal(element("desktop").hidden, hidden);
+	}
+	assert.deepEqual(choices, [false]);
+	assert.equal(element("m-desktop").textContent, "Start desktop");
+});

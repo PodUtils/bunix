@@ -87,8 +87,26 @@ bunix-share off           # ends all of it, and each login that runs
 * All of it is in `/run/bunix-share`. A machine that comes back from its saved memory ends its share before its network is up (`ops/restored.sh`), because a copy of the machine would have the same one.
 * The code is base64url of: 1 (the version), 16 bytes of the pair, 32 of the public key of the server, 32 and 32 of the login key (secret, public), then token, relay and user, each with its length in one byte, and 4 bytes of the SHA-256 of all that.
 * `podnet` comes from its release at the first use (46 MB), by its SHA-256, unless the image has it.
-* **A copy of many MB can be cut** ("relay backpressure", exit code 255). OpenSSH keeps up to 2 MiB on the way, the relay holds 1 MiB for the other PC and then ends the session, and this road has no flow control. Measured on the default relay: 20 MB on a fast line, 3 of 4 whole; 8 MB at 500 KB/s, 4 of 4. A login in a terminal keeps 1 MiB on the way. So send large files another way, or in parts, until the two ends have a credit between them.
+* **A copy of many MB can be cut** ("relay backpressure", exit code 255). OpenSSH keeps up to 2 MiB on the way, the relay holds 1 MiB for the other PC and then ends the session, and this road has no flow control. Measured on the default relay: 20 MB on a fast line, 3 of 4 whole; 8 MB at 500 KB/s, 4 of 4. A login in a terminal keeps 1 MiB on the way. For a file transfer, use the checked copy command below. Raw SSH output still has the relay limit.
 * Other limits. The relay ends a login after 180 s with no byte. On Windows a login in a console works; a command whose large output goes to a file or a pipe (`$env:BUNIX_RUN`) stops, measured with OpenSSH 9.5p2 of Windows. A Mac is not tested.
+
+## Resume a file copy after a cut
+
+Start a share with `bunix-share ssh` in Linux. Keep the tab open. On the other PC, put `net/share/copy.py` and the matching host script from the same release in one directory. Use `ssh.sh` on Linux and macOS. Use `ssh.ps1` on Windows. The PC needs Python 3.8 or later and the OpenSSH client with SFTP. The Unix host script also needs Perl and OpenSSL.
+
+Run the command on the PC. Enter the share code at the hidden prompt. A relative guest path starts in the Linux user's home. Use a new file name in an existing destination directory. Its filesystem must support hard links.
+
+```sh
+python3 copy.py get results.zip results.zip
+python3 copy.py put input.csv project/input.csv
+python3 copy.py resume .bunix-copy-EXAMPLE
+```
+
+On Windows use `py -3` in place of `python3`. For `resume`, use the directory printed by the interrupted command. Keep the partial file and the transfer record until the command reports the verified SHA-256. The transfer record holds the paths and the expected digest. Each invocation asks for the code again.
+
+The client requests four 32 KiB SFTP blocks at once. On return it checks the partial file against the source. A matching prefix lets it continue from the next byte. A damaged prefix requires a fresh transfer. A changed source requires a new copy unless the complete original file is already staged. The helper checks the complete digest before it creates the final name. An existing destination is preserved.
+
+An upload stages its data in a private directory beside the guest destination. Its recovery record stays in the PC's working directory. A download keeps both beside the PC destination. Allow space for one full file there. On Windows the helper flushes the downloaded file. Persistence of the final directory entry after power loss is unverified. Use `bunix-share off` in the guest to close the share.
 
 ## Patches
 

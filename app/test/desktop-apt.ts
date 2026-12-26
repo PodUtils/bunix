@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // The package manager belongs to the user too. Run with desktop-later's site.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { main, type Bench } from "./case.ts";
 import { begin, textOnly } from "./desktop-later.ts";
 import { until } from "./setup-steps.ts";
@@ -59,4 +61,29 @@ async function conflict(x: Bench): Promise<void> {
 	x.eq(await t.must(`dpkg-query -W -f '\${db:Status-Abbrev}' ${NAME}`), "ii", "the user's package stays");
 }
 
-await main({ lock: { run: lock }, half: { run: half }, conflict: { run: conflict } });
+/** A cut download gets one fresh copy. The user can then leave the desktop out. */
+async function damaged(x: Bench): Promise<void> {
+	const t = await textOnly(x);
+	const part = x.s.main.features!.desktop!.own!.part;
+	const path = `/c/${part}/bunix-desktop.deb`;
+	const file = readFileSync(join(x.s.dir, path));
+	const half = file.subarray(0, Math.floor(file.length / 2));
+	const first = x.s.options.first;
+	let requests = 0;
+	x.s.options.first = (req, res, url) => {
+		if (url !== path) return first?.(req, res, url) ?? false;
+		requests++;
+		res.writeHead(200, { "Content-Length": half.length }).end(half);
+		return true;
+	};
+	await begin(x, t, ["desktop"]);
+	await until(t, "setup asks about the damaged download", "!!document.querySelector('#setup .trouble:not([hidden]) button')", 60_000);
+	x.match(await t.p.textContent("#setup .trouble:not([hidden])"), /downloaded file is damaged or incomplete/);
+	x.eq(requests, 2, "one download and one fresh copy");
+	await t.p.click("#setup .trouble button:text-is('Continue without Desktop')");
+	await until(t, "setup finishes without the desktop", "document.querySelector('#setup').dataset.page === 'ready'", 60_000);
+	x.eq(await t.must("dpkg-query -W bunix-desktop >/dev/null 2>&1 && echo installed || echo absent"), "absent", "desktop package");
+	x.eq(await t.must("cat /home/user/file"), "mine", "the user's file");
+}
+
+await main({ damaged: { run: damaged }, lock: { run: lock }, half: { run: half }, conflict: { run: conflict } });

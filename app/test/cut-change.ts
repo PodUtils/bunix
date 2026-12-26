@@ -91,10 +91,13 @@ const cut = (k: number, twice = false) => async (x: Bench) => {
 	await removing(t, k);
 	t = await killed(x);
 	if (twice) {
-		// Again, while the repair of the first cut works.
-		await until(t, "the repair", "/repairing|still changing/.test(document.getElementById('notice').innerText)", 60_000);
-		await sleep(1500);
-		x.note(`second cut while the page says: ${await notice(t)}`);
+		await until(t, "Continue", "/still changing/.test(document.getElementById('notice').innerText)", 60_000);
+		// Hold the first resumed apt call inside its dpkg hook.
+		await t.must(`echo 'DPkg::Pre-Invoke { "if test ! -e /home/user/repair-cut; then touch /home/user/repair-cut; sync; sleep 30; fi"; };' >/etc/apt/apt.conf.d/99-test-cut; sync`);
+		await t.p.click("#notice-buttons button:text-is('Continue')");
+		await t.must("for n in $(seq 1 90); do test ! -e /home/user/repair-cut || { pgrep -x apt-get; exit; }; sleep 1; done; exit 1", "root", 120_000);
+		x.eq(await t.p.evaluate("bunix.session.machine.sync()"), true, "the second cut reached disk");
+		x.note("second cut inside the resumed apt call");
 		t = await killed(x);
 	}
 	await goOn(x, t);
